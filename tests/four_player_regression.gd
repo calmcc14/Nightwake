@@ -1,0 +1,151 @@
+extends "res://tests/online_regression.gd"
+## Uses real ENet sockets and, when configured, the bundled HTTP directory.
+
+func _run_checks():
+	var host = make_deck("FourHost")
+	var wing = make_deck("FourWing")
+	var third = make_deck("FourThird")
+	var fourth = make_deck("FourFourth")
+	var observer = make_deck("FourObserver")
+	var crew := [wing,third,fourth]
+	var dir_url := OS.get_environment("NIGHTWAKE_TEST_DIRECTORY")
+	var port := 49000 + OS.get_process_id() % 10000
+	host.online_menu.host_address = "127.0.0.1"
+	host.online_menu.host_port = str(port)
+	host.online_menu.directory_url = dir_url
+	host.online_menu._host()
+	var private_invite: String = host.online.invite_code()
+	check(host.online.mode == host.online.HOST, "A private lobby opens")
+	wing.online.join_address("127.0.0.1",port)
+	check(await wait_for(func(): return wing.online.mode==wing.online.OFFLINE), "Address joining requires a public lobby")
+	check(host.online.guests.is_empty(), "A rejected guest cannot enter the private lobby")
+	wing.online.join_invite(private_invite)
+	check(await wait_for(func(): return wing.online.has_partner()), "Private invites still work")
+	host.online.close()
+	check(await wait_for(func(): return wing.online.mode==wing.online.OFFLINE), "Closing the host returns the guest to the connect screen")
+	host.online_menu._host(true)
+	observer.online_menu._search(false)
+	check(await wait_for(func(): return not observer.online.is_searching()), "Local discovery completes with no directory URL")
+	check(observer.online.directory.rooms.any(func(room): return room.port==port and room.pilots==1), "Local discovery sees the public host")
+	if not dir_url.is_empty():
+		check(await wait_for(func(): return host.online.directory.status=="Listed in public servers."), "The directory accepts a public lobby heartbeat")
+		wing.online_menu.directory_url = dir_url
+		wing.online_menu._search(false)
+		check(await wait_for(func(): return wing.online.directory.rooms.size()==1), "Refresh finds the public host with one pilot")
+		if wing.online.directory.rooms.size()==1:
+			check(wing.online.directory.rooms[0].pilots==1, "The browser reports the lobby population")
+			wing.online_menu._join_public()
+	else:
+		wing.online_menu._search(true)
+	check(await wait_for(func(): return wing.online.has_partner()), "The selected public server accepts the first guest")
+	if not dir_url.is_empty():
+		third.online_menu.directory_url = dir_url
+		third.online_menu._search(true)
+	else:
+		third.online.join_address("127.0.0.1",port)
+	check(await wait_for(func(): return third.online.has_partner()), "Quick join reaches an open public server")
+	fourth.online.join_invite(host.online.invite_code())
+	var full := await wait_for(func(): return host.online.guests.size()==3 and crew.all(func(deck): return deck.online.roster.size()==4))
+	check(full, "Three guests and the host see a four-pilot roster")
+	if not full:
+		_done()
+		return
+	if not dir_url.is_empty():
+		observer.online_menu.directory_url = dir_url
+		await check_unlisted(observer,"A full lobby is absent from the public list")
+	wing.online_refresh_loadout(true)
+	third.online_refresh_loadout(true)
+	await create_timer(.12).timeout
+	check(not host.online_can_launch(),"Every guest must ready up")
+	fourth.rig = "Moth"
+	fourth.online_refresh_loadout(true)
+	check(await wait_for(host.online_can_launch), "A full ready crew can launch")
+	host.launch(4)
+	var flying := await wait_for(func(): return crew.all(func(deck): return deck.state=="flight" and deck.pilots.size()==4))
+	check(flying, "All guests receive the four-pilot flight")
+	if not flying:
+		_done()
+		return
+	check([wing.online_pilot,third.online_pilot,fourth.online_pilot]==[1,2,3], "Guests receive distinct ship slots")
+	check(host.pilots[3].rig=="Moth", "The fourth pilot's loadout reaches the host")
+	third.online_dash()
+	fourth.online_dash()
+	check(await wait_for(func(): return host.pilots[2].cool>0 and host.pilots[3].cool>0), "Both later guests can dash")
+	check(host.pilots[0].cool<=0 and host.pilots[1].cool<=0, "A guest dash only affects its own ship")
+	host.suspend_flight()
+	check(await wait_for(func(): return crew.all(func(deck): return deck.state=="online_lobby")), "The host can suspend all four pilots")
+	fourth.online.close()
+	third.online.close()
+	check(await wait_for(func(): return host.online.guests.size()==1), "Departing guests free both seats")
+	check(host.online_checkpoint().is_empty(), "A partial crew cannot restore the four-pilot checkpoint")
+	fourth.online.join_address("127.0.0.1",port)
+	check(await wait_for(func(): return fourth.online.has_partner()), "The fourth pilot can rejoin in a different order")
+	third.online.join_address("127.0.0.1",port)
+	check(await wait_for(func(): return third.online.has_partner()), "The whole crew reconnects")
+	for deck in crew:
+		deck.online_refresh_loadout(true)
+	check(await wait_for(host.online_can_launch), "The returning crew readies again")
+	var saved: Dictionary = host.online_checkpoint()
+	check(not saved.is_empty(), "A matching crew can restore the checkpoint")
+	if saved.is_empty():
+		_done()
+		return
+	host.restore_flight(saved)
+	check(await wait_for(func(): return fourth.state=="flight" and third.state=="flight"), "Restored flight reaches both returning guests")
+	check(fourth.online_pilot==3 and third.online_pilot==2,"Reconnecting in another order preserves ship ownership")
+	host.xp=host.xp_cost()
+	host.settle_rewards()
+	check(await wait_for(func(): return crew.all(func(deck): return deck.state=="upgrade")), "All four pilots receive upgrade choices")
+	for deck in [host]+crew:
+		var slot: int = deck.online_pilot
+		deck.flight_network.dock_action("module",deck.dock[slot].choices[0],slot)
+	var shopping := await wait_for(func(): return crew.all(func(deck): return deck.state=="shop"))
+	check(shopping, "Concurrent upgrade picks advance all four pilots to the Exchange")
+	if not shopping:
+		_done()
+		return
+	check(fourth.buttons.any(func(b): return b.get_meta("dock_action",[])==[3,"leave",""] and not b.disabled), "Pilot four has an actionable Exchange panel")
+	var spare: String = host.GOODS.keys().filter(func(key): return key not in host.dock[2].stock)[0]
+	host.dock[3].stock = [spare]
+	host.show_shop()
+	host.flight_network.sync_phase()
+	check(await wait_for(func(): return fourth.dock[3].stock==[spare]), "The gift offer reaches pilot four")
+	var gift: Array = host.exchange_services.gift_choices(3,2)
+	check(not gift.is_empty(), "Pilot four has an offer they can gift to pilot three")
+	if not gift.is_empty():
+		fourth.flight_network.dock_action("service","gift:2",3)
+		check(await wait_for(func(): return fourth.dock[3].get("gift_recipient",-1)==2), "Pilot four selects pilot three as the gift recipient")
+		fourth.flight_network.dock_action("gift",gift[0],3)
+		check(await wait_for(func(): return gift[0] in third.dock[2].stock and gift[0] not in fourth.dock[3].stock), "A gift changes only the selected recipient's inventory")
+	for deck in [host,wing,third]:
+		deck.flight_network.dock_action("leave","",deck.online_pilot)
+	check(await wait_for(func(): return host.dock[0].ready and host.dock[1].ready and host.dock[2].ready), "The first three pilots can ready independently")
+	check(host.state=="shop", "The next wave waits for pilot four")
+	fourth.flight_network.dock_action("leave","",3)
+	check(await wait_for(func(): return crew.all(func(deck): return deck.state=="flight")), "All four pilots launch the next wave")
+	host.score = 1500
+	fourth.online.close()
+	check(await wait_for(func(): return host.state=="online_lobby" and wing.state=="online_lobby" and third.state=="online_lobby"), "A disconnect brings the surviving squad back to the lobby")
+	var checkpoint: Dictionary = host.FlightSave.read(host.settings_path,true)
+	check(checkpoint.get("score")==1500 and checkpoint.get("squad")==4,"The host saves the full flight on disconnect")
+	host.online.close()
+	if not dir_url.is_empty():
+		await check_unlisted(observer,"Closing a public lobby removes its listing")
+	_done()
+
+func check_unlisted(observer, message: String):
+	var deadline := Time.get_ticks_msec()+6000
+	while Time.get_ticks_msec()<deadline:
+		observer.online_menu._search(false)
+		if not await wait_for(func(): return not observer.online.is_searching()):
+			break
+		if observer.online.directory.rooms.is_empty() and observer.online.note=="No public servers have open seats right now.":
+			return
+		await create_timer(.2).timeout
+	check(false,message)
+
+func _done():
+	for file in test_files:
+		DirAccess.remove_absolute(file)
+	print("Four-player regression checks: %s (%d failures)" % ["PASS" if failures==0 else "FAIL",failures])
+	quit(0 if failures==0 else 1)

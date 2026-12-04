@@ -1,0 +1,5 @@
+/.godot/
+/.test-user/
+/.build/
+/export_templates/
+__pycache__/

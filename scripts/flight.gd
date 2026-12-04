@@ -1,0 +1,3772 @@
+extends "res://scripts/instruments.gd"
+
+const Synth = preload("res://scripts/sound.gd")
+const OnlineSession = preload("res://scripts/online_session.gd")
+const OnlineMenu = preload("res://scripts/online_menu.gd")
+const FlightNetwork = preload("res://scripts/flight_network.gd")
+const FlightSave = preload("res://scripts/flight_save.gd")
+const ExchangeServices = preload("res://scripts/exchange_services.gd")
+const PilotArchive = preload("res://scripts/pilot_archive.gd")
+const DOCK_OFFER_LIMIT = 4
+const DOCK_REPAIR_COST = 3
+const DOCK_REPAIR_HULL = 2
+const WAVE_SCRAP = 4
+const REPAIR_DROP_TIME = 15.0
+const FLIGHT_ACTIONS = ["brake","recall","cannon","ping"]
+const PILOT_KEYS = [[KEY_Q,KEY_E,KEY_F,KEY_G],[KEY_COMMA,KEY_PERIOD,KEY_SLASH,KEY_KP_0]]
+const PILOT_BUTTONS = [JOY_BUTTON_B,JOY_BUTTON_X,JOY_BUTTON_RIGHT_SHOULDER,JOY_BUTTON_Y]
+const STAGE_CELL = 160.0
+const RAIL_AIM_DEADZONE = .19
+const RAIL_SPEED = 585.0
+const DASH_BUFFER = .14
+const SPLIT_RAIL_DAMAGE = .85
+const SPLIT_RAIL_INTERVAL = 1.12
+const REGULAR_SPAWN_INTERVALS = [1.89,1.62,1.49,1.35,1.22,1.11,1.00,.92]
+const HORDE_INTERVAL_FACTOR = .57
+const ORE_HULL = 3
+const ORE_RADIUS = 24.0
+const WARDEN_PHASE_SHIFT = .9
+const WARDEN_PHASE_MESSAGES = [
+	"WARDEN PHASE 1   /   Watch its firing lanes",
+	"WARDEN PHASE 2   /   Clear the charge lane",
+	"WARDEN PHASE 3   /   Overload"
+]
+const WARDEN_REINFORCEMENTS = [[],["raider"],["spitter","lancer"]]
+const WARDEN_REINFORCEMENT_INTERVALS = [0.0,14.0,11.0]
+const WARDEN_SUPPORT_LIMIT = 3
+const MODULES = {
+	"Split rail": "Add an attack copy. −15% damage and +12% attack time per stack.",
+	"Pulse drive": "Fire your main weapon 10% faster.",
+	"Ion core": "Add 0.5 damage to every rail shot.",
+	"Orbit blades": "Cut nearby enemies with a rotating plasma field.",
+	"Tractor array": "Pull crystals in from 55 units farther away.",
+	"Long lens": "Extend rail reach by 65 units.",
+	"Afterburner": "Move 10% faster and recover dash 12% sooner.",
+	"Piercing rail": "Rails pass through one more enemy.",
+	"Repair bay": "Add one hull segment and repair two.",
+	"Afterimage Decoy": "Dash leaves a decoy that draws enemy attention.",
+	"Drift Shot": "A sharp turn primes a rail shot that can pierce enemies.",
+	"Redline": "Dash faster. Your thrusters coast and cool afterward.",
+	"Shard Press": "Rail hits on ore spray shards out the far side.",
+	"Hot Chamber": "Build heat while firing. Pause to vent it around your ship.",
+	"Wing Salvage": "When your wingmate breaks ore, pulse around your ship.",
+	"Wing Guard": "Gain a short shield when your wingmate takes a hit.",
+	"Wing Rescue": "Earn extra scrap when your wingmate revives you.",
+	"Arc coil": "Chain stronger lightning through one more target.",
+	"Seeker rack": "Increase missile blast radius and direct damage.",
+	"Pulse emitter": "Increase pulse radius and impact damage.",
+	"Lance beam": "Increase beam damage and range.",
+	"Shard fan": "Fire two more shards across the same cone.",
+	"Rift mine": "Increase blast radius and damage.",
+	"Magnet Launcher": "Pull more strongly and shock both targets.",
+	"Return Blade": "Deal more damage on the flight out and back.",
+	"Scrap Cannon": "Increase blast damage and radius.",
+	"Cold Snap": "Freeze more incoming shots in a wider patch."
+}
+# Each entry lists its price and the effect of one copy.
+var GOODS = {
+	"Ballast plate": [10, "+2 hull and repair 2. Move 6% slower."],
+	"Glass lens": [12, "+1 rail damage. Fire 10% slower."],
+	"Slip fins": [8, "Move 12% faster. Lose 8 pickup range."],
+	"Static spool": [11, "+15% chance per shot to deal double damage."],
+	"Wake battery": [9, "Dash recharges 18% faster."],
+	"Scrap prism": [12, "+25% scrap income per copy. Maximum 2 copies."],
+	"Patch drone": [12, "Repair 1 hull per copy every 14 seconds."],
+	"Salvage tether": [7, "+45 crystal pickup range."]
+}
+const Catalog = preload("res://scripts/item_catalog.gd")
+const PATHS = {
+	"Railgunner": ["Long lens", "Rail conductor", "Hunter optics", "Storm circuit", "Thunder express"],
+	"Skirmisher": ["Orbit blades", "Blade dancer", "Comet engine", "Rift runner", "Star eater"],
+	"Guardian": ["Repair bay", "Bastion frame", "Medic swarm", "Glacier rig", "Last light"]
+}
+const SIGNATURE_FUSIONS = {
+	"Thunder Wake": ["Thunder express","Star eater","Dash beams pull crystals in from their path."],
+	"Last Thunder": ["Thunder express","Last light","Taking damage also fires a piercing rail lance."],
+	"Last Star": ["Star eater","Last light","Crystal bursts also grant a brief shield."]
+}
+const Icons = preload("res://scripts/equipment_icons.gd")
+var icons = {}
+const HARDPOINTS = {
+	"Arc coil":"Lightning jumps between nearby enemies.",
+	"Seeker rack":"Homing missiles burst on impact.",
+	"Pulse emitter":"A close-range pulse hits every enemy nearby.",
+	"Lance beam":"A long-range beam pierces enemies in its path.",
+	"Shard fan":"A wide burst of shards hits close formations.",
+	"Rift mine":"Drops a mine that detonates when enemies approach.",
+	"Magnet Launcher":"Shock a target and draw nearby pairs together.",
+	"Return Blade":"Throw a blade that cuts on the way out and on the way back.",
+	"Scrap Cannon":"Press F, slash, or RB to spend 1 scrap on a heavy blast.",
+	"Cold Snap":"Freeze incoming shots, then shatter them with your rail."
+}
+var hardpoints=["Arc coil","Seeker rack"]
+var tracks = ["Railgunner","Guardian"]
+var active_pilot = 0
+var pilot_pads = []
+const MENU_STICK_PRESS = .65
+const MENU_STICK_RELEASE = .35
+var menu_stick_held = {}
+var crew_cursor = [0, 0]
+var dock_cursor = [0, 0]
+var pilot_menu_cursor = []
+var pilot_menu_buttons = []
+var pilot_menu_outlines = []
+var dock = []
+var run_crew: Array = []
+var dock_view = -1
+var checkpoint_clock = 0.0
+var repair_clock = 0.0
+# Hull, shot reach, movement, shot interval, rail power, blades, pickup, dash recovery.
+const CREW = {
+	"Scout": [5,225,201,.46,1,0,74,1.85,"Balanced rail and handling."],
+	"Interceptor": [4,200,222,.33,1,0,74,1.65,"Rapid fire with a light hull."],
+	"Anvil": [8,175,168,.70,2,0,74,2.15,"Heavy double-damage rail."],
+	"Needle": [3,320,214,.66,2,0,60,1.85,"Long reach and fragile armor."],
+	"Moth": [5,150,226,.53,1,1,105,1.40,"Orbit blade and quick dash."]
+}
+var wing_rig = "Scout"
+var pressure_at = 48
+var ui = Control.new()
+var audio = Synth.new()
+var buttons = []
+var cancel_confirmation: Callable
+var panel_y = 0
+var spawn_timer = 0.0
+var beat = 0
+var beat_timer = 0.0
+var kills = 0
+var rig = "Scout"
+var music = true
+var sound = true
+var auto_aim = true
+var rng = RandomNumberGenerator.new()
+var settings = ConfigFile.new()
+# Name, description, regular spawn multiplier, hull, speed, damage, boss count.
+const DANGERS = [
+	["Outer orbit", "No modifiers. One boss on round 20.", 1.0, 1.0, 1.0, 1.0, 1],
+	["First contact", "New enemies appear.", 1.0, 1.0, 1.0, 1.0, 1],
+	["Hostile skies", "New enemies. Elite or horde on round 11 or 12.", 1.0, 1.0, 1.0, 1.0, 1],
+	["Rising threat", "New enemies. 1 elite/horde round (11–12). +12% damage and hull.", 1.0, 1.12, 1.0, 1.12, 1],
+	["Deadly orbit", "New enemies. 3 elite/horde rounds (11–18). +26% damage and hull.", 1.0, 1.26, 1.0, 1.26, 1],
+	["Twin eclipse", "3 elite/horde rounds. +40% damage/hull. Two bosses, each -25% hull.", 1.0, 1.40, 1.0, 1.40, 2],
+	["Nightmare", "Danger 5 events. +60% damage/hull, +10% speed. Projectiles and fog.", 1.0, 1.60, 1.10, 1.60, 2]
+]
+const MAPS = ["Heliopause","Ember Reach","Graveyard Grid","Ring Station","Darkside Array",
+	"Glass Reef","Twin Gates","Solar Tide","Broken Moon","Aurora Veil"]
+var selected_map = "Heliopause"
+var unlocked_danger = 0
+var danger5_clears = {}
+var event_rounds = {}
+var round_event = ""
+var hazard_clock = 4.0
+var result_recorded = false
+var settings_path = "user://flight.cfg"
+var fullscreen = false
+var online = OnlineSession.new()
+var online_menu
+var flight_network
+var encounter_director
+var encountered: Array = []
+var secret_key := false
+var secret_encounter := false
+var contract_director
+var contract_pick := ""
+var last_call := false
+var exchange_services
+var crew_stash := 0
+var selected_mode := "Standard"
+var selected_bounty := 0
+var run_seed := 0
+var draft_seed := 0
+var draft_pool: Array = []
+var seed_source: Dictionary = {}
+var launch_loadouts: Array = []
+var mode_back_to_difficulty := false
+var queued_route := 0
+var boss_started_at := -1.0
+var boss_clear_seconds := -1.0
+var archive
+var run_transmissions: Array = []
+var couriers_caught := 0
+var clean_contracts := 0
+var result_view: Dictionary = {}
+var barrier_cells: Dictionary = {}
+var barrier_map := ""
+var barrier_age := -1.0
+var barrier_round := -1
+var barrier_site_count := -1
+var selected_remix := 0
+const REMIX_OPTIONS = ["Classic Warden","Charge opening","Overload opening"]
+const HUD_LAYOUTS = ["Classic","Centered","Lower edge"]
+
+func nightmare_progress():
+	var total=0
+	for character in CREW:
+		for map_name in MAPS:
+			if danger5_clears.get(character+"|"+map_name,false): total+=1
+	return total
+
+func danger_unlocked(value):
+	return value>=0 and value<DANGERS.size() and (nightmare_progress()>=10 if value==6 else value<=unlocked_danger)
+
+func load_progress():
+	unlocked_danger=clampi(int(settings.get_value("progress","danger",0)),0,5)
+	var saved=settings.get_value("progress","danger5_clears",{})
+	danger5_clears=saved if saved is Dictionary else {}
+	selected_map=settings.get_value("flight","map",MAPS[0])
+	if selected_map not in MAPS: selected_map=MAPS[0]
+	selected_danger=clampi(int(settings.get_value("flight","danger",0)),0,6)
+	selected_remix=clampi(int(settings.get_value("flight","remix",0)),0,2)
+	if not danger_unlocked(selected_danger): selected_danger=0
+
+func plan_events():
+	event_rounds.clear()
+	if run_danger<2: return
+	var candidates=[11,12] if run_danger<4 else [11,12,13,14,15,16,17,18]
+	for i in (1 if run_danger<4 else 3):
+		var index=rng.randi_range(0,candidates.size()-1)
+		event_rounds[candidates[index]]="elite" if rng.randf()<.5 else "horde"
+		candidates.remove_at(index)
+
+func begin_round():
+	var number := planned_round()
+	if active_round==number: return
+	active_round=number
+	if run_mode=="Route Map" and number>1:
+		var route := route_options(number)
+		run_map=route[queued_route]
+		active_lamps.clear()
+		announce("ROUTE   /   "+run_map.to_upper())
+	if number==14 and last_call and run_mode!="Route Map":
+		next_dock+=10
+		wave_delay+=10
+	stage_sites=StageLayout.layout(run_map,ARENA_SIZE,active_round)
+	barrier_age=-1.0
+	ore_deposits.clear()
+	if number<=survival_waves() or endless_started:
+		spawn_ore_deposit()
+		if run_mode=="Route Map" and number>1 and queued_route==1: spawn_ore_deposit()
+	start_contract(number)
+	round_event=event_rounds.get(number, "")
+	if round_event=="elite": spawn_enemy("elite")
+	if not round_event.is_empty(): announce("ROUND %02d / %s INCOMING"%[number,round_event.to_upper()])
+	var new_encounter := number in [5,9,13,17] or (endless_started and number%2==1)
+	if new_encounter and not round_event in ["elite","horde"]:
+		var available := Encounters.ELITES.filter(func(kind): return kind not in encountered)
+		if available.is_empty() and endless_started:
+			encountered.clear()
+			available=Encounters.ELITES.duplicate()
+		if not available.is_empty():
+			var kind: String = available[rng.randi_range(0,available.size()-1)]
+			if run_mode=="Route Map" and queued_route==1 and number%3==0: kind="false_dock"
+			encountered.append(kind)
+			encounter_director.start(kind)
+			announce("ELITE INBOUND   /   "+Encounters.ENEMIES[kind][0].to_upper())
+			radio("Dispatch · Heavy contact. Watch its first move.")
+	if number==7 and round_event.is_empty():
+		encounter_director.start("courier")
+		announce("PAYDAY PURSUIT   /   Catch the courier before it escapes")
+	if number==15 and not secret_key and not endless_started:
+		var center := crew_center()
+		var site := (center+Vector2.from_angle(rng.randf_range(0,TAU))*277.0).clamp(ARENA_MIN+Vector2.ONE*32,ARENA_MAX-Vector2.ONE*32)
+		salvage.append({"p":site,"used":false,"key":true})
+	if number in [3,7,11,15,19] and not endless_started and number<=survival_waves():
+		place_transmission(number)
+
+func place_transmission(number: int):
+	var center := crew_center()
+	var code := posmod(hash("%s/%d/%d" % [run_map,run_seed,number]),PilotArchive.TRANSMISSIONS.size())
+	var direction := Vector2.from_angle(float(code)*TAU/PilotArchive.TRANSMISSIONS.size())
+	var site := (center+direction*255.0).clamp(ARENA_MIN+Vector2.ONE*52,ARENA_MAX-Vector2.ONE*52)
+	if run_map=="Graveyard Grid":
+		var distance := INF
+		var wreck_site := site
+		for wreck in stage_sites:
+			var separation: float = site.distance_squared_to(wreck.p)
+			if separation<distance:
+				wreck_site=Vector2(wreck.p)+direction*48.0
+				distance=separation
+		site=wreck_site.clamp(ARENA_MIN,ARENA_MAX)
+	salvage.append({"p":site,"used":false,"transmission":code})
+
+func start_contract(number: int):
+	contract={}
+	if number<=0 or (number>survival_waves() and not endless_started): return
+	var kind: String = FlightContracts.SCHEDULE[(number-1)%FlightContracts.SCHEDULE.size()]
+	if run_mode=="Bounty Board": kind=FlightModes.BOUNTIES[run_bounty][5]
+	if run_mode=="Route Map" and number>1: kind="relay" if queued_route==0 else "ore"
+	var alternate_reward := ""
+	if kind=="double":
+		kind="evac" if contract_pick=="evac" else "tug"
+		if kind=="evac": alternate_reward="reroll"
+	elif kind=="last_call" and not last_call:
+		kind="chain"
+	elif kind=="lock" and number>6 and squad>1:
+		kind="split_relays"
+	var core_goals := {"ore":2,"crystals":8+4*(squad-1),"relay":4,"chain":5}
+	var goal: float = core_goals.get(kind,FlightContracts.GOALS.get(kind,1))
+	contract={"kind":kind,"goal":goal,"progress":0.0,"awarded":false}
+	if not alternate_reward.is_empty(): contract.reward=alternate_reward
+	if kind=="relay":
+		var bearing=number*2.399963
+		var offset=Vector2.from_angle(bearing)*Vector2(320,185)
+		var center := crew_center()
+		contract.site=(center+offset).clamp(ARENA_MIN+Vector2.ONE*70,ARENA_MAX-Vector2.ONE*70)
+		if not ore_deposits.is_empty() and contract.site.distance_to(ore_deposits[0].p)<RELAY_RADIUS+ORE_RADIUS+14:
+			contract.site=(center-offset).clamp(ARENA_MIN+Vector2.ONE*70,ARENA_MAX-Vector2.ONE*70)
+	elif kind in FlightContracts.GOALS:
+		contract_director.configure(kind,crew_center())
+
+func update_contract(kind: String, amount: float):
+	if state!="flight" or contract.get("kind")!=kind or contract.get("failed",false) or contract.progress>=contract.goal: return
+	if kind=="chain":
+		contract.progress=maxf(contract.progress,minf(amount,contract.goal))
+	else:
+		contract.progress=minf(contract.progress+amount,contract.goal)
+	if is_equal_approx(contract.progress,float(contract.goal)):
+		contract.progress=float(contract.goal)
+		cue("contract",-13)
+
+func settle_contract():
+	if contract.is_empty() or contract.awarded or contract.get("failed",false): return
+	if contract.kind in ["clean","antenna","last_call"]: contract.progress=contract.goal
+	if contract.progress<contract.goal: return
+	contract.awarded=true
+	contracts_cleared+=1
+	score+=75
+	if contract.kind=="clean": clean_contracts+=1
+	for q in pilots:
+		if q.hp>0 and q.rig=="Scout": q.mastery=q.get("mastery",0)+1
+		if contract.get("reward")=="reroll":
+			q.bonus_rerolls=q.get("bonus_rerolls",0)+1
+		else:
+			q.wallet+=CONTRACT_SCRAP
+		if contract.kind=="clean": q.exchange_voucher=4
+		if contract.kind=="last_call": q.rare_offer=true
+
+func planned_round() -> int:
+	var current := int((next_dock-wave_delay)/wave_length())
+	return current if endless_started else mini(survival_waves()+1,current)
+
+func boss_start_time() -> int:
+	return survival_waves()*wave_length()+wave_delay
+
+func route_options(number: int) -> Array:
+	var location := MAPS.find(run_map)
+	var relay_map: String = MAPS[posmod(location+1+number%3,MAPS.size())]
+	var salvage_map: String = MAPS[posmod(location+5+number%4,MAPS.size())]
+	return [relay_map,salvage_map]
+
+func switch_route():
+	if state!="shop" or run_mode!="Route Map" or dock[0].ready: return
+	queued_route=1-queued_route
+	cue("select",-15)
+	show_shop()
+
+func dock_contract_choice():
+	if state!="shop" or dock[0].ready: return
+	match planned_round():
+		13: contract_pick="evac" if contract_pick!="evac" else "tug"
+		14: last_call=not last_call
+		_: return
+	cue("select",-15)
+	show_shop()
+
+func regular_enemy(roll):
+	if age>=155 and roll>=.91 and roll<.94: return "thief"
+	if age>=94 and roll>=.94: return "assembler"
+	if run_danger>=2 and age>=120 and roll<.08: return "disruptor"
+	if run_danger>=1 and age>=60 and roll>=.08 and roll<.16: return "stalker"
+	if age>=90 and roll<.12: return "bomber"
+	if age>=60 and roll>=.12 and roll<.24: return "sentinel"
+	if age>=30 and roll>=.24 and roll<.43: return "lancer"
+	if age>=9 and roll>=.43 and roll<.66: return "spitter"
+	return "drone"
+
+func advance_environment(dt):
+	if run_danger!=6 and run_mode!="Blackout Run": return
+	hazard_clock-=dt
+	if hazard_clock<=0:
+		hazard_clock=6.0
+		var center := crew_center()
+		var x := maxf(0, center.x-530)
+		environment_warnings.append({"x":x,"end":ARENA_SIZE.x,"y":clampf(center.y+rng.randf_range(-155,155),105,ARENA_SIZE.y-40),"left":1.4})
+		if run_mode=="Blackout Run": cue("warning",-17,1.23)
+	for warning in environment_warnings:
+		warning.left-=dt
+		if warning.left<=0:
+			for i in 5:
+				threats.append({"p":Vector2(warning.get("x",12.0),warning.y+(i-2)*14),"v":Vector2(260,0),"left":8.0,"gold":true,"source":"Solar crossing"})
+	environment_warnings=environment_warnings.filter(func(w): return w.left>0)
+
+var selected_danger = 0
+var difficulty_crew = 1
+
+func _ready():
+	if polish_nightmare: get_window().title=PolishNightmare.TITLE
+	GOODS.merge(Catalog.build())
+	icons = Icons.build(GOODS, MODULES, Catalog)
+	rng.randomize()
+	encounter_director=Encounters.new(self)
+	contract_director=FlightContracts.new(self)
+	exchange_services=ExchangeServices.new(self)
+	Input.joy_connection_changed.connect(pad_connection_changed)
+	load_sky()
+	settings.load(settings_path)
+	load_progress()
+	archive=PilotArchive.new(self)
+	best = int(settings.get_value("flight","best",0))
+	rig = settings.get_value("flight","rig","Scout")
+	wing_rig = settings.get_value("flight","wing_rig","Scout")
+	if not CREW.has(rig) or (rig=="Interceptor" and best<750): rig="Scout"
+	if not CREW.has(wing_rig) or (wing_rig=="Interceptor" and best<750): wing_rig="Scout"
+	sound = settings.get_value("audio","effects",true)
+	music = settings.get_value("audio","music",true)
+	reduced_motion = settings.get_value("flight","reduce_motion",false)
+	auto_aim = settings.get_value("flight","auto_aim",true)
+	hazard_shapes=settings.get_value("display","hazard_shapes",false)
+	hud_layout=clampi(settings.get_value("display","hud_layout",0),0,HUD_LAYOUTS.size()-1)
+	radio_enabled=settings.get_value("flight","radio",true)
+	ghost_enabled=settings.get_value("flight","ghost",true)
+	fullscreen = settings.get_value("display","fullscreen",false)
+	if fullscreen: get_window().mode=Window.MODE_FULLSCREEN
+	add_child(audio)
+	var layer = CanvasLayer.new()
+	add_child(layer)
+	layer.add_child(ui)
+	ui.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.size=SIZE
+	online.name="OnlineSession"
+	online.polish_nightmare=polish_nightmare
+	add_child(online)
+	online_menu=OnlineMenu.new(self,online)
+	flight_network=FlightNetwork.new(self,online)
+	online.changed.connect(online_changed)
+	online.partner_lost.connect(online_partner_lost)
+	hangar()
+
+func save_settings():
+	settings.set_value("progress","danger",unlocked_danger)
+	settings.set_value("progress","danger5_clears",danger5_clears)
+	settings.set_value("flight","map",selected_map)
+	settings.set_value("flight","remix",selected_remix)
+	settings.set_value("flight","danger",selected_danger)
+	settings.set_value("flight","rig",rig)
+	settings.set_value("flight","wing_rig",wing_rig)
+	settings.set_value("flight","best",best)
+	settings.set_value("flight","reduce_motion",reduced_motion)
+	settings.set_value("flight","auto_aim",auto_aim)
+	settings.set_value("display","hazard_shapes",hazard_shapes)
+	settings.set_value("display","hud_layout",hud_layout)
+	settings.set_value("flight","radio",radio_enabled)
+	settings.set_value("flight","ghost",ghost_enabled)
+	settings.set_value("audio","effects",sound)
+	settings.set_value("audio","music",music)
+	settings.set_value("display","fullscreen",fullscreen)
+	settings.save(settings_path)
+
+func cue(key, volume=-9.0, pitch=1.0):
+	if sound: audio.cue(key,volume,pitch)
+	if flight_network!=null: flight_network.record_cue(key,volume,pitch)
+
+func clear_ui():
+	cancel_confirmation=Callable()
+	queue_redraw()
+	for node in ui.get_children():
+		ui.remove_child(node)
+		node.queue_free()
+	buttons.clear()
+	pilot_menu_buttons.clear()
+	pilot_menu_outlines.clear()
+
+func caption(s,p,font_size,color=WHITE,translate_text=true,wrap_width=0.0):
+	var node=Label.new()
+	if wrap_width>0:
+		node.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		node.size.x=wrap_width
+	node.text=localized(s) if translate_text else s
+	node.position=p
+	node.add_theme_font_size_override("font_size",font_size)
+	node.add_theme_color_override("font_color",color)
+	ui.add_child(node)
+	return node
+
+func box(color,border):
+	var style=StyleBoxFlat.new()
+	style.bg_color=color
+	style.border_color=border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.content_margin_left=16
+	style.content_margin_right=16
+	return style
+
+func menu_card(bounds: Rect2, accent: Color):
+	var card=Panel.new()
+	card.position=bounds.position
+	card.size=bounds.size
+	card.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var style=box(Color("#121d32ed") if not polish_nightmare else Color("#2a1b2aee"),Color(accent,.34))
+	style.border_width_top=2
+	style.shadow_color=Color(0,0,0,.28)
+	style.shadow_size=8
+	card.add_theme_stylebox_override("panel",style)
+	ui.add_child(card)
+
+func wrapped_caption(content: String, position: Vector2, width: float, font_size: int, tint: Color) -> Label:
+	return caption(content,position,font_size,tint,true,width)
+
+func button(s,p,w,callback,primary=false):
+	var b=Button.new()
+	b.text=localized(s)
+	b.position=p
+	b.size=Vector2(w,39)
+	b.alignment=HORIZONTAL_ALIGNMENT_LEFT
+	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.add_theme_font_size_override("font_size",17)
+	var normal=box(Color("#16373d") if primary else INK,ICE if primary else Color("#405069"))
+	if polish_nightmare:
+		normal=box(Color("#65182a") if primary else Color("#241824"),Color("#f57389") if primary else Color("#684354"))
+	normal.border_width_left=3 if primary else 1
+	b.add_theme_stylebox_override("normal",normal)
+	b.add_theme_stylebox_override("hover",box(Color("#225053"),ICE))
+	b.add_theme_stylebox_override("pressed",box(Color("#336471"),WHITE))
+	if polish_nightmare:
+		b.add_theme_stylebox_override("hover",box(Color("#831f3a"),WHITE))
+		b.add_theme_stylebox_override("pressed",box(Color("#9f2142"),WHITE))
+	var focus=box(Color.TRANSPARENT,WHITE)
+	focus.set_border_width_all(2)
+	b.add_theme_stylebox_override("focus",focus)
+	b.add_theme_stylebox_override("disabled",box(Color("#101726"),Color("#2c3649")))
+	b.add_theme_color_override("font_disabled_color",Color("#93a0b9"))
+	b.pressed.connect(callback)
+	ui.add_child(b)
+	buttons.append(b)
+	if buttons.size()==1: b.grab_focus()
+	if buttons.size()>1:
+		var prev=buttons[buttons.size()-2]
+		prev.focus_neighbor_bottom=b.get_path()
+		b.focus_neighbor_top=prev.get_path()
+	buttons[0].focus_neighbor_top=b.get_path()
+	b.focus_neighbor_bottom=buttons[0].get_path()
+	return b
+
+func hangar():
+	state="hangar"
+	selected_mode="Standard"
+	clear_ui()
+	var title=caption("NIGHTWAKE",Vector2(51,76),64 if polish_nightmare else 74)
+	var title_font=FontVariation.new()
+	title_font.base_font=ThemeDB.fallback_font
+	title_font.variation_embolden=.65
+	title.add_theme_font_override("font",title_font)
+	caption("Arcade survival for one or two pilots",Vector2(56,179),21,MUTED)
+	var y=266
+	var checkpoint=FlightSave.read(settings_path,false)
+	if not checkpoint.is_empty():
+		button("Resume flight",Vector2(56,y),430,restore_flight.bind(checkpoint),true)
+		var saved_mode: String = checkpoint.get("run_mode","Standard")
+		var saved_round := int((checkpoint.next_dock-checkpoint.get("wave_delay",0))/FlightModes.FORMATS[saved_mode][1])
+		if checkpoint.phase in ["upgrade","shop"]: saved_round-=1
+		var detail=caption(localized("%s  /  Round %d")%[localized(checkpoint.run_map),saved_round],Vector2(236,y+8),15,ICE)
+		detail.size.x=234
+		detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+		detail.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		y+=48
+	button("Launch solo",Vector2(56,y),430,crew_screen.bind(1),checkpoint.is_empty())
+	button("Launch local co-op",Vector2(56,y+48),430,crew_screen.bind(2))
+	if OS.has_feature("web"):
+		caption("Online co-op is available in the Windows build.",Vector2(56,y+104),17,MUTED)
+	else:
+		button("Online co-op & friends",Vector2(56,y+96),430,open_online)
+	button("Flight controls",Vector2(56,y+144),430,guide)
+	button("Settings",Vector2(56,y+192),430,options)
+	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
+	button("Pilot archive",Vector2(775,593),315,archive.show)
+	var best_label=caption("PERSONAL BEST",Vector2(56,594),13,MUTED)
+	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,590) if polish_nightmare else Vector2(179,590),19,ICE)
+
+func open_online():
+	online_refresh_loadout(false)
+	online_menu.show()
+
+func online_refresh_loadout(ready):
+	online.set_loadout([rig,tracks[0],hardpoints[0]],ready,{"blueprints":archive.unlocked_blueprints(),
+		"appearance":archive.appearance(0),"wishlist":settings.get_value("exchange","wishlist_0",[])})
+
+func online_changed():
+	if state in ["online","online_lobby"]: online_menu.show()
+
+func online_partner_lost():
+	if online.mode==online.HOST:
+		if not run_crew.is_empty() and save_flight():
+			online.note=localized("Flight saved. Reconnect with the same crew to resume.")
+		flight_network.to_lobby()
+	else:
+		flight_network.reset()
+		flight_network.revision=0
+		online_pilot=-1
+		online_menu.show()
+
+func online_can_launch():
+	if online.mode!=online.HOST or online.guests.is_empty(): return false
+	for pilot in online.guests.values():
+		var loadout: Array = pilot.loadout
+		if not pilot.ready or loadout.size()!=3 or not CREW.has(loadout[0]) or not PATHS.has(loadout[1]) or not HARDPOINTS.has(loadout[2]):
+			return false
+	return true
+
+func back_from_difficulty():
+	if online.mode==online.HOST: online_menu.show()
+	else: crew_screen(difficulty_crew,false)
+
+func crew_screen(count,reset_selection=true):
+	state="crew"
+	var coop=count==2
+	if coop and reset_selection:
+		crew_cursor=[0,0]
+		assign_local_pads(count)
+	panel("Outfit your crew","Select a hull, build and secondary weapon for each pilot.")
+	for i in count:
+		var x=250 if count==1 else 125+i*470
+		var width=650 if count==1 else 438
+		var hull_name=rig if i==0 else wing_rig
+		var stats=CREW[hull_name]
+		menu_card(Rect2(x-13,247,width+26,254),ICE if i==0 else GOLD)
+		caption("PILOT %02d"%(i+1),Vector2(x,253),14,ICE if i==0 else GOLD)
+		if coop:
+			var keys="W / S + Space" if i==0 else "Up / Down + Enter"
+			caption(localized(keys)+localized(" or controller"),Vector2(x+100,253),14,MUTED)
+		var first=buttons.size()
+		button(localized("%s    /    %d hull    /    %d rail range")%[localized(hull_name),stats[0],stats[1]],Vector2(x,283),width,cycle_crew.bind(i,count))
+		caption(stats[8],Vector2(x+12,326),15,MUTED)
+		button(localized(tracks[i])+"    /    "+localized(PATHS[tracks[i]][0]),Vector2(x,366),width,cycle_track.bind(i,count))
+		button(hardpoints[i],Vector2(x,421),width,cycle_hardpoint.bind(i,count))
+		buttons.back().icon=icons[hardpoints[i]]
+		caption(HARDPOINTS[hardpoints[i]],Vector2(x+12,465),15,MUTED)
+		if coop: pilot_menu_buttons.append(buttons.slice(first))
+	panel_y=516
+	action("Choose difficulty  /  Pilot 01" if coop else "Choose difficulty",difficulty_screen.bind(count))
+	action("Back to hangar  /  Pilot 01" if coop else "Back to hangar",hangar)
+	if not coop: return
+	pilot_menu_buttons[0].append_array(buttons.slice(-2))
+	activate_pilot_menu(crew_cursor)
+
+func activate_pilot_menu(cursor):
+	pilot_menu_cursor=cursor
+	for b in buttons: b.focus_mode=Control.FOCUS_NONE
+	for i in pilot_menu_buttons.size():
+		var outline=Panel.new()
+		outline.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var style=box(Color.TRANSPARENT,ICE if i==0 else GOLD)
+		style.set_border_width_all(2)
+		outline.add_theme_stylebox_override("panel",style)
+		ui.add_child(outline)
+		pilot_menu_outlines.append(outline)
+		select_pilot_row(i,0)
+
+func select_pilot_row(pilot,step):
+	var rows=pilot_menu_buttons[pilot]
+	var outline=pilot_menu_outlines[pilot]
+	outline.hide()
+	if rows.is_empty(): return
+	var row=clampi(pilot_menu_cursor[pilot],0,rows.size()-1)+step
+	for offset in rows.size():
+		var index=posmod(row+offset*(-1 if step<0 else 1),rows.size())
+		var selected=rows[index]
+		if selected.disabled: continue
+		pilot_menu_cursor[pilot]=index
+		outline.position=selected.position
+		outline.size=selected.size
+		outline.show()
+		break
+
+func difficulty_screen(count):
+	state="difficulty"
+	difficulty_crew=count
+	panel("Choose your danger","Win each danger to unlock the next. Nightmare: 10 unique Danger 5 clears.")
+	menu_card(Rect2(13,250,229,273),GOLD)
+	for i in DANGERS.size():
+		button(localized("Danger %d  /  %s")%[i,localized(DANGERS[i][0])],Vector2(250,250+i*35),650,select_danger.bind(i),i==selected_danger)
+		var unlock_hint=localized("\nUnlocked from the start.")
+		if i==6: unlock_hint=localized("\nWin 10 unique Danger 5 hull/map combinations.")
+		elif i>0: unlock_hint=localized("\nWin Danger %d to unlock.")%(i-1)
+		buttons.back().tooltip_text=localized(DANGERS[i][1])+unlock_hint
+		buttons.back().disabled=not danger_unlocked(i)
+		if not danger_unlocked(i): buttons.back().text+=localized("  /  LOCKED")
+		buttons.back().size.y=33
+	caption(DANGERS[selected_danger][1],Vector2(250,509),15,GOLD)
+	button(localized("Map: ")+localized(selected_map),Vector2(20,280),215,cycle_map)
+	buttons.back().tooltip_text=localized(StageLayout.STAGES[selected_map][0])
+	var preview_texture=ember_backdrop if selected_map=="Ember Reach" else backdrop
+	if preview_texture:
+		menu_card(Rect2(914,245,225,158),ICE)
+		var preview=TextureRect.new()
+		preview.texture=preview_texture
+		preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		preview.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		preview.position=Vector2(921,251)
+		preview.size=Vector2(211,119)
+		preview.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		ui.add_child(preview)
+		caption(selected_map,Vector2(922,378),16,ICE)
+		wrapped_caption(localized(StageLayout.STAGES[selected_map][0]),Vector2(922,410),210,14,MUTED)
+	caption(localized("Nightmare: %d / 10")%mini(10,nightmare_progress()),Vector2(25,330),16,GOLD)
+	caption("Unique hull/map wins",Vector2(25,356),15,MUTED)
+	var row=0
+	for character in CREW:
+		var cleared=danger5_clears.get(character+"|"+selected_map,false)
+		caption(("[+] " if cleared else "[ ] ")+localized(character),Vector2(25,390+row*24),15,ICE if cleared else MUTED)
+		row+=1
+	panel_y=544
+	action("Launch Nightmare" if selected_danger==6 else localized("Launch Danger %d")%selected_danger,request_launch.bind(count))
+	action("Back to lobby" if online.mode==online.HOST else "Back to crew",back_from_difficulty)
+	button(REMIX_OPTIONS[selected_remix],Vector2(913,465),225,cycle_remix)
+	buttons.back().tooltip_text="Choose the attack pattern the Warden opens with."
+	button(selected_mode,Vector2(913,510),225,mode_screen.bind(count,true))
+	buttons.back().tooltip_text="Choose the flight format."
+	buttons[selected_danger].grab_focus()
+
+func mode_screen(count: int, from_difficulty: bool):
+	state="modes"
+	difficulty_crew=count
+	mode_back_to_difficulty=from_difficulty
+	draw_menu_background(.94)
+	caption("Flight modes",Vector2(53,40),50)
+	caption("Choose a run format or enter a shared flight code.",Vector2(56,110),18,MUTED)
+	var row := 0
+	for format in FlightModes.FORMATS:
+		if format=="Seeded Flight": continue
+		var position := Vector2(56+(row%2)*531,151+floorf(row*.5)*66)
+		var label: String = format
+		if format=="Bounty Board": label+=" · "+FlightModes.BOUNTIES[selected_bounty][0]
+		button(label,position,512,pick_mode.bind(format),selected_mode==format)
+		buttons.back().disabled=online.mode==online.HOST and format=="Test Range"
+		buttons.back().tooltip_text=FlightModes.FORMATS[format][2]
+		caption(FlightModes.FORMATS[format][2],position+Vector2(2,39),14,MUTED)
+		row+=1
+	var code := LineEdit.new()
+	code.placeholder_text="Paste a Nightwake flight code"
+	code.position=Vector2(56,494)
+	code.size=Vector2(512,39)
+	code.max_length=512
+	ui.add_child(code)
+	button("Load shared flight",Vector2(585,494),245,use_seed_code.bind(code))
+	button("Next bounty",Vector2(845,494),251,cycle_bounty)
+	button("Back",Vector2(56,557),270,leave_modes)
+
+func leave_modes():
+	if mode_back_to_difficulty: difficulty_screen(difficulty_crew)
+	else: hangar()
+
+func cycle_bounty():
+	selected_bounty=(selected_bounty+1)%FlightModes.BOUNTIES.size()
+	mode_screen(difficulty_crew,mode_back_to_difficulty)
+
+func use_seed_code(input: LineEdit):
+	var parsed := FlightModes.parse_code(input.text,MAPS,CREW,PATHS,HARDPOINTS)
+	if parsed.is_empty() or not danger_unlocked(parsed.get("danger",-1)):
+		input.text=""
+		input.placeholder_text="Invalid code or locked danger"
+		return
+	if (online.mode==online.HOST and parsed.loadouts.size()!=online.guests.size()+1) or (online.mode!=online.HOST and parsed.loadouts.size()>2):
+		input.text=""
+		input.placeholder_text=localized("Choose a flight code that matches your crew size.")
+		return
+	seed_source=parsed
+	selected_map=parsed.map
+	selected_danger=parsed.danger
+	selected_remix=parsed.remix
+	difficulty_crew=parsed.loadouts.size()
+	pick_mode("Seeded Flight")
+
+func pick_mode(format: String):
+	selected_mode=format
+	if format=="Daily Flight":
+		var daily := daily_config()
+		selected_map=daily.map
+		selected_danger=daily.danger
+		selected_remix=daily.remix
+		draft_seed=daily.seed
+		draft_pool=daily.loadout
+	elif format=="Draft Flight":
+		draft_seed=rng.randi()
+		draft_pool=FlightModes.draft(draft_seed,CREW.keys(),PATHS.keys(),HARDPOINTS.keys())
+	elif format=="Bounty Board":
+		selected_map=FlightModes.BOUNTIES[selected_bounty][4]
+	else:
+		draft_pool=[]
+	if format in ["Daily Flight","Draft Flight"]:
+		rig=draft_choice(rig,0,0)
+		wing_rig=draft_choice(wing_rig,0,1)
+		for i in 2:
+			tracks[i]=draft_choice(tracks[i],1,i)
+			hardpoints[i]=draft_choice(hardpoints[i],2,i)
+	if format=="Seeded Flight" or (mode_back_to_difficulty and (online.mode==online.HOST or format not in ["Draft Flight","Daily Flight"])):
+		difficulty_screen(difficulty_crew)
+	else:
+		crew_screen(difficulty_crew)
+
+func daily_config() -> Dictionary:
+	return FlightModes.daily(Time.get_date_string_from_system(true),MAPS,["Scout","Anvil","Needle","Moth"],PATHS.keys(),HARDPOINTS.keys())
+
+func uses_draft() -> bool:
+	return selected_mode in ["Draft Flight","Daily Flight"] and not draft_pool.is_empty()
+
+func draft_choice(value: String, category: int, pilot: int) -> String:
+	if not uses_draft(): return value
+	var options: Array = draft_pool[category]
+	return value if value in options else options[pilot%options.size()]
+
+func lock_launch_configuration():
+	run_seed=rng.randi()
+	if run_mode=="Daily Flight":
+		var daily := daily_config()
+		run_seed=daily.seed
+		run_map=daily.map
+		run_danger=daily.danger
+		run_remix=daily.remix
+		draft_pool=daily.loadout
+	elif run_mode=="Draft Flight":
+		run_seed=draft_seed
+	elif run_mode=="Seeded Flight":
+		run_seed=seed_source.seed
+		run_map=seed_source.map
+		run_danger=seed_source.danger
+		run_remix=seed_source.remix
+	rng.seed=run_seed
+
+func share_flight():
+	if launch_loadouts.is_empty(): return
+	DisplayServer.clipboard_set(FlightModes.share_code(run_seed,run_map,run_danger,run_remix,launch_loadouts))
+	cue("select",-14)
+	if state=="results":
+		var copied := buttons.filter(func(control):return control.text=="Copy flight code")
+		if not copied.is_empty(): copied[0].text="Flight code copied"
+
+func supported_share() -> bool:
+	return run_mode in ["Standard","Seeded Flight","Daily Flight","Draft Flight"] and not launch_loadouts.is_empty()
+
+func cycle_map():
+	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
+	selected_map=MAPS[(MAPS.find(selected_map)+1)%MAPS.size()]
+	save_settings()
+	difficulty_screen(difficulty_crew)
+	buttons[7].grab_focus()
+
+func cycle_remix():
+	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
+	selected_remix=(selected_remix+1)%REMIX_OPTIONS.size()
+	save_settings()
+	difficulty_screen(difficulty_crew)
+	buttons.back().grab_focus()
+
+func select_danger(value):
+	if not danger_unlocked(value): return
+	selected_danger=clampi(value,0,DANGERS.size()-1)
+	save_settings()
+	difficulty_screen(difficulty_crew)
+
+func cycle_hardpoint(index,count):
+	var names=draft_pool[2] if uses_draft() else HARDPOINTS.keys()
+	hardpoints[index]=names[(names.find(hardpoints[index])+1)%names.size()]
+	refresh_crew_choice(index,count,2)
+
+func cycle_track(index,count):
+	var names=draft_pool[1] if uses_draft() else PATHS.keys()
+	tracks[index]=names[(names.find(tracks[index])+1)%names.size()]
+	refresh_crew_choice(index,count,1)
+
+func next_rig(current):
+	var names=draft_pool[0].duplicate() if uses_draft() else CREW.keys()
+	if best<750 and not uses_draft(): names.erase("Interceptor")
+	return names[(names.find(current)+1)%names.size()]
+
+func cycle_crew(index,count):
+	if index==0: rig=next_rig(rig)
+	else: wing_rig=next_rig(wing_rig)
+	save_settings()
+	refresh_crew_choice(index,count,0)
+
+func refresh_crew_choice(pilot,count,row):
+	if count==2: crew_cursor[pilot]=row
+	crew_screen(count,false)
+	if count==1: buttons[row].grab_focus()
+
+func guide():
+	state="guide"
+	draw_menu_background(.85)
+	caption("Flight controls",Vector2(53,48),54)
+	menu_card(Rect2(56,136,432,416),ICE)
+	menu_card(Rect2(508,136,588,416),GOLD)
+	caption("Inputs",Vector2(76,156),21,ICE)
+	caption("Combat and salvage",Vector2(528,156),21,GOLD)
+	var inputs="P1     WASD to fly  /  Space to dash\nP2     Arrow keys to fly  /  Enter to dash\nPad   Left stick to fly  /  Right stick to aim  /  Cross (A) to dash\nEsc or Options    Pause or resume"
+	var input_text=wrapped_caption(inputs,Vector2(76,200),392,17,WHITE)
+	input_text.add_theme_constant_override("line_spacing",8)
+	wrapped_caption("In solo and online, either keyboard layout works.",Vector2(76,357),392,16,MUTED)
+	wrapped_caption("Brake / recall / cannon / ping\nP1 Q E F G · P2 , . / Num 0 · Pad B X RB Y",Vector2(76,408),392,14,WHITE)
+	caption("F11   /   Fullscreen",Vector2(76,475),15,MUTED)
+	caption("F8   /   Save recent replay",Vector2(76,506),15,MUTED)
+	var combat="Hold the right stick in any direction to fire your rail.\nAuto Aim prioritizes nearby enemies, then ore deposits.\nWith Auto Aim off, keyboard movement aims and fires the rail.\nBreak gold ore deposits and fly close to collect scrap for the Exchange.\nDash through fire. Stay near a downed pilot for two seconds to revive them.\nReach round 20 to face the Warden."
+	var combat_text=wrapped_caption(combat,Vector2(528,200),548,16,WHITE)
+	combat_text.add_theme_constant_override("line_spacing",1)
+	wrapped_caption("Pick up green repair caches mid-wave or patch your hull at the Exchange.",Vector2(528,438),548,16,REPAIR_TINT)
+	wrapped_caption("Complete optional flight contracts for extra scrap at the next dock.",Vector2(528,492),548,16,ICE)
+	button("Return to hangar",Vector2(56,570),345,hangar,true)
+
+func options():
+	state="options"
+	clear_ui()
+	caption("Settings",Vector2(53,51),54)
+	menu_card(Rect2(56,141,436,419),ICE)
+	button(localized("Sound effects     ")+localized("On" if sound else "Off"),Vector2(76,161),396,toggle.bind("sound"))
+	button(localized("Synth score          ")+localized("On" if music else "Off"),Vector2(76,211),396,toggle.bind("music"))
+	button(localized("Reduced motion    ")+localized("On" if reduced_motion else "Off"),Vector2(76,261),396,toggle.bind("motion"))
+	button(localized("Auto Aim     ")+localized("On" if auto_aim else "Off"),Vector2(76,311),396,toggle.bind("auto_aim"))
+	wrapped_caption("When off, aim and fire with the right stick or keyboard movement.",Vector2(79,355),388,15,MUTED)
+	button(localized("Starting rig     ")+localized(rig),Vector2(76,409),396,cycle_rig)
+	wrapped_caption(CREW[rig][8],Vector2(79,452),388,15,MUTED)
+	button(localized("Fullscreen     ")+localized("On" if fullscreen else "Off"),Vector2(76,501),396,toggle_fullscreen.bind(true))
+	button("Return to hangar",Vector2(56,578),345,hangar,true)
+	menu_card(Rect2(513,141,568,299),GOLD)
+	var keys := ["hazard_shapes","hud_layout","ghost","radio"]
+	var labels := ["Hazard shapes     "+("On" if hazard_shapes else "Off"),"HUD layout     "+HUD_LAYOUTS[hud_layout],
+		"Personal best ghost     "+("On" if ghost_enabled else "Off"),"Pilot radio     "+("On" if radio_enabled else "Off")]
+	for i in keys.size():
+		button(labels[i],Vector2(535,161+52*i),524,toggle_presentation.bind(keys[i],i))
+
+func toggle_presentation(key: String, index: int):
+	match key:
+		"hazard_shapes": hazard_shapes=not hazard_shapes
+		"hud_layout": hud_layout=(hud_layout+1)%HUD_LAYOUTS.size()
+		"ghost": ghost_enabled=not ghost_enabled
+		"radio": radio_enabled=not radio_enabled
+	save_settings()
+	options()
+	buttons[buttons.size()-4+index].grab_focus()
+
+func toggle_fullscreen(focus_control := false):
+	fullscreen=not fullscreen
+	get_window().mode=Window.MODE_FULLSCREEN if fullscreen else Window.MODE_WINDOWED
+	save_settings()
+	if state=="options":
+		var selected=buttons.find(get_viewport().gui_get_focus_owner())
+		options()
+		if focus_control: buttons[5].grab_focus()
+		elif selected>=0: buttons[selected].grab_focus()
+
+func cycle_rig():
+	rig=next_rig(rig)
+	save_settings()
+	options()
+	buttons[4].grab_focus()
+
+func toggle(key):
+	var idx=0
+	if key=="sound":
+		sound=not sound
+		if not sound: audio.stop_effects()
+	if key=="music":
+		music=not music
+		if not music: audio.stop_music()
+		idx=1
+	if key=="motion":
+		reduced_motion=not reduced_motion
+		idx=2
+	if key=="auto_aim":
+		auto_aim=not auto_aim
+		idx=3
+	save_settings()
+	options()
+	buttons[idx].grab_focus()
+
+func draw_menu_background(opacity=.91):
+	clear_ui()
+	var scrim=ColorRect.new()
+	scrim.size=SIZE
+	scrim.color=Color(.07,.027,.054,.82) if polish_nightmare else Color(.025,.036,.08,opacity)
+	scrim.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(scrim)
+	if polish_nightmare:
+		scrim.draw.connect(func():
+			PolishNightmare.draw_flag(scrim,Rect2(1036,32,80,50))
+			PolishNightmare.draw_flag(scrim,Rect2(1068,596,48,30))
+		)
+
+func panel(title,subtitle):
+	draw_menu_background()
+	caption("NIGHTWAKE   /   FLIGHT DECK",Vector2(250,93),14,ICE)
+	caption(title,Vector2(247,131),52)
+	caption(subtitle,Vector2(250,215),18,MUTED)
+	panel_y=272
+
+func action(s,callback):
+	button(s,Vector2(250,panel_y),650,callback,buttons.is_empty())
+	panel_y+=52
+
+func request_launch(count: int):
+	if selected_mode=="Test Range" or FlightSave.read(settings_path,online.mode==online.HOST).is_empty():
+		launch(count)
+		return
+	panel("Replace the saved flight?","Starting a new flight replaces the existing save for this mode.")
+	cancel_confirmation=difficulty_screen.bind(count)
+	action("Back to difficulty",cancel_confirmation)
+	action("Start new flight",launch.bind(count))
+
+func launch_again():
+	selected_mode=run_mode
+	selected_map=run_map
+	selected_remix=run_remix
+	selected_danger=run_danger
+	selected_bounty=run_bounty
+	if run_mode=="Seeded Flight":
+		seed_source={"seed":run_seed,"map":run_map,"danger":run_danger,"remix":run_remix,"loadouts":launch_loadouts.duplicate(true)}
+	if run_mode=="Draft Flight": draft_seed=run_seed
+	rig=pilots[0].rig
+	tracks[0]=pilots[0].track
+	hardpoints[0]=pilots[0].hardpoint
+	if squad==2 and not online.running:
+		wing_rig=pilots[1].rig
+		tracks[1]=pilots[1].track
+		hardpoints[1]=pilots[1].hardpoint
+	save_settings()
+	launch(squad)
+
+func launch(count):
+	if not danger_unlocked(selected_danger): return
+	var online_run=online.mode==online.HOST
+	if online_run and not online_can_launch():
+		online_menu.show()
+		return
+	run_crew=online.crew_profiles() if online_run else []
+	if online_run:
+		count=run_crew.size()+1
+		if selected_mode=="Seeded Flight" and seed_source.get("loadouts",[]).size()!=count:
+			online.note=localized("Choose a flight code that matches your crew size.")
+			online_menu.show()
+			return
+		flight_network.start(run_crew)
+	run_danger=selected_danger
+	run_map=selected_map
+	run_remix=selected_remix
+	run_mode=selected_mode
+	run_bounty=selected_bounty
+	endless_started=false
+	circuit_step=0
+	boss_started_at=-1.0
+	boss_clear_seconds=-1.0
+	queued_route=0
+	lock_launch_configuration()
+	if run_mode=="Bounty Board":
+		run_map=FlightModes.BOUNTIES[run_bounty][4]
+	launch_loadouts=[]
+	encountered.clear()
+	secret_key=false
+	secret_encounter=false
+	contract_pick=""
+	last_call=false
+	wave_delay=0
+	crew_stash=0
+	couriers_caught=0
+	clean_contracts=0
+	run_transmissions.clear()
+	result_view={}
+	result_recorded=false
+	active_round=0
+	round_event=""
+	hazard_clock=4.0
+	environment_warnings.clear()
+	plan_events()
+	squad=count
+	dock_view=-1
+	if online_run:
+		assign_online_pad(0)
+	elif count!=2 or state!="difficulty" or pilot_pads.size()!=count:
+		assign_local_pads(count)
+	active_pilot=0
+	dock.clear()
+	next_dock=wave_length()
+	pressure_at=48
+	repair_clock=0.0
+	pilots.clear()
+	swarm.clear()
+	ore_deposits.clear()
+	rounds.clear()
+	threats.clear()
+	salvage.clear()
+	dust.clear()
+	missiles.clear()
+	rift_mines.clear()
+	return_blades.clear()
+	pilot_pings.clear()
+	weapon_traces.clear()
+	active_lamps.clear()
+	chain=0
+	chain_left=0
+	best_chain=0
+	contracts_cleared=0
+	age=0
+	score=0
+	xp=0
+	level=1
+	spawn_timer=.5
+	boss_arrived=false
+	kills=0
+	shake=0
+	radio_left=0.0
+	radio_line=""
+	beat=0
+	beat_timer=0
+	for i in count:
+		pilots.append({"p":ARENA_SIZE*.5+Vector2(48*i-24*(count-1),0),"a":-PI/2,"hp":5,"maxhp":5,"shield":1.4,"boost":0.0,"cool":0.0,"fire":.1,"rate":.46,"spread":1,"power":1,"blade":0,"pull":74,"revive":0.0,"color":PILOT_COLORS[i]})
+		var remote: Dictionary = online.member(online.flight_peers[i]) if online_run and i>0 else {}
+		var loadout: Array = remote.loadout if not remote.is_empty() else [rig if i==0 else wing_rig,tracks[i],hardpoints[i]]
+		var name_key: String = loadout[0]
+		var build: String = loadout[1]
+		var weapon: String = loadout[2]
+		if run_mode=="Bounty Board":
+			var preset: Array = FlightModes.BOUNTIES[run_bounty]
+			name_key=preset[1]
+			build=preset[2]
+			weapon=preset[3]
+		elif run_mode=="Seeded Flight":
+			var from_code: Array = seed_source.loadouts[i]
+			name_key=from_code[0]
+			build=from_code[1]
+			weapon=from_code[2]
+		else:
+			name_key=draft_choice(name_key,0,i)
+			build=draft_choice(build,1,i)
+			weapon=draft_choice(weapon,2,i)
+		launch_loadouts.append([name_key,build,weapon])
+		var stats=CREW[name_key]
+		var q=pilots[i]
+		q.merge({"rig":name_key,"hp":stats[0],"maxhp":stats[0],"reach":stats[1],"speed":stats[2],"rate":stats[3],"power":stats[4],"blade":stats[5],"pull":stats[6],"recovery":stats[7]},true)
+		q.merge({"wallet":3,"fraction":0,"cargo":{},"modules":{},"links":{},"locked_items":[],"income":0,"track":build,"pierce":0})
+		var preferences: Dictionary = remote.get("preferences",{})
+		q.wishlist=(settings.get_value("exchange","wishlist_%d"%i,[]) if remote.is_empty() else preferences.get("wishlist",[])).duplicate()
+		q.blueprints=archive.unlocked_blueprints() if remote.is_empty() else preferences.get("blueprints",[])
+		archive.assign_appearance(q,archive.appearance(i) if remote.is_empty() else preferences.get("appearance",{}))
+		fit_module(q,PATHS[build][0])
+		q.hardpoint=weapon
+		q.modules[q.hardpoint]=1
+		q.secondary_clock=1.0+i*.3
+	begin_round()
+	state="flight"
+	clear_ui()
+	archive.start_flight(false)
+	if run_mode=="Test Range": reset_training_targets()
+	announce(("SECTOR 01    /    NIGHTMARE" if run_danger==6 else "SECTOR 01    /    DANGER %d"%run_danger) if run_mode=="Standard" else run_mode.to_upper())
+	cue("select")
+	save_flight()
+	flight_network.sync_phase()
+
+func online_checkpoint():
+	if online.mode!=online.HOST or not online.has_partner(): return {}
+	var checkpoint=FlightSave.read(settings_path,true)
+	return checkpoint if same_online_crew(checkpoint.get("crew",[])) else {}
+
+func same_online_crew(crew: Array) -> bool:
+	var connected: Array = online.crew_profiles()
+	return not crew.is_empty() and crew.size()==connected.size() and crew.all(func(id): return id in connected)
+
+func save_flight():
+	var phase="flight" if state in ["pause","pause_help","manifest"] else state
+	if phase not in ["flight","upgrade","shop"] or result_recorded: return false
+	if online_pilot>0 or run_mode=="Test Range": return false
+	checkpoint_clock=0.0
+	return FlightSave.write(self,phase)
+
+func suspend_flight():
+	if not save_flight():
+		caption("Flight could not be saved. Try again before leaving.",Vector2(56,570),16,ROSE)
+		return
+	if online.running: flight_network.to_lobby()
+	else: hangar()
+
+func restore_flight(checkpoint):
+	var crew: Array = checkpoint.get("crew",[])
+	if not crew.is_empty():
+		if not online_can_launch() or not same_online_crew(crew): return
+		flight_network.start(crew)
+	else:
+		online_pilot=-1
+		assign_local_pads(checkpoint.squad)
+	FlightSave.restore(self,checkpoint)
+	if not crew.is_empty(): assign_online_pad(0)
+	dock_view=-1
+	archive.start_flight(true)
+	for number in run_transmissions: archive.collect_transmission(number)
+	stage_sites=StageLayout.layout(run_map,ARENA_SIZE,active_round)
+	barrier_age=-1.0
+	for e in swarm:
+		if e.kind!="warden": continue
+		var max_hull=warden_max_hull()
+		if e.maxhp!=max_hull:
+			e.hp*=max_hull/float(e.maxhp)
+			e.maxhp=max_hull
+		if e.has("shift"): continue
+		# Checkpoints from the old attack cycle resume at the same hull threshold.
+		e.phase=warden_phase(e)
+		e.shift=0.0
+		e.warn=0.0
+		e.timer=.65
+		e.pattern=0
+	run_crew=crew.duplicate()
+	result_recorded=false
+	active_pilot=0
+	checkpoint_clock=0.0
+	dock_cursor=[0,0]
+	match checkpoint.phase:
+		"upgrade": show_upgrade()
+		"shop": show_shop()
+		"flight": resume()
+	flight_network.sync_phase()
+
+func assign_local_pads(count):
+	var connected=Input.get_connected_joypads()
+	pilot_pads.clear()
+	for i in count:
+		pilot_pads.append(connected[i] if i<connected.size() else -1)
+
+func assign_online_pad(index):
+	var connected=Input.get_connected_joypads()
+	online_pilot=index
+	pilot_pads.resize(squad)
+	pilot_pads.fill(-1)
+	if not connected.is_empty(): pilot_pads[index]=connected[0]
+
+func announce(s):
+	announcement=s
+	announcement_left=3.0
+
+func radio(line: String):
+	radio_line=line
+	radio_left=3.2
+
+func pause_run():
+	if online.mode==online.GUEST and online.running:
+		if state in ["pause","flight"]: online.send_pause(flight_network.revision)
+	elif state=="pause":
+		resume()
+	elif state=="flight":
+		show_pause()
+		save_flight()
+		flight_network.sync_phase()
+
+func show_pause():
+	state="pause"
+	panel("Holding orbit","Flight paused. Your squad and the swarm are holding position.")
+	action("Resume flight",pause_run)
+	action("Cargo manifest",manifest)
+	action("Flight controls",pause_guide)
+	if run_mode=="Test Range":
+		action("Reset practice targets",reset_training_targets.bind(true))
+		action("Return to hangar",hangar)
+		return
+	if online.mode==online.GUEST:
+		action("Leave online session",online_menu.back)
+	else:
+		action("End this run",confirm_end_run.bind(show_pause))
+		if endless_started: action("Cash out",finish.bind(true))
+
+func confirm_end_run(return_to: Callable):
+	panel("End this run?","Ending the run clears its saved flight.")
+	cancel_confirmation=return_to
+	action("Cancel",return_to)
+	action("End this run",finish.bind(false))
+
+func pause_guide():
+	state="pause_help"
+	var keys="WASD or arrows to fly  /  Space or Enter to dash" if online.running else "P1  WASD + Space     /     P2  Arrows + Enter"
+	panel("Flight controls",localized(keys)+localized("\nPad  Left stick to fly  /  Right stick to aim  /  Cross (A) to dash"))
+	action("Back to pause menu",back_to_pause)
+
+func back_to_pause():
+	active_pilot=maxi(0,online_pilot)
+	show_pause()
+
+func resume():
+	state="flight"
+	clear_ui()
+	flight_network.sync_phase()
+
+func _notification(what):
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and state=="flight" and not online.running:
+		pause_run()
+	elif what==NOTIFICATION_WM_CLOSE_REQUEST:
+		save_flight()
+
+func _input(event):
+	if event is InputEventJoypadMotion:
+		if event.axis==JOY_AXIS_LEFT_Y or event.axis==JOY_AXIS_LEFT_X: navigate_menu_stick(event)
+		return
+	if event is InputEventKey and at_dock() and handle_dock_key(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and not pilot_menu_buttons.is_empty() and handle_pilot_menu_key(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_F11:
+			toggle_fullscreen()
+			get_viewport().set_input_as_handled()
+		elif state=="flight" and event.keycode==KEY_F8:
+			if archive.save_clip(): announce("FLIGHT REPLAY SAVED")
+			get_viewport().set_input_as_handled()
+		elif event.keycode==KEY_ESCAPE:
+			if cancel_confirmation.is_valid(): cancel_confirmation.call()
+			elif state in ["pause","flight"]: pause_run()
+			elif state in ["options","guide","crew"]: hangar()
+			elif state=="difficulty": back_from_difficulty()
+			elif state=="modes": leave_modes()
+			elif state=="archive": hangar()
+			elif state=="replay": archive.close_replay()
+			elif state=="damage_report" and archive.damage_back.is_valid(): archive.damage_back.call()
+			elif state in ["online","online_lobby"]: online_menu.back()
+			elif state in ["pause_help","manifest"]: back_to_pause()
+			get_viewport().set_input_as_handled()
+		elif state=="flight":
+			if online.running and event.keycode in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER]: online_dash()
+			elif event.keycode==KEY_SPACE: dash(0)
+			elif event.keycode in [KEY_ENTER,KEY_KP_ENTER]: dash(0 if squad==1 else 1)
+			else:
+				for i in PILOT_KEYS.size():
+					var key: int = PILOT_KEYS[i].find(event.keycode)
+					if key>=0:
+						request_flight_action(0 if squad==1 or online.running else i,FLIGHT_ACTIONS[key])
+						get_viewport().set_input_as_handled()
+						break
+	if not (event is InputEventJoypadButton): return
+	if not menu_pad_allowed(event.device):
+		get_viewport().set_input_as_handled()
+		return
+	var control=event.button_index
+	if state=="flight" and control in PILOT_BUTTONS:
+		get_viewport().set_input_as_handled()
+		if event.pressed:
+			var pilot := pilot_pads.find(event.device)
+			if pilot>=0: request_flight_action(pilot,FLIGHT_ACTIONS[PILOT_BUTTONS.find(control)])
+		return
+	if control==JOY_BUTTON_START:
+		get_viewport().set_input_as_handled()
+		if event.pressed:
+			if cancel_confirmation.is_valid(): cancel_confirmation.call()
+			elif state in ["pause_help","manifest"]: back_to_pause()
+			else: pause_run()
+	elif state!="flight" and control==JOY_BUTTON_B:
+		get_viewport().set_input_as_handled()
+		if not event.pressed: return
+		if cancel_confirmation.is_valid(): cancel_confirmation.call()
+		elif state=="pause": pause_run()
+		elif state in ["pause_help","manifest"]: back_to_pause()
+		elif state=="crew" and not pilot_menu_buttons.is_empty():
+			if event.device==pilot_pads[0]: hangar()
+		elif state in ["options","guide","crew"]: hangar()
+		elif state=="difficulty": back_from_difficulty()
+		elif state=="modes": leave_modes()
+		elif state=="archive": hangar()
+		elif state=="replay": archive.close_replay()
+		elif state=="damage_report" and archive.damage_back.is_valid(): archive.damage_back.call()
+		elif state in ["online","online_lobby"]: online_menu.back()
+	elif control==JOY_BUTTON_A or (state!="flight" and control==JOY_BUTTON_LEFT_STICK):
+		# Godot maps DualShock Cross to Xbox A's button index.
+		get_viewport().set_input_as_handled()
+		if not event.pressed: return
+		if state=="flight":
+			if online.running:
+				if event.device in pilot_pads: online_dash()
+			else: dash(pilot_pads.find(event.device))
+		elif not pilot_menu_buttons.is_empty():
+			confirm_pilot_row(pilot_pads.find(event.device))
+		else:
+			var focused=get_viewport().gui_get_focus_owner()
+			if focused in buttons and not focused.disabled: focused.pressed.emit()
+	elif at_dock() and control in [JOY_BUTTON_X,JOY_BUTTON_Y,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
+		get_viewport().set_input_as_handled()
+		if not event.pressed: return
+		var pilot=dock_input_pilot(event.device)
+		match control:
+			JOY_BUTTON_X: dock_shortcut(pilot,"lock")
+			JOY_BUTTON_Y: dock_shortcut(pilot,"reroll")
+			JOY_BUTTON_DPAD_LEFT: navigate_dock(pilot,Vector2.LEFT)
+			JOY_BUTTON_DPAD_RIGHT: navigate_dock(pilot,Vector2.RIGHT)
+	elif state!="flight" and control in [JOY_BUTTON_DPAD_UP,JOY_BUTTON_DPAD_DOWN]:
+		get_viewport().set_input_as_handled()
+		if event.pressed:
+			move_menu(1 if control==JOY_BUTTON_DPAD_DOWN else -1,event.device)
+
+func at_dock() -> bool:
+	return state in ["shop","upgrade"]
+
+func dock_input_pilot(device) -> int:
+	if online.running: return online_pilot
+	if pilot_menu_buttons.is_empty(): return 0
+	return pilot_pads.find(device)
+
+func handle_dock_key(event: InputEventKey) -> bool:
+	var pilot=online_pilot if online.running else 0
+	var direction_key=Vector2.ZERO
+	var shortcut=""
+	match event.physical_keycode:
+		KEY_W: direction_key=Vector2.UP
+		KEY_S: direction_key=Vector2.DOWN
+		KEY_A: direction_key=Vector2.LEFT
+		KEY_D: direction_key=Vector2.RIGHT
+		KEY_F: shortcut="lock"
+		KEY_R: shortcut="reroll"
+		_:
+			if not pilot_menu_buttons.is_empty(): pilot=1
+			match event.keycode:
+				KEY_UP: direction_key=Vector2.UP
+				KEY_DOWN: direction_key=Vector2.DOWN
+				KEY_LEFT: direction_key=Vector2.LEFT
+				KEY_RIGHT: direction_key=Vector2.RIGHT
+				KEY_COMMA, KEY_PERIOD:
+					if pilot_menu_buttons.is_empty(): return false
+					shortcut="lock" if event.keycode==KEY_COMMA else "reroll"
+				_: return false
+	if event.pressed:
+		if direction_key!=Vector2.ZERO: navigate_dock(pilot,direction_key)
+		elif not event.echo: dock_shortcut(pilot,shortcut)
+	return true
+
+func handle_pilot_menu_key(event):
+	var pilot=0
+	var step=0
+	if event.physical_keycode==KEY_W: step=-1
+	elif event.physical_keycode==KEY_S: step=1
+	else:
+		match event.keycode:
+			KEY_SPACE: pass
+			KEY_UP, KEY_DOWN:
+				pilot=1
+				step=-1 if event.keycode==KEY_UP else 1
+			KEY_ENTER, KEY_KP_ENTER: pilot=1
+			_: return false
+	if event.pressed and not event.echo:
+		if step==0: confirm_pilot_row(pilot)
+		else: select_pilot_row(pilot,step)
+	return true
+
+func confirm_pilot_row(pilot):
+	if pilot<0 or pilot_menu_buttons[pilot].is_empty(): return
+	var selected=pilot_menu_buttons[pilot][pilot_menu_cursor[pilot]]
+	if not selected.disabled: selected.pressed.emit()
+
+func direction(i):
+	if online.running and i>0:
+		return online.controls(i).get("move",Vector2.ZERO) if flight_network.remote_input_fresh(i) else Vector2.ZERO
+	return local_direction(i)
+
+func local_direction(i):
+	var v=keyboard_direction(i)
+	var pad=local_pad(i)
+	if pad>=0:
+		var stick=Vector2(Input.get_joy_axis(pad,JOY_AXIS_LEFT_X),Input.get_joy_axis(pad,JOY_AXIS_LEFT_Y))
+		var strength=stick.length()
+		if strength>.19: v+=stick.normalized()*clampf((strength-.19)/.81,0,1)
+	return v.limit_length(1)
+
+func keyboard_direction(i) -> Vector2:
+	var x=0.0
+	var y=0.0
+	if i==0:
+		x=int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A))
+		y=int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W))
+	if i==1 or squad==1 or online.running:
+		x+=int(Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_LEFT))
+		y+=int(Input.is_key_pressed(KEY_DOWN))-int(Input.is_key_pressed(KEY_UP))
+	return Vector2(x,y)
+
+func local_pad(i):
+	var index=online_pilot if online.running and online.mode==online.GUEST else i
+	return pilot_pads[index] if index<pilot_pads.size() else -1
+
+func local_aim(i) -> Vector2:
+	var pad=local_pad(i)
+	if pad>=0:
+		var stick=Vector2(Input.get_joy_axis(pad,JOY_AXIS_RIGHT_X),Input.get_joy_axis(pad,JOY_AXIS_RIGHT_Y))
+		if stick.length()>RAIL_AIM_DEADZONE: return stick
+	return Vector2.ZERO if auto_aim else keyboard_direction(i).limit_length(1)
+
+func pilot_aim(pilot: int) -> Vector2:
+	if online.running and pilot>0:
+		return online.controls(pilot).get("aim",Vector2.ZERO) if flight_network.remote_input_fresh(pilot) else Vector2.ZERO
+	return local_aim(pilot)
+
+func online_dash():
+	if online.mode==online.GUEST: flight_network.queue_dash()
+	else: dash(0)
+
+func request_flight_action(pilot: int, action_name: String):
+	if online.mode==online.GUEST and online.running:
+		flight_network.send_flight_action(action_name)
+	else:
+		use_flight_action(pilot,action_name)
+
+func use_flight_action(pilot: int, action_name: String):
+	if state!="flight" or pilot<0 or pilot>=pilots.size(): return
+	var q: Dictionary = pilots[pilot]
+	if q.hp<=0:
+		if action_name=="ping": distress_pulse(pilot)
+		return
+	match action_name:
+		"brake":
+			if toggle_tow(pilot): return
+			if q.get("brake_cool",0.0)>0: return
+			q.boost=0.0
+			q.brake=.18
+			q.brake_cool=.68
+			vent_chamber(q)
+			burst(q.p,q.color,5)
+			cue("dash",-17,.67)
+		"recall":
+			if q.get("recall_cool",0.0)>0: return
+			if q.get("beacon_left",0.0)>0:
+				var start: Vector2=q.p
+				q.p=stage_slide(start,q.beacon,11.0).clamp(ARENA_MIN,ARENA_MAX)
+				q.beacon_left=0.0
+				q.recall_cool=7.0
+				q.boost=0.0
+				q.shield=maxf(q.shield,.32)
+				weapon_traces.append({"path":PackedVector2Array([start,q.p]),"life":.30,"color":RIFT_TINT,"width":5})
+				cue("revive",-14,1.28)
+			else:
+				q.beacon=q.p
+				q.beacon_left=4.5
+				cue("select",-15)
+		"cannon":
+			fire_scrap_cannon(q,pilot)
+		"ping":
+			ping_flight_target(pilot)
+
+func toggle_tow(pilot: int) -> bool:
+	if squad<2: return false
+	var carrier: Dictionary = pilots[pilot]
+	if carrier.get("towing",false):
+		carrier.towing=false
+		announce("TOW RELEASED   /   Stay close to revive")
+		return true
+	var closest := 68.0*68.0
+	var target := -1
+	for i in squad:
+		var wing: Dictionary = pilots[i]
+		if i==pilot or wing.hp>0 or pilots.any(func(q): return q.hp>0 and q.get("towing",false) and q.get("tow_target",-1)==i): continue
+		var distance: float = carrier.p.distance_squared_to(wing.p)
+		if distance<=closest:
+			closest=distance
+			target=i
+	if target<0: return false
+	carrier.towing=true
+	carrier.tow_target=target
+	pilots[target].revive=0.0
+	announce("WINGMATE IN TOW   /   Press brake to release")
+	return true
+
+func distress_pulse(pilot: int):
+	if not pilots.any(func(wing): return wing.hp>0): return
+	var q: Dictionary = pilots[pilot]
+	if q.get("distress_cool",0.0)>0: return
+	q.distress_cool=4.5
+	for enemy in swarm:
+		if enemy.hp<=0 or enemy.kind=="warden": continue
+		var separation: Vector2 = enemy.p-q.p
+		if separation.length_squared()>144.0*144.0: continue
+		var direction := separation.normalized() if separation!=Vector2.ZERO else Vector2.UP
+		enemy.p=stage_slide(enemy.p,q.p+direction*155.0,enemy.r*.7).clamp(ARENA_MIN,ARENA_MAX)
+	weapon_traces.append({"p":q.p,"radius":148.0,"life":.3,"color":q.color})
+	cue("pulse",-13,.64)
+
+func ping_flight_target(pilot: int):
+	if squad<2: return
+	var q: Dictionary = pilots[pilot]
+	if q.get("ping_cool",0.0)>0: return
+	var aim: Vector2 = pilot_aim(pilot)
+	if aim.length()<RAIL_AIM_DEADZONE: aim=Vector2.from_angle(q.a)
+	aim=aim.normalized()
+	var point: Vector2 = (q.p+aim*140.0).clamp(ARENA_MIN,ARENA_MAX)
+	var best := 250.0
+	var label := "HERE"
+	var marked_enemy: Dictionary = {}
+	var candidates: Array = ore_deposits+salvage.filter(func(pickup): return pickup.get("repair",false) and not pickup.used)
+	candidates.append_array(swarm.filter(func(enemy): return enemy.hp>0 and (enemy.kind in Encounters.ELITES or enemy.kind in ["warden","elite","black_box","courier"])))
+	for target in candidates:
+		var offset: Vector2 = target.p-q.p
+		var distance := offset.length()
+		var cost := distance*(1.5-.5*offset.normalized().dot(aim))
+		if cost>=best: continue
+		best=cost
+		point=target.p
+		label="REPAIR" if target.get("repair",false) else "ELITE" if target.has("kind") else "ORE"
+		marked_enemy=target if target.has("kind") else {}
+	q.ping_cool=1.0
+	if not marked_enemy.is_empty():
+		marked_enemy.ping={"life":4.8,"color":q.color,"label":label}
+	else:
+		pilot_pings=pilot_pings.filter(func(ping):return ping.pilot!=pilot)
+		pilot_pings.append({"p":point,"life":4.8,"color":q.color,"label":label,"pilot":pilot})
+	cue("select",-15,1.4)
+
+func dash(i):
+	if i<0 or i>=pilots.size(): return
+	var q=pilots[i]
+	if q.hp<=0: return
+	if q.cool>0:
+		if q.cool<=DASH_BUFFER: q.dash_buffer=true
+		return
+	q.erase("dash_buffer")
+	for enemy in swarm:
+		if enemy.get("attached_to",-1)==i:
+			enemy.erase("attached_to")
+			enemy.latch_after=age+1.6
+			enemy.p=q.p-Vector2.from_angle(q.a)*35
+	var v=direction(i)
+	if v.length_squared()>.01: q.a=v.angle()
+	q.boost=.19
+	var redline: int = q.modules.get("Redline",0)
+	if redline>0:
+		q.boost=.22
+		q.redline=.59
+	q.erase("sling")
+	for well in gravity_wells():
+		var relative: Vector2 = q.p-well
+		if relative.length()<49.0 or relative.length()>118.0: continue
+		var tangent := relative.normalized().orthogonal()
+		if tangent.dot(Vector2.from_angle(q.a))<0: tangent=-tangent
+		if absf(tangent.dot(Vector2.from_angle(q.a)))<.55: continue
+		q.sling={"well":well,"turn":signf(relative.cross(tangent))}
+		q.boost=.34
+		q.a=tangent.angle()
+		break
+	var decoy_rank: int = q.modules.get("Afterimage Decoy",0)
+	if decoy_rank>0: q.decoy={"p":q.p,"a":q.a,"left":1.25+.38*decoy_rank}
+	q.shield=maxf(q.shield,maxf(.12,.38+q.get("dash_shield",0.0)+gear_modifier(q,"dash_shield")))
+	q.cool=dash_interval(q)
+	record_tandem_dash(q,i)
+	burst(q.p,q.color,8)
+	weapon_traces.append({"p":q.p,"radius":34.0,"life":.23,"color":q.color})
+	cue("dash",-10)
+	var dash_power=q.get("dash_lance",0)
+	if dash_power>0:
+		fire_lance(q.p,q.p+Vector2.from_angle(q.a),190.0,dash_power,0.0,Color("#6af9ff"))
+		if q.links.has("Thunder Wake"): sweep_crystals(q.p,q.a,190.0)
+		cue("arc",-12,.82)
+	if not reduced_motion:
+		var pad=pilot_pads[i] if i<pilot_pads.size() else -1
+		if pad>=0: Input.start_joy_vibration(pad,.12,.2,.1)
+
+func record_tandem_dash(q: Dictionary, pilot: int):
+	if squad<2: return
+	var finish: Vector2 = q.p+Vector2.from_angle(q.a)*q.speed*.62
+	finish=finish.clamp(ARENA_MIN,ARENA_MAX)
+	var cover := stage_shot_contact(q.p,finish)
+	if not cover.is_empty(): finish=Vector2(q.p).lerp(finish,cover.fraction)
+	var dash_path := PackedVector2Array([q.p,finish])
+	q.tandem={"path":dash_path,"at":age}
+	for i in squad:
+		if i==pilot: continue
+		var wing: Dictionary = pilots[i]
+		var other: Dictionary = wing.get("tandem",{})
+		if wing.hp<=0 or age-other.get("at",-INF)>.35: continue
+		var crossing = Geometry2D.segment_intersects_segment(dash_path[0],dash_path[1],other.path[0],other.path[1])
+		if crossing==null:
+			var same_lane := Geometry2D.get_closest_point_to_segment(dash_path[0],other.path[0],other.path[1])
+			var other_direction: Vector2 = Vector2(other.path[0]).direction_to(other.path[1])
+			if dash_path[0].distance_squared_to(same_lane)<18.0*18.0 and dash_path[0].direction_to(dash_path[1]).dot(other_direction)<-.7:
+				crossing=same_lane
+		if crossing==null: continue
+		q.erase("tandem")
+		wing.erase("tandem")
+		for path in [dash_path,other.path]:
+			fire_lance(path[0],path[1],Vector2(path[0]).distance_to(path[1]),1.5+q.power+wing.power,0.0,RIFT_TINT)
+		weapon_traces.append({"p":crossing,"radius":85.0,"life":.3,"color":ICE})
+		cue("streak",-14,1.27)
+		return
+
+
+func pad_connection_changed(device,connected):
+	if not connected: menu_stick_held.erase(device)
+	if online.running:
+		var index=online_pilot
+		if connected and pilot_pads[index]<0: pilot_pads[index]=device
+		elif not connected and pilot_pads[index]==device: pilot_pads[index]=-1
+		return
+	if connected:
+		if not pilot_pads.has(device):
+			var slot=pilot_pads.find(-1)
+			if slot>=0: pilot_pads[slot]=device
+	else:
+		var slot=pilot_pads.find(device)
+		if slot>=0:
+			pilot_pads[slot]=-1
+			if state=="flight": pause_run()
+
+func menu_pad_allowed(device):
+	if not pilot_menu_buttons.is_empty(): return pilot_pads.has(device)
+	if online.running and state in ["shop","upgrade"]:
+		var pad=local_pad(0)
+		return pad<0 or pad==device
+	return true
+
+func navigate_menu_stick(event):
+	var vertical=event.axis==JOY_AXIS_LEFT_Y
+	if state!="flight" and (vertical or (not buttons.is_empty() and not (get_viewport().gui_get_focus_owner() is LineEdit))):
+		get_viewport().set_input_as_handled()
+	var held=menu_stick_held.get(event.device,0)
+	var axis=1<<event.axis
+	var distance=absf(event.axis_value)
+	if distance<=MENU_STICK_RELEASE:
+		menu_stick_held[event.device]=held&~axis
+	elif distance>=MENU_STICK_PRESS and (held&axis)==0:
+		menu_stick_held[event.device]=held|axis
+		if state!="flight" and menu_pad_allowed(event.device):
+			var step=signf(event.axis_value)
+			if vertical: move_menu(int(step),event.device)
+			elif at_dock(): navigate_dock(dock_input_pilot(event.device),Vector2(step,0))
+
+func move_menu(step,device):
+	if at_dock():
+		navigate_dock(dock_input_pilot(device),Vector2(0,step))
+	elif pilot_menu_buttons.is_empty():
+		focus_menu(step)
+	else:
+		select_pilot_row(pilot_pads.find(device),step)
+
+func focus_menu(axis):
+	var current=buttons.find(get_viewport().gui_get_focus_owner())
+	if current<0: current=-1 if axis>0 else 0
+	for step in range(1,buttons.size()+1):
+		var index=posmod(current+axis*step,buttons.size())
+		if not buttons[index].disabled:
+			buttons[index].grab_focus()
+			break
+
+func _process(dt):
+	if state=="replay":
+		archive.update_replay(dt)
+		queue_redraw()
+	if state=="archive": archive.animate_preview()
+	if online.mode==online.GUEST and online.running and state=="flight":
+		update_music(dt)
+		archive.capture()
+	if state in ["shop","upgrade"]: update_music(dt)
+	if state=="flight" or (not reduced_motion and state in ["hangar","options","guide","online","online_lobby","archive"]):
+		clock+=dt
+		queue_redraw()
+
+func _physics_process(dt):
+	if state=="flight" and online.mode!=online.GUEST:
+		if online.running:
+			for slot in range(1,squad):
+				var controls: Dictionary = online.controls(slot)
+				if controls.erase("dash"): dash(slot)
+				var actions: Array = controls.get("actions",[])
+				controls.erase("actions")
+				for flight_action in actions: use_flight_action(slot,flight_action)
+		advance(dt)
+		if state=="flight":
+			archive.capture()
+			checkpoint_clock+=dt
+			if checkpoint_clock>=5.0: save_flight()
+	flight_network.tick(dt)
+
+func advance(dt):
+	begin_round()
+	advance_environment(dt)
+	age+=dt
+	var round_started_at=(active_round-1)*wave_length()+wave_delay
+	if contract.get("kind")=="last_call": round_started_at-=10
+	var repair_drop_at=round_started_at+REPAIR_DROP_TIME
+	if age-dt<repair_drop_at and age>=repair_drop_at and (active_round<=survival_waves() or endless_started):
+		var repair_offset := Vector2(-236 if active_round%2==1 else 236,-98 if (active_round-1)%4<2 else 128)
+		var site := (crew_center()+repair_offset).clamp(ARENA_MIN+Vector2.ONE*24,ARENA_MAX-Vector2.ONE*24)
+		salvage.append({"p":site,"repair":true,"used":false})
+	chain_left=maxf(0,chain_left-dt)
+	if chain_left<=0: chain=0
+	for trace in weapon_traces: trace.life-=dt
+	weapon_traces=weapon_traces.filter(func(trace):return trace.life>0)
+	for ping in pilot_pings: ping.life-=dt
+	pilot_pings=pilot_pings.filter(func(ping):return ping.life>0)
+	announcement_left-=dt
+	radio_left=maxf(0.0,radio_left-dt)
+	shake=move_toward(shake,0,20*dt)
+	if run_mode=="Boss Circuit" and not boss_arrived:
+		start_circuit_boss()
+	elif run_mode not in ["Boss Circuit","Bounty Board","Test Range"] and next_dock>boss_start_time() and age>=boss_start_time() and not boss_arrived:
+		boss_arrived=true
+		boss_started_at=age
+		for i in DANGERS[run_danger][6]:
+			spawn_enemy("warden")
+			if DANGERS[run_danger][6]==2:
+				swarm.back().p.x=clampf(crew_center().x+280*(i*2-1),WARDEN_MIN.x,WARDEN_MAX.x)
+				swarm.back().timer+=i*.9
+		announce(WARDEN_PHASE_MESSAGES[0] if run_remix==0 else "WARDEN   /   "+REMIX_OPTIONS[run_remix].to_upper())
+		radio("Dispatch · Warden in sight. Keep a lane open.")
+		cue("alarm")
+	elif age>=180 and age-dt<180: announce("SECTOR 04    /    Final approach")
+	elif age>=120 and age-dt<120: announce("SECTOR 03    /    Raider wings inbound")
+	elif age>=60 and age-dt<60: announce("SECTOR 02    /    Crossing fire")
+	if age>=pressure_at and age<next_dock and (not boss_arrived or endless_started) and run_mode!="Test Range":
+		pressure_at+=32
+		var wing_size=2+mini(3,int(age/120))+(squad-1)
+		var formation=rng.randi_range(0,2 if age>=90 else 1 if age>=60 else 0)
+		var center := crew_center()
+		var lane := center.y + rng.randf_range(-150,150)
+		var side := -1.0 if rng.randf()<.5 else 1.0
+		for j in wing_size:
+			var kind="raider" if age>=120 else "drone"
+			if formation==1 and age>=60: kind="lancer" if j%2==0 else "spitter"
+			if formation==2 and age>=90: kind="sentinel" if j==0 else "bomber"
+			spawn_enemy(kind)
+			var spread=(j-(wing_size-1)*.5)*42
+			if formation==2:
+				swarm.back().p=(center+Vector2(spread,-370)).clamp(ARENA_MIN,ARENA_MAX)
+			else:
+				swarm.back().p=Vector2(center.x+side*(550+absf(spread)*.6),lane+spread).clamp(ARENA_MIN,ARENA_MAX)
+		announce(["PURSUIT WING   /   Keep moving","CROSSFIRE WING   /   Watch the rails","SIEGE WING   /   Break formation"][formation])
+
+	spawn_timer-=dt
+	if spawn_timer<=0 and run_mode=="Test Range":
+		var center := crew_center()
+		var emitter := {"p":center+Vector2(-235,0),"r":10.0,"kind":"training_dummy"}
+		bolt(emitter,0,178.0,false)
+		spawn_timer=2.5
+	if spawn_timer<=0 and (not boss_arrived or endless_started) and run_mode not in ["Test Range","Boss Circuit"]:
+		var kind=regular_enemy(rng.randf())
+		if kind=="assembler":
+			var leader := spawn_enemy(kind)
+			for offset in [Vector2(-64,36),Vector2(64,28)]:
+				var drone := spawn_enemy(kind)
+				drone.p=(leader.p+offset).clamp(ARENA_MIN,ARENA_MAX)
+		else: spawn_enemy(kind)
+		var wave=mini(7,int(age/75))
+		spawn_timer=REGULAR_SPAWN_INTERVALS[wave]/sqrt(squad)/DANGERS[run_danger][2]
+		if age<round_started_at+5: spawn_timer*=1.25
+		if boss_arrived: spawn_timer*=1.6
+		if endless_started: spawn_timer=maxf(.24,spawn_timer/(1.0+(active_round-survival_waves())*.13))
+		if round_event=="horde": spawn_timer*=HORDE_INTERVAL_FACTOR
+		if run_mode=="Route Map" and active_round>1 and queued_route==1: spawn_timer*=.78
+	for i in pilots.size(): move_pilot(i,dt)
+	move_swarm(dt)
+	update_ore_deposits(dt)
+	move_ammo(dt)
+	move_missiles(dt)
+	move_rift_mines(dt)
+	move_return_blades(dt)
+	var won=resolve_hits()
+	if collect(dt): won=resolve_hits() or won
+	contract_director.tick(dt)
+	if contract.has("site") and contract.progress<contract.goal:
+		for q in pilots:
+			if q.hp>0 and q.p.distance_squared_to(contract.site)<=RELAY_RADIUS*RELAY_RADIUS:
+				update_contract("relay",dt)
+				break
+	repair_clock+=dt
+	if repair_clock>=14:
+		repair_clock-=14
+		for q in pilots:
+			if q.hp>0: q.hp=minf(q.maxhp,q.hp+repair_strength(q,q.cargo.get("Patch drone",0)))
+	update_music(dt)
+	for f in dust:
+		f.p+=f.v*dt
+		f.v*=maxf(0,1-dt*2)
+		f.life-=dt
+	dust=dust.filter(func(f):return f.life>0)
+	if won and run_mode=="Endless Wake" and not endless_started and nearest(Vector2.ZERO,pilots)!=null:
+		start_endless()
+	elif won or nearest(Vector2.ZERO,pilots)==null:
+		finish(won)
+	elif run_mode=="Boss Circuit" and swarm.is_empty():
+		circuit_step+=1
+		boss_arrived=false
+		threats.clear()
+		rounds.clear()
+		level+=1
+		offer_upgrade()
+		save_flight()
+	elif age>=next_dock and (next_dock<=boss_start_time() or endless_started) and run_mode not in ["Test Range","Boss Circuit"]:
+		if run_mode=="Bounty Board":
+			settle_contract()
+			finish(contract.get("awarded",false))
+			return
+		next_dock+=wave_length()
+		cue("clear",-14)
+		swarm.clear()
+		ore_deposits.clear()
+		threats.clear()
+		environment_warnings.clear()
+		rounds.clear()
+		missiles.clear()
+		rift_mines.clear()
+		return_blades.clear()
+		pilot_pings.clear()
+		weapon_traces.clear()
+		salvage=salvage.filter(func(g): return not g.get("repair",false))
+		chain_left=0
+		chain=0
+		settle_contract()
+		for q in pilots:
+			var repayment := mini(2,q.get("scrap_debt",0))
+			q.wallet+=WAVE_SCRAP+int(gear_modifier(q,"dock_scrap"))-repayment
+			q.scrap_debt=q.get("scrap_debt",0)-repayment
+			q.erase("dash_buffer")
+		active_pilot=0
+		settle_rewards()
+		save_flight()
+
+func start_endless():
+	endless_started=true
+	if boss_started_at>=0: boss_clear_seconds=age-boss_started_at
+	var elapsed := ceili(age)
+	wave_delay=elapsed-survival_waves()*wave_length()
+	next_dock=elapsed+wave_length()
+	active_round=0
+	swarm.clear()
+	threats.clear()
+	rounds.clear()
+	announce("ENDLESS WAKE   /   Cash out from pause or the Exchange")
+	cue("streak",-12,1.08)
+
+func start_circuit_boss():
+	if circuit_step>=FlightModes.CIRCUIT.size(): return
+	var kind: String = FlightModes.CIRCUIT[circuit_step]
+	if kind=="warden":
+		spawn_enemy(kind)
+		announce("BOSS CIRCUIT   /   WARDEN")
+	else:
+		encounter_director.start(kind)
+		announce("BOSS CIRCUIT   /   "+Encounters.ENEMIES[kind][0].to_upper())
+	boss_arrived=true
+	if boss_started_at<0: boss_started_at=age
+	cue("alarm")
+
+func reset_training_targets(resume_now := false):
+	if run_mode!="Test Range": return
+	swarm.clear()
+	rounds.clear()
+	threats.clear()
+	var center := crew_center()
+	for i in 3:
+		var target := spawn_enemy("training_dummy")
+		target.p=(center+Vector2(147+i*53,51*(i-1))).clamp(ARENA_MIN,ARENA_MAX)
+		target.restore_p=target.p
+	for pilot in pilots:
+		pilot.hp=pilot.maxhp
+		pilot.wallet=99
+	if resume_now: resume()
+
+func nearest(p,group):
+	var selected=null
+	var distance=INF
+	for entity in group:
+		if entity.hp<=0: continue
+		var d=p.distance_squared_to(entity.p)
+		if d<distance:
+			distance=d
+			selected=entity
+	return selected
+
+func move_pilot(i,dt):
+	var q=pilots[i]
+	if q.get("distress_cool",0.0)>0: q.distress_cool-=dt
+	if q.hp<=0:
+		q.towing=false
+		var friend=nearest(q.p,pilots)
+		for slot in squad:
+			var carrier: Dictionary = pilots[slot]
+			if carrier.hp<=0 or not carrier.get("towing",false) or carrier.get("tow_target",1-slot)!=i: continue
+			var tow_point: Vector2 = carrier.p-Vector2.from_angle(carrier.a)*40.0
+			q.p=stage_slide(q.p,Vector2(q.p).move_toward(tow_point,560.0*dt),11.0).clamp(ARENA_MIN,ARENA_MAX)
+			q.revive=0.0
+			return
+		if friend!=null and q.p.distance_to(friend.p)<58: q.revive+=dt
+		else: q.revive=move_toward(q.revive,0,dt)
+		if q.revive>=2:
+			q.hp=minf(2,q.maxhp)
+			q.shield=2
+			q.revive=0
+			if friend!=null: friend.revives_done=friend.get("revives_done",0)+1
+			var bonus: int = q.modules.get("Wing Rescue",0)
+			if bonus>0:
+				q.wallet+=bonus
+				if friend!=null: friend.wallet+=bonus
+			announce("WINGMATE RECOVERED")
+			radio("Wingmate · Signal restored. I’m back with you.")
+			cue("revive")
+		return
+	var v=direction(i)
+	var flying_with_cargo: bool = contract.get("kind")=="jettison" and contract.get("carrier",-1)==i and contract.progress<contract.goal
+	var has_latch: bool = swarm.any(func(enemy): return enemy.get("attached_to",-1)==i and enemy.hp>0)
+	for timer in ["brake","brake_cool","beacon_left","recall_cool","redline","drift_left","cannon_cool","ping_cool","wing_guard_cool"]:
+		if q.has(timer): q[timer]=maxf(0.0,q[timer]-dt)
+	if q.get("decoy",{}).get("left",0.0)>0: q.decoy.left-=dt
+	if q.get("brake",0.0)>0:
+		v=Vector2.ZERO
+	elif q.boost>0:
+		var speed := 3.25
+		if q.has("sling"):
+			var radial: Vector2 = q.p-q.sling.well
+			var tangent := radial.normalized().orthogonal()*float(q.sling.turn)
+			var correction := clampf((radial.length()-84.0)/60.0,-.65,.65)
+			q.a=(tangent-radial.normalized()*correction).angle()
+			speed=4.25
+		elif q.get("redline",0.0)>0:
+			speed=4.25+.35*q.modules.get("Redline",1)
+		v=Vector2.from_angle(q.a)*speed
+		if Engine.get_physics_frames()%2==0: burst(q.p,q.color,1)
+	elif q.get("redline",0.0)>0:
+		v=Vector2.from_angle(q.a)*lerpf(.55,1.35,q.redline/.59)
+	else:
+		if q.has("sling"):
+			q.erase("sling")
+			v=Vector2.from_angle(q.a)*1.6
+		elif v.length_squared()>.01:
+			var turn := angle_difference(q.a,v.angle())
+			if q.modules.get("Drift Shot",0)>0 and absf(turn)>1.14 and not q.get("drift_turning",false):
+				q.drift_left=.65
+			q.drift_turning=absf(turn)>.56
+			q.a=lerp_angle(q.a,v.angle(),minf(1,dt*(7 if has_latch else 10 if flying_with_cargo else 20)))
+	var drift := StageLayout.wind(stage_sites,q.p,age)
+	var speed: float = q.speed*pow(.94,q.cargo.get("Ballast plate",0))*pow(1.12,q.cargo.get("Slip fins",0))*gear_modifier(q,"move_speed",1.0)
+	var intended: Vector2 = q.p+(v*speed+drift)*dt
+	if flying_with_cargo:
+		intended=q.p+(intended-q.p)*.66
+	if q.boost<=0 and has_latch:
+		intended=q.p+(intended-q.p)*.58
+	q.p=stage_slide(q.p,intended,11.0).clamp(ARENA_MIN,ARENA_MAX)
+	q.shield-=dt
+	apply_stage_contact(q,dt,true)
+	if q.hp<=0: return
+	q.boost-=dt
+	q.cool=maxf(0,q.cool-dt)
+	q.impact_flash=move_toward(q.get("impact_flash",0.0),0,dt)
+	if q.get("dash_buffer",false) and q.cool<=0: dash(i)
+	fire_secondary(q,dt)
+	q.fire-=dt/gear_modifier(q,"dash_rail_interval",1.0) if q.boost>0 else dt
+	if q.fire>0: return
+	var aim: Vector2
+	var reach := rail_reach(q)
+	var use_auto_aim=auto_aim
+	if online.running and i>0:
+		aim=pilot_aim(i)
+		use_auto_aim=online.controls(i).get("auto_aim",false)
+	else:
+		aim=local_aim(i)
+	if aim.length()<=RAIL_AIM_DEADZONE:
+		if not use_auto_aim:
+			vent_chamber(q)
+			return
+		var target=nearest(q.p,swarm)
+		if contract.get("kind")=="lock" and contract.progress<contract.goal:
+			var node: Dictionary = contract.objects[int(contract.progress)]
+			var to_node: Vector2 = q.p.direction_to(node.p)
+			if to_node.dot(Vector2.from_angle(q.a))>.65 and q.p.distance_squared_to(node.p)<reach*reach: target=node
+		if target==null or q.p.distance_to(target.p)>reach:
+			target=nearest(q.p,ore_deposits)
+		if target==null or q.p.distance_to(target.p)>reach:
+			vent_chamber(q)
+			return
+		aim=target.p-q.p
+		var velocity: Vector2=target.get("velocity",Vector2.ZERO)
+		aim+=velocity*minf(.85,aim.length()/RAIL_SPEED)
+		if StageLayout.in_aurora(stage_sites,q.p,age) or StageLayout.in_aurora(stage_sites,target.p,age):
+			aim=aim.rotated(sin(age*6+i)*.26)
+	var base=aim.angle()
+	var drift_rank: int = q.modules.get("Drift Shot",0) if q.get("drift_left",0.0)>0 else 0
+	var power: float = q.power*gear_modifier(q,"rail_damage",1.0)
+	if q.hp<=q.maxhp*.5: power*=1.0+gear_modifier(q,"low_hull_damage")
+	for j in q.spread:
+		var angle=base+(j-(q.spread-1)*.5)*.11
+		var vector=Vector2.from_angle(angle)
+		rounds.append({"p":q.p+vector*10,"v":vector*RAIL_SPEED,"left":(reach-10)/RAIL_SPEED,
+			"power":power*(2 if rng.randf()<minf(1,.15*q.cargo.get("Static spool",0)) else 1),
+			"color":RIFT_TINT if drift_rank>0 else q.color,"pierce":q.get("pierce",0)+drift_rank,
+			"rail":true,"spread":q.spread,"press":q.modules.get("Shard Press",0),
+			"weapon":"Dash rail" if q.boost>0 else "Rail","pilot":i,"hit":[]})
+	q.drift_left=0.0
+	if q.modules.get("Hot Chamber",0)>0: q.heat=mini(q.get("heat",0)+1,8)
+	q.fire=rail_interval(q)
+	cue("laser",-20,1.0+i*.13)
+
+func rail_interval(q: Dictionary) -> float:
+	return maxf(.1,q.rate*pow(1.10,q.cargo.get("Glass lens",0))*gear_modifier(q,"rail_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q)))
+
+func secondary_interval(q: Dictionary, base: float) -> float:
+	return base*gear_modifier(q,"secondary_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q))
+
+func fire_secondary(q,dt):
+	q.secondary_clock-=dt
+	if q.secondary_clock>0: return
+	if q.hardpoint=="Cold Snap":
+		freeze_shots(q)
+		return
+	if q.hardpoint=="Scrap Cannon": return
+	var target=nearest(q.p,swarm+ore_deposits)
+	if q.hardpoint=="Magnet Launcher": target=nearest(q.p,swarm)
+	if target==null: return
+	var rank=q.modules[q.hardpoint]
+	var distance=q.p.distance_to(target.p)
+	var split=split_rail_rank(q)
+	var copies=1+split
+	var power_scale=pow(SPLIT_RAIL_DAMAGE,split)
+	var direction: Vector2=q.p.direction_to(target.p)
+	var sideways=direction.orthogonal() if direction!=Vector2.ZERO else Vector2.from_angle(q.a).orthogonal()
+	match q.hardpoint:
+		"Arc coil":
+			if distance>205: return
+			var origin=q.p
+			var candidates=swarm+ore_deposits
+			var power: float = (1.15+rank*.25)*copies*power_scale
+			for jump in rank+1:
+				if target==null or (jump>0 and origin.distance_to(target.p)>100): break
+				var midpoint=origin.lerp(target.p,.5)
+				var side=origin.direction_to(target.p).orthogonal()
+				for copy in copies:
+					var bend=midpoint+side*(8+(copy-split*.5)*18)
+					weapon_traces.append({"path":PackedVector2Array([origin,bend,target.p]),"life":.18,"color":Color("#91eee8")})
+				hit_target(target,power,.12,origin,"Arc coil")
+				origin=target.p
+				candidates.erase(target)
+				target=nearest(origin,candidates)
+			q.secondary_clock=secondary_interval(q,2.65)
+			cue("arc",-18)
+		"Seeker rack":
+			if distance>270: return
+			for copy in copies:
+				var offset=copy-split*.5
+				missiles.append({"p":q.p+sideways*offset*12,"dir":direction.rotated(offset*.26),
+					"target":target,"life":1.8,"rank":rank,"color":q.color,"power_scale":power_scale})
+			q.secondary_clock=secondary_interval(q,3.45)
+			cue("seeker",-18)
+		"Pulse emitter":
+			var radius=84+rank*12
+			if distance>radius: return
+			for copy in copies:
+				radial_hit(q.p+sideways*(copy-split*.5)*24,radius,(1+rank)*power_scale,q.color,"Pulse emitter")
+			q.secondary_clock=secondary_interval(q,3.0)
+			cue("pulse",-17)
+		"Lance beam":
+			var reach=280+rank*20
+			if distance>reach: return
+			for copy in copies:
+				var offset=ceili(copy*.5)*(.12 if copy%2==1 else -.12)
+				fire_lance(q.p,target.p,reach,(1+rank)*power_scale,offset,ICE,"Lance beam")
+			q.secondary_clock=secondary_interval(q,4.05)
+			cue("arc",-16,.7)
+		"Shard fan":
+			var reach=145.0
+			if distance>reach: return
+			var count=(3+rank*2)*copies
+			var aim=q.p.angle_to_point(target.p)
+			var half_angle=.46+.06*split
+			for shard in count:
+				var dir=Vector2.from_angle(aim+lerpf(-half_angle,half_angle,float(shard)/(count-1)))
+				rounds.append({"p":q.p,"v":dir*460,"left":reach/460,"power":.65*power_scale,"color":ROSE,"pierce":0,"weapon":"Shard fan","hit":[]})
+			q.secondary_clock=secondary_interval(q,2.9)
+			cue("laser",-15,.65)
+		"Rift mine":
+			if distance>150: return
+			for copy in copies:
+				var p=(q.p+sideways*(copy-split*.5)*24).clamp(ARENA_MIN,ARENA_MAX)
+				rift_mines.append({"p":p,"life":5.0,"arm":.38,"radius":56+rank*10,"power":(2+rank)*power_scale})
+			q.secondary_clock=secondary_interval(q,3.8)
+			cue("seeker",-22,.75)
+		"Magnet Launcher":
+			if distance>280 or target not in swarm: return
+			var others := swarm.filter(func(enemy):return not is_same(enemy,target))
+			var partner=nearest(target.p,others)
+			var power: float = (.65+rank*.75)*copies*power_scale
+			hit_target(target,power,.12,q.p,"Magnet Launcher")
+			if partner!=null and target.p.distance_to(partner.p)<=195:
+				var midpoint: Vector2 = (target.p+partner.p)*.5
+				for enemy in [target,partner]:
+					enemy.magnet={"p":midpoint,"left":1.25,"force":150.0+rank*34.0}
+				hit_target(partner,power,.12,target.p,"Magnet Launcher")
+				weapon_traces.append({"path":PackedVector2Array([target.p,partner.p]),"life":.36,"color":RIFT_TINT,"width":4})
+			else:
+				weapon_traces.append({"path":PackedVector2Array([q.p,target.p]),"life":.22,"color":RIFT_TINT,"width":3})
+			q.secondary_clock=secondary_interval(q,3.5)
+			cue("arc",-17,.82)
+		"Return Blade":
+			if distance>235: return
+			var pilot := FlightSave.target_index(pilots,q)
+			q.blade_serial=q.get("blade_serial",0)+1
+			for copy in copies:
+				return_blades.append({"p":q.p,"v":direction.rotated((copy-split*.5)*.24)*490.0,
+					"out":.48,"life":2.25,"pilot":pilot,"serial":q.blade_serial*4+copy,
+					"power":(1+rank)*power_scale,"color":q.color})
+			q.secondary_clock=secondary_interval(q,3.35)
+			cue("seeker",-17,1.3)
+
+func vent_chamber(q: Dictionary):
+	var heat: int = q.get("heat",0)
+	if heat<3: return
+	q.heat=0
+	radial_hit(q.p,64.0+heat*5,(1.2+.42*heat)*q.modules["Hot Chamber"],GOLD)
+	cue("pulse",-16,1.26)
+
+func fire_scrap_cannon(q: Dictionary, pilot: int):
+	if q.hardpoint!="Scrap Cannon" or q.wallet<1 or q.get("cannon_cool",0.0)>0: return
+	var aim: Vector2 = pilot_aim(pilot)
+	if aim.length()<=RAIL_AIM_DEADZONE:
+		var target=nearest(q.p,swarm)
+		aim=q.p.direction_to(target.p) if target!=null else Vector2.from_angle(q.a)
+		if aim==Vector2.ZERO: aim=Vector2.from_angle(q.a)
+	var rank: int = q.modules[q.hardpoint]
+	var split: int = split_rail_rank(q)
+	q.wallet-=1
+	q.cannon_cool=secondary_interval(q,1.15)
+	for copy in split+1:
+		var heading := aim.normalized().rotated((copy-split*.5)*.24)
+		var velocity := heading*680.0
+		rounds.append({"p":q.p+heading*12,"v":velocity,"left":.56,"power":(6+rank*3)*pow(SPLIT_RAIL_DAMAGE,split),
+			"color":GOLD,"pierce":0,"splash":55+rank*9,"hit":[]})
+	cue("laser",-11,.53)
+
+func freeze_shots(q: Dictionary):
+	var rank: int = q.modules["Cold Snap"]
+	var split: int = split_rail_rank(q)
+	var radius := 117.0+rank*14
+	var candidates := threats.filter(func(shot): return shot.get("ice",0.0)<=0 and q.p.distance_squared_to(shot.p)<radius*radius)
+	if candidates.is_empty(): return
+	candidates.sort_custom(func(a,b): return q.p.distance_squared_to(a.p)<q.p.distance_squared_to(b.p))
+	for i in mini((4+rank*2)*(1+split),candidates.size()):
+		candidates[i].ice=2.1+.25*rank
+		candidates[i].ice_power=(.65+.3*rank)*pow(SPLIT_RAIL_DAMAGE,split)
+	weapon_traces.append({"p":q.p,"radius":radius,"life":.30,"color":ICE})
+	q.secondary_clock=secondary_interval(q,3.25)
+	cue("pulse",-17,1.42)
+
+func move_return_blades(dt: float):
+	for blade in return_blades:
+		var q: Dictionary = pilots[blade.pilot]
+		var origin: Vector2 = blade.p
+		blade.life-=dt
+		blade.out-=dt
+		if blade.out<=0:
+			blade.p=origin.move_toward(q.p,610.0*dt)
+			if blade.p.distance_squared_to(q.p)<81.0: blade.life=0.0
+		else:
+			blade.p=origin+blade.v*dt
+		var mark: int = blade.serial*2+(1 if blade.out<=0 else 0)
+		for target in swarm+ore_deposits:
+			if target.hp<=0 or projectile_contact(origin,blade.p,target.p,target.r+11)<0: continue
+			var marks: Dictionary = target.get("blade_marks",{})
+			var recent: Array = marks.get(blade.pilot,[])
+			if mark in recent: continue
+			recent.append(mark)
+			if recent.size()>12: recent.pop_front()
+			marks[blade.pilot]=recent
+			target.blade_marks=marks
+			hit_target(target,blade.power,.12)
+	return_blades=return_blades.filter(func(blade): return blade.life>0)
+
+func sweep_crystals(origin: Vector2, heading: float, distance: float):
+	var end := origin+Vector2.from_angle(heading)*distance
+	for pickup in salvage:
+		if not pickup.get("repair",false) and not pickup.get("scrap",false):
+			if projectile_contact(origin,end,pickup.p,26.0)>=0: pickup.p=origin
+
+func fire_lance(origin: Vector2, target: Vector2, reach: float, power: float, angle_offset := 0.0, tint := ICE, weapon := ""):
+	var direction=origin.direction_to(target)
+	if direction==Vector2.ZERO: direction=Vector2.RIGHT
+	var end=origin+direction.rotated(angle_offset)*reach
+	var cover := stage_shot_contact(origin,end)
+	if not cover.is_empty(): end=origin.lerp(end,cover.fraction)
+	weapon_traces.append({"path":PackedVector2Array([origin,end]),"life":.18,"color":tint,"width":7.0})
+	for entity in swarm+ore_deposits:
+		if entity.hp<=0: continue
+		var closest=Geometry2D.get_closest_point_to_segment(entity.p,origin,end)
+		if closest.distance_squared_to(entity.p)<=pow(entity.r+3,2):
+			hit_target(entity,power,.15,origin,weapon)
+
+func move_rift_mines(dt):
+	if rift_mines.is_empty(): return
+	var targets=swarm+ore_deposits
+	for mine in rift_mines:
+		mine.life-=dt
+		mine.arm-=dt
+		if mine.life<=0 or mine.arm>0: continue
+		for entity in targets:
+			if entity.hp>0 and mine.p.distance_squared_to(entity.p)<=pow(RIFT_TRIGGER_RADIUS+entity.r,2):
+				radial_hit(mine.p,mine.radius,mine.power,RIFT_TINT)
+				cue("pulse",-16,.7)
+				mine.life=0
+				break
+	rift_mines=rift_mines.filter(func(mine): return mine.life>0)
+
+func radial_hit(origin,radius,power,tint,weapon := ""):
+	weapon_traces.append({"p":origin,"radius":radius,"life":.30,"color":tint})
+	for entity in swarm+ore_deposits:
+		if entity.hp>0 and origin.distance_to(entity.p)<=radius+entity.r:
+			hit_target(entity,power,.15,origin,weapon)
+
+func move_missiles(dt):
+	for missile in missiles:
+		missile.life-=dt
+		if missile.target.hp<=0:
+			var replacement=nearest(missile.p,swarm+ore_deposits)
+			if replacement!=null: missile.target=replacement
+		var target=missile.target
+		if target.hp>0:
+			missile.dir=Vector2.from_angle(rotate_toward(missile.dir.angle(),missile.p.angle_to_point(target.p),8*dt))
+		missile.p+=missile.dir*245*dt
+		if target.hp>0 and missile.p.distance_to(target.p)<=target.r+8:
+			var power_scale=missile.get("power_scale",1.0)
+			hit_target(target,(1+missile.rank*.8)*power_scale,.12,missile.p,"Seeker rack")
+			radial_hit(missile.p,40+10*missile.rank,.8*power_scale,GOLD,"Seeker rack")
+			cue("pulse",-20,1.4)
+			missile.life=0
+	missiles=missiles.filter(func(missile): return missile.life>0)
+
+func spawn_ore_deposit():
+	var pilot=nearest(crew_center(),pilots)
+	if pilot==null: return
+	var offset=Vector2.from_angle(rng.randf_range(-PI/3,PI/3))*rng.randf_range(180,230)
+	if pilot.p.x>ARENA_SIZE.x*.5: offset.x=-offset.x
+	var p=(pilot.p+offset).clamp(Vector2(48,100),ARENA_SIZE-Vector2(48,48))
+	ore_deposits.append({"p":p,"r":ORE_RADIUS,"hp":ORE_HULL,"maxhp":ORE_HULL,"flash":0.0,"cut":[0.0,0.0,0.0,0.0]})
+
+func update_ore_deposits(dt):
+	for ore in ore_deposits:
+		ore.flash-=dt
+		for i in squad:
+			ore.cut[i]-=dt
+			var q=pilots[i]
+			if q.hp>0: orbit_blade_hit(q,ore,i,q.p.distance_to(ore.p))
+
+func spawn_enemy(kind) -> Dictionary:
+	var center := crew_center()
+	var living := pilots.filter(func(pilot): return pilot.hp>0)
+	if living.size()>1 and living[0].p.distance_squared_to(living[1].p)>420.0*420.0:
+		center=living[rng.randi_range(0,living.size()-1)].p
+	var bearing := rng.randf_range(0,TAU)
+	var p := center
+	for attempt in 8:
+		p=(center+Vector2.from_angle(bearing+attempt*TAU/8)*Vector2(500,345)).clamp(ARENA_MIN,ARENA_MAX)
+		if p.distance_squared_to(center)>=305.0*305.0: break
+	var data: Array
+	if Encounters.ENEMIES.has(kind):
+		var featured: Array = Encounters.ENEMIES[kind]
+		var scale_factor: float = 1.0+.32*(squad-1)
+		data=[featured[1],float(featured[2])*scale_factor,featured[3]]
+	else:
+		data={"drone":[11,1+int(age/42),64],"raider":[10,3+int(age/75),116],"spitter":[14,3+int(age/70),54],"lancer":[16,4+int(age/60),60],"sentinel":[21,10+int(age/40),42],"bomber":[17,5+int(age/65),82],"stalker":[13,5+int(age/70),110],"disruptor":[19,8+int(age/55),55],"elite":[32,65+int(age/4),65],"warden":[38,0,78]}[kind]
+	if kind=="warden":
+		var approach := -325.0 if center.y>ARENA_SIZE.y*.35 else 325.0
+		p=(center+Vector2(0,approach)).clamp(WARDEN_MIN,WARDEN_MAX)
+		data[1]=warden_max_hull()
+	else:
+		data[1]*=DANGERS[run_danger][3]
+	data[2]*=DANGERS[run_danger][4]
+	var enemy={"kind":kind,"p":p,"r":data[0],"hp":data[1],"maxhp":data[1],"speed":data[2],"face":0.0,"aim":0.0,"warn":0.0,"timer":rng.randf_range(1.3,3),"phase":0,"reinforce":7.0,"pattern":0,"flash":0.0,"cut":[0.0,0.0,0.0,0.0]}
+	if kind=="warden":
+		enemy.timer=.65
+		enemy.shift=0.0
+		enemy.remix=run_remix
+	swarm.append(enemy)
+	return enemy
+
+# Scale against the squad's actual rail output, with a floor for blade builds.
+func warden_hull():
+	var output=0.0
+	for q in pilots:
+		var rate := rail_interval(q)
+		var critical=1+minf(1,.15*q.cargo.get("Static spool",0))
+		output+=q.power*gear_modifier(q,"rail_damage",1.0)/rate*critical*(1+maxi(0,q.spread-1)*.6)+q.blade/.4
+	return int(465*squad+minf(1335*squad,output*18))
+
+func warden_max_hull():
+	var format_scale := .53 if run_mode=="Quick Flight" else .72 if run_mode=="Boss Circuit" else 1.0
+	return warden_hull()*DANGERS[run_danger][3]*(.75 if run_danger>=5 else 1.0)*format_scale
+
+func warden_phase(e):
+	for phase in WARDEN_THRESHOLDS.size():
+		if e.hp>e.maxhp*WARDEN_THRESHOLDS[phase]: return phase
+	return WARDEN_THRESHOLDS.size()
+
+func hit_target(target,power,flash,origin := Vector2.INF,weapon := "",pilot := -1):
+	if target.has("objective"):
+		contract_director.hit(target,power)
+		return
+	if target.get("kind","").is_empty()==false:
+		power*=encounter_director.target_guard(target,origin)
+		if squad>1 and pilot>=0: power*=crossfire_multiplier(target,origin,pilot)
+	var remaining: float=target.hp-power
+	if target.get("kind")=="warden":
+		if target.shift>0: return
+		if target.phase<WARDEN_THRESHOLDS.size():
+			# Any weapon can reach the next threshold. Only the next phase can take the rest.
+			var threshold: float=target.maxhp*WARDEN_THRESHOLDS[target.phase]
+			remaining=maxf(remaining,minf(target.hp,threshold))
+			if remaining==target.hp: return
+	target.hp=remaining
+	target.flash=flash
+	if target.get("bounty",false): target.last_weapon="Rail" if weapon=="Dash rail" else weapon
+	if not target.has("kind") and pilot>=0: target.last_pilot=pilot
+	if target.has("kind") and target.hp<=0 and pilot>=0:
+		var shooter: Dictionary = pilots[pilot]
+		if (shooter.rig=="Interceptor" and weapon=="Dash rail") or (shooter.rig=="Moth" and weapon=="Orbit blades"):
+			shooter.mastery=shooter.get("mastery",0)+1
+
+func crossfire_multiplier(enemy: Dictionary, origin: Vector2, pilot: int) -> float:
+	var bonus := 1.0
+	if enemy.get("crossfire",false):
+		bonus=1.65
+		enemy.crossfire=false
+		weapon_traces.append({"p":enemy.p,"radius":enemy.r+18,"life":.28,"color":GOLD})
+	var side := Vector2(enemy.p).direction_to(origin)
+	var mark: Dictionary = enemy.get("crossfire_mark",{})
+	if mark.get("pilot",pilot)!=pilot and age-mark.get("at",-INF)<1.0 and side.dot(mark.side)<-.48:
+		enemy.crossfire=true
+		weapon_traces.append({"p":enemy.p,"radius":enemy.r+11,"life":.25,"color":ICE})
+	enemy.crossfire_mark={"pilot":pilot,"side":side,"at":age}
+	return bonus
+
+func move_warden(e,ray,distance,dt,reinforcements) -> float:
+	var phase=warden_phase(e)
+	if phase>e.phase:
+		e.phase=phase
+		e.shift=WARDEN_PHASE_SHIFT
+		e.warn=0.0
+		e.pattern=0
+		e.timer=0.0
+		e.erase("charge_to")
+		e.reinforce=minf(e.reinforce,1.8)
+		announce(WARDEN_PHASE_MESSAGES[phase])
+		cue("alarm")
+	if e.shift>0:
+		e.shift=maxf(0,e.shift-dt)
+		return 1.5
+	e.p=e.p.clamp(WARDEN_MIN,WARDEN_MAX)
+	if phase>0:
+		e.reinforce-=dt
+		if e.reinforce<=0:
+			e.reinforce=WARDEN_REINFORCEMENT_INTERVALS[phase]
+			var support_count: int = swarm.filter(func(enemy): return enemy.kind!="warden" and enemy.hp>0).size()+reinforcements.size()
+			var slots := WARDEN_SUPPORT_LIMIT-support_count
+			if slots>0: reinforcements.append_array(WARDEN_REINFORCEMENTS[phase].slice(0,slots))
+	if e.has("charge_to"):
+		e.face=e.aim
+		e.p=e.p.move_toward(e.charge_to,e.speed*(6 if phase==1 else 7)*dt)
+		if e.p==e.charge_to: e.erase("charge_to")
+		return 2.0
+	if e.warn>0:
+		e.face=e.aim
+		e.warn-=dt
+		if e.warn<=0: enemy_volley(e)
+	else:
+		var ideal_range=[200.0,165.0,130.0][phase]
+		var closing=clampf((distance-ideal_range)/75,-.65,1.0)
+		var strafe=.85 if phase!=1 else -.75
+		e.p=(e.p+(ray*closing+ray.orthogonal()*strafe)*e.speed*(1+phase*.24)*dt).clamp(WARDEN_MIN,WARDEN_MAX)
+		e.timer-=dt
+		if e.timer<=0:
+			e.warn=WARDEN_WINDUP[warden_attack(e)]
+			e.aim=e.face
+	return 1.5
+
+func move_swarm(dt):
+	var reinforcements=[]
+	for e in swarm:
+		if e.hp<=0: continue
+		var target=nearest(e.p,pilots)
+		if target==null: return
+		if e.kind!="warden":
+			var best_distance: float = e.p.distance_squared_to(target.p)
+			for pilot in pilots:
+				var decoy: Dictionary = pilot.get("decoy",{})
+				if decoy.get("left",0.0)<=0: continue
+				var distance: float = e.p.distance_squared_to(decoy.p)*.56
+				if distance<best_distance and distance<89000.0:
+					best_distance=distance
+					target={"p":decoy.p,"reach":rail_reach(pilot)}
+			if contract.get("kind")=="tug" and e.kind in ["lancer","spitter","raider","disruptor"]:
+				var tug: Dictionary = contract.objects[0]
+				if not tug.used and e.p.distance_squared_to(tug.p)<best_distance*.90:
+					target={"p":tug.p,"reach":230.0}
+		var previous: Vector2=e.p
+		var ray=e.p.direction_to(target.p)
+		var d=e.p.distance_to(target.p)
+		e.flash-=dt
+		if e.get("ping",{}).get("life",0.0)>0: e.ping.life-=dt
+		for i in squad: e.cut[i]-=dt
+		e.face=ray.angle()
+		var impact=1.0
+		if e.kind=="warden":
+			impact=move_warden(e,ray,d,dt,reinforcements)
+		elif encounter_director.move(e,target,ray,d,dt,reinforcements):
+			if e.hp<=0: continue
+		elif e.kind=="bomber":
+			e.p+=(ray*(1.0 if d>125 else -.8)+ray.orthogonal()*.5)*e.speed*dt
+		elif e.kind=="sentinel":
+			e.p+=(ray*(1.0 if d>250 else -.4)+ray.orthogonal()*.7)*e.speed*dt
+		elif e.kind in ["raider","stalker"]:
+			e.p+=(ray+ray.orthogonal()*.65*sin(age*4+e.pattern))*e.speed*dt
+		elif e.kind=="drone" or d>minf(185,rail_reach(target)*.85):
+			e.p+=ray*e.speed*dt
+		if e.kind!="warden":
+			if e.get("magnet",{}).get("left",0.0)>0:
+				e.magnet.left-=dt
+				e.p=e.p.move_toward(e.magnet.p,e.magnet.force*dt)
+			e.p=stage_slide(previous,e.p+StageLayout.wind(stage_sites,e.p,age)*dt,float(e.r)*.7)
+		apply_stage_contact(e,dt,false)
+		if dt>0: e.velocity=((e.p-previous)/dt).limit_length(245.0)
+		if e.kind not in ["drone","raider","warden","thief","courier","assembler","mirror_panel","wreck_panel","training_dummy"]:
+			if e.warn>0:
+				e.warn-=dt
+				if e.warn<=0: enemy_volley(e)
+			else:
+				e.timer-=dt
+				if e.timer<=0:
+					e.warn=.9
+					e.aim=e.face
+					if StageLayout.in_aurora(stage_sites,e.p,age):
+						e.aim+=sin(age*4+e.r)*.38
+		for i in squad:
+			var q=pilots[i]
+			if q.hp<=0: continue
+			var delta=q.p.distance_to(e.p)
+			if delta<e.r+8 and not e.has("attached_to"):
+				if e.kind=="latch" and q.boost<=0 and e.get("latch_after",0.0)<=age: e.attached_to=i
+				damage(q,impact,enemy_source(e),"◆")
+			if q.rig=="Needle" and q.boost>0 and delta>e.r+11 and delta<e.r+38 and not (e.get("close_pass",0)&(1<<i)):
+				e.close_pass=e.get("close_pass",0)|(1<<i)
+				q.mastery=q.get("mastery",0)+1
+			orbit_blade_hit(q,e,i,delta)
+
+	for entry in reinforcements:
+		if entry is Dictionary:
+			var spawned := spawn_enemy(entry.kind)
+			spawned.p=entry.p
+		else: spawn_enemy(entry)
+
+func orbit_blade_hit(pilot,target,index,distance):
+	if pilot.blade>0 and distance<44+target.r and target.cut[index]<=0:
+		var split=split_rail_rank(pilot)
+		hit_target(target,pilot.blade*(1+split)*pow(SPLIT_RAIL_DAMAGE,split),.12,pilot.p,"Orbit blades",index)
+		target.cut[index]=.40*pow(SPLIT_RAIL_INTERVAL,split)
+
+func enemy_volley(e):
+	if e.kind=="warden":
+		match warden_attack(e):
+			WardenAttack.FAN:
+				for offset in WARDEN_FAN:
+					bolt(e,e.aim+offset,270,true)
+					bolt(e,e.aim+offset,175,false)
+			WardenAttack.RING:
+				for i in 20: bolt(e,e.aim+(i+.5)*TAU/20,172,false)
+			WardenAttack.CHARGE:
+				e.charge_to=warden_charge_end(e.p,e.aim)
+				cue("pulse",-10,.7)
+			WardenAttack.SPLIT:
+				for offset in WARDEN_SPLIT:
+					bolt(e,e.aim+offset,285,true)
+					bolt(e,e.aim+offset,190,false)
+			WardenAttack.NOVA:
+				for i in 22:
+					bolt(e,e.aim+i*TAU/22,155,false)
+					bolt(e,e.aim+(i+.5)*TAU/22,265,true)
+		e.timer=[.75,.55,.35][e.phase]
+	elif encounter_director.volley(e):
+		pass
+	elif e.kind=="lancer":
+		for i in 3: bolt(e,e.aim,155+i*44,true)
+	elif e.kind=="elite":
+		for i in 16: bolt(e,e.pattern*.22+i*TAU/16,135,true)
+		e.timer=1.5
+	elif e.kind=="disruptor":
+		for i in range(-2,3): bolt(e,e.aim+i*.18,190,false)
+		e.timer=1.9
+	elif e.kind=="bomber":
+		for i in 10: bolt(e,e.pattern*.31+i*TAU/10,100,false)
+		e.timer=2.3
+	elif e.kind=="sentinel":
+		for i in range(-2,3): bolt(e,e.aim+i*.32,165,true)
+		e.timer=2.1
+	else:
+		for i in 3: bolt(e,e.aim+(i-1)*.19,132,false)
+	if e.kind not in ["warden","bomber","sentinel","elite","disruptor"]: e.timer=maxf(1.7,2.8-age*.004)
+	e.pattern+=1
+
+func bolt(e,angle,speed,gold):
+	var v=Vector2.from_angle(angle)
+	var shot={"p":e.p+v*e.r,"v":v*speed,"left":11.0,"gold":gold,"source":enemy_source(e)}
+	if e.kind=="warden": shot.impact=1.5
+	threats.append(shot)
+
+func enemy_source(enemy: Dictionary) -> String:
+	return Encounters.ENEMIES.get(enemy.kind,[str(enemy.kind).capitalize()])[0]
+
+func damage(q,impact=1.0,source := "Impact",icon := "•"):
+	if q.shield>0 or q.hp<=0 or run_mode=="Test Range": return
+	var previous: float = q.hp
+	q.hp=maxf(0.0,q.hp-DANGERS[run_danger][5]*impact)
+	if q.rig=="Anvil": q.mastery=q.get("mastery",0)+1
+	var causes: Dictionary = q.get("damage_sources",{})
+	causes[source]=causes.get(source,0)+1
+	q.damage_sources=causes
+	var history: Array = q.get("last_hits",[])
+	history.append({"at":age,"source":source,"icon":icon,"amount":previous-q.hp,"remaining":q.hp})
+	while history.size()>7: history.pop_front()
+	q.last_hits=history
+	if contract.get("kind")=="clean": contract.failed=true
+	for wing in pilots:
+		if is_same(wing,q) or wing.hp<=0 or wing.get("wing_guard_cool",0.0)>0: continue
+		var guard_rank: int = wing.modules.get("Wing Guard",0)
+		if guard_rank>0:
+			wing.shield=maxf(wing.shield,.38+.24*guard_rank)
+			wing.wing_guard_cool=2.2
+	q.shield=1.15
+	q.impact_flash=.28
+	q.erase("dash_buffer")
+	shake=3.8
+	burst(q.p,q.color,12)
+	weapon_traces.append({"p":q.p,"radius":42.0,"life":.24,"color":ROSE})
+	cue("hit")
+	var reprisal_power=q.get("reprisal",0)
+	if reprisal_power>0:
+		for shard in 10:
+			var heading=Vector2.from_angle(q.a+shard*TAU/10)
+			rounds.append({"p":q.p+heading*6,"v":heading*440,"left":144.0/440,
+				"power":reprisal_power,"color":GOLD,"pierce":0,"hit":[]})
+		cue("laser",-13,.46)
+		if q.links.has("Last Thunder"):
+			fire_lance(q.p,q.p+Vector2.from_angle(q.a),210.0,reprisal_power+q.get("dash_lance",0))
+	if q.hp==0 and squad>1:
+		announce("PILOT DOWN    /    Hold close to revive")
+		radio("Dispatch · Wingmate down. Stay close or tow them to cover.")
+		cue("warning",-14,.78)
+	elif q.hp>0 and q.hp<=1:
+		cue("warning",-16)
+
+func move_ammo(dt):
+	var targets=swarm+ore_deposits
+	for objective in contract.get("objects",[]):
+		if objective.objective in ["node","antenna"] and not objective.used: targets.append(objective)
+	var refracted: Array = []
+	for b in rounds:
+		var origin: Vector2=b.p
+		var end: Vector2 = origin+b.v*minf(dt,b.left)
+		var cover := stage_shot_contact(origin,end,b.get("rail",false) and not b.get("refracted",false))
+		if b.get("rail",false):
+			var obstacle_fraction: float = cover.get("fraction",1.01)
+			for shot in threats:
+				if shot.get("ice",0.0)<=0: continue
+				var contact := projectile_contact(origin,end,shot.p,9.0)
+				if contact>=0 and contact<obstacle_fraction:
+					obstacle_fraction=contact
+					cover={"kind":"ice","fraction":contact,"shot":shot}
+		b.p=origin.lerp(end,cover.fraction) if not cover.is_empty() else end
+		b.left-=dt
+		var hits: Array=b.get("hit",[])
+		var spent := false
+		while true:
+			var impact=null
+			var earliest=INF
+			for e in targets:
+				if e.hp<=0 or e.get("used",false) or hits.has(e): continue
+				var fraction=projectile_contact(origin,b.p,e.p,e.r+4)
+				if fraction>=0 and fraction<earliest:
+					earliest=fraction
+					impact=e
+			if impact==null: break
+			var point: Vector2 = origin.lerp(b.p,earliest)
+			hit_target(impact,b.power,.11,origin,b.get("weapon",""),b.get("pilot",-1))
+			if impact.get("kind")=="mirror" and b.get("rail",false):
+				impact.echo_spread=b.get("spread",1)
+				impact.echo_pierce=b.get("pierce",0)
+			hits.append(impact)
+			if not impact.has("kind") and b.get("press",0)>0 and impact.get("press_after",0.0)<=age:
+				impact.press_after=age+.22
+				var heading: Vector2 = b.v.normalized()
+				spray_shards(impact.p+heading*(impact.r+5),heading,b.press*.85,refracted)
+			if b.get("pierce",0)<=0:
+				b.p=point
+				b.left=0
+				spent=true
+				break
+			b.pierce-=1
+		if not cover.is_empty():
+			if cover.kind=="ice" and not spent:
+				var frozen: Dictionary = cover.shot
+				frozen.left=0.0
+				frozen.ice=0.0
+				spray_shards(frozen.p,b.v.normalized(),frozen.ice_power,refracted)
+				burst(frozen.p,ICE,7)
+			elif cover.kind=="prism" and b.left>0:
+				for angle in [-.22,.22]:
+					var branch: Dictionary = b.duplicate()
+					branch.v=b.v.rotated(angle)
+					branch.power*=.62
+					branch.refracted=true
+					branch.hit=hits.duplicate()
+					refracted.append(branch)
+			b.left=0
+		if b.has("splash") and b.left<=0:
+			radial_hit(b.p,b.splash,b.power*.65,GOLD)
+	rounds.append_array(refracted)
+	for b in threats:
+		if b.left<=0: continue
+		if b.get("ice",0.0)>0:
+			b.ice-=dt
+			continue
+		var origin: Vector2=b.p
+		var end: Vector2 = origin+b.v*minf(dt,b.left)
+		var cover := stage_shot_contact(origin,end)
+		b.p=origin.lerp(end,cover.fraction) if not cover.is_empty() else end
+		b.left-=dt
+		var impact=null
+		var earliest=INF
+		for q in pilots:
+			if q.hp<=0: continue
+			var radius := 23.0 if covers_wingmate(q) else 10.5
+			var fraction=projectile_contact(origin,b.p,q.p,radius)
+			if fraction>=0 and fraction<earliest:
+				earliest=fraction
+				impact=q
+		for objective in contract.get("objects",[]):
+			if objective.objective not in ["tug","antenna"] or objective.used: continue
+			var fraction := projectile_contact(origin,b.p,objective.p,objective.r)
+			if fraction>=0 and fraction<earliest:
+				earliest=fraction
+				impact=objective
+		for q in pilots:
+			var decoy: Dictionary = q.get("decoy",{})
+			if decoy.get("left",0.0)<=0: continue
+			var fraction=projectile_contact(origin,b.p,decoy.p,13.0)
+			if fraction>=0 and fraction<earliest:
+				earliest=fraction
+				impact=null
+				decoy.left=maxf(0.0,decoy.left-.4)
+				b.left=0
+		if impact!=null:
+			if impact.has("objective"): contract_director.hit(impact,b.get("impact",1.0))
+			else: damage(impact,b.get("impact",1.0),b.get("source","Incoming fire"),"▲" if b.gold else "•")
+			b.left=0
+		if not cover.is_empty(): b.left=0
+	var bounds := Rect2(Vector2(-25,32),ARENA_SIZE+Vector2(50,30))
+	rounds=rounds.filter(func(b):return b.left>0 and bounds.has_point(b.p))
+	threats=threats.filter(func(b):return b.left>0 and bounds.has_point(b.p))
+
+func spray_shards(origin: Vector2, heading: Vector2, power: float, destination: Array):
+	for spread in [-.42,-.19,0.0,.19,.42]:
+		var velocity := heading.rotated(spread)*430
+		destination.append({"p":origin,"v":velocity,"left":.33,"color":ICE,"power":power,"pierce":0,"hit":[]})
+
+func stage_slide(origin: Vector2, destination: Vector2, padding: float) -> Vector2:
+	var point := destination
+	for object in barriers_along(destination,destination):
+		if object.kind=="prism": continue
+		var center: Vector2 = object.p
+		var radius: float = object.r+padding
+		if point.distance_squared_to(center)>=radius*radius: continue
+		var normal := center.direction_to(point)
+		if normal==Vector2.ZERO: normal=center.direction_to(origin)
+		if normal==Vector2.ZERO: normal=Vector2.UP
+		point=center+normal*radius
+	return point
+
+func barriers_along(origin: Vector2, end: Vector2) -> Array:
+	if stage_sites.is_empty(): return []
+	if barrier_map!=run_map or barrier_age!=age or barrier_round!=active_round or barrier_site_count!=stage_sites.size():
+		barrier_cells.clear()
+		barrier_map=run_map
+		barrier_age=age
+		barrier_round=active_round
+		barrier_site_count=stage_sites.size()
+		for object in stage_sites:
+			if object.kind!="prism" and not StageLayout.solid(object,age): continue
+			var center := StageLayout.position(object,age)
+			var extent := Vector2.ONE*(float(object.r)+36.0)
+			var left := Vector2i(((center-extent)/STAGE_CELL).floor())
+			var right := Vector2i(((center+extent)/STAGE_CELL).floor())
+			var barrier := {"kind":object.kind,"p":center,"r":object.r}
+			for x in range(left.x,right.x+1):
+				for y in range(left.y,right.y+1):
+					var cell := Vector2i(x,y)
+					if not barrier_cells.has(cell): barrier_cells[cell]=[]
+					barrier_cells[cell].append(barrier)
+	if barrier_cells.is_empty(): return []
+	var first := Vector2i((origin.min(end)/STAGE_CELL).floor())
+	var last := Vector2i((origin.max(end)/STAGE_CELL).floor())
+	if first==last: return barrier_cells.get(first,[])
+	var candidates: Array = []
+	for x in range(first.x,last.x+1):
+		for y in range(first.y,last.y+1):
+			if barrier_cells.has(Vector2i(x,y)): candidates.append_array(barrier_cells[Vector2i(x,y)])
+	return candidates
+
+func apply_stage_contact(entity: Dictionary, dt: float, is_pilot: bool):
+	if run_map not in ["Twin Gates","Ember Reach","Darkside Array"]: return
+	var gate_lock := maxf(0.0,entity.get("gate_lock",0.0)-dt)
+	if run_map=="Twin Gates": entity.gate_lock=gate_lock
+	for object in stage_sites:
+		if entity.p.distance_squared_to(object.p)>object.r*object.r: continue
+		match object.kind:
+			"vent":
+				if StageLayout.vent_phase(object,age)>=6.9:
+					if is_pilot: damage(entity,1.0,"Heat vent","≈")
+					else: hit_target(entity,16.0*dt,.08)
+			"lamp":
+				if is_pilot and not active_lamps.has(object.index):
+					active_lamps[object.index]=true
+					cue("select",-18)
+			"gate":
+				if gate_lock>0: continue
+				var exit: Vector2 = stage_sites[object.index^1].p
+				entity.p=exit+Vector2.from_angle(entity.get("a",entity.get("face",0.0)))*50
+				entity.gate_lock=.75
+				weapon_traces.append({"p":exit,"radius":46.0,"life":.3,"color":RIFT_TINT})
+				break
+
+func stage_shot_contact(origin: Vector2, end: Vector2, prism := false) -> Dictionary:
+	var first := {}
+	var earliest := INF
+	var travel := origin.distance_to(end)
+	for object in barriers_along(origin,end):
+		if object.kind=="prism" and not prism: continue
+		var center: Vector2 = object.p
+		var radius: float = object.r
+		if origin.distance_squared_to(center)>(radius+travel)*(radius+travel): continue
+		var contact := projectile_contact(origin,end,center,radius)
+		if contact>=0 and contact<earliest:
+			earliest=contact
+			first={"kind":object.kind,"fraction":contact}
+	return first
+
+func projectile_contact(origin: Vector2, end: Vector2, center: Vector2, radius: float) -> float:
+	if origin.distance_squared_to(center)<=radius*radius: return 0.0
+	if origin==end: return -1.0
+	return Geometry2D.segment_intersects_circle(origin,end,center,radius)
+
+func resolve_hits():
+	if run_mode=="Test Range":
+		for target in swarm:
+			if target.hp<=0:
+				target.hp=target.maxhp
+				target.p=target.get("restore_p",target.p)
+				burst(target.p,ICE,12)
+		return false
+	for i in range(ore_deposits.size()-1,-1,-1):
+		var ore=ore_deposits[i]
+		if ore.hp>0: continue
+		for side in [-1,1]:
+			salvage.append({"p":ore.p+Vector2(side*16,side*10),"used":false,"scrap":true,"source_round":active_round})
+		burst(ore.p,GOLD,16)
+		cue("break",-14,.7)
+		ore_deposits.remove_at(i)
+		var culprit: int = ore.get("last_pilot",-1)
+		if culprit>=0:
+			for slot in squad:
+				if slot==culprit: continue
+				var wing: Dictionary = pilots[slot]
+				var rank: int = wing.modules.get("Wing Salvage",0)
+				if wing.hp>0 and rank>0: radial_hit(wing.p,91.0,rank*2.5,wing.color)
+	var won=false
+	var divisions: Array = []
+	for e in swarm:
+		if e.hp>0 or e.get("escaped",false): continue
+		if e.get("bounty",false) and contract.get("kind")=="bounty":
+			if e.get("last_weapon","")==contract.weapon: update_contract("bounty",1)
+			else: contract.failed=true
+		var boss: bool = e.kind in ["warden","black_box"]
+		won=won or boss
+		score+=1500 if boss else 150 if e.kind in Encounters.ELITES else 25 if e.kind=="drone" else 60
+		match e.kind:
+			"courier":
+				couriers_caught+=1
+				for pilot in pilots: pilot.wallet+=8
+				announce("COURIER CAUGHT   /   +8 SCRAP EACH")
+			"splitter":
+				divisions.append(e)
+			"split_half":
+				var mate: Dictionary = encounter_director.find_partner(e,"split_half")
+				if not mate.is_empty():
+					mate.fury="ring" if e.get("orbit_index",0)==0 else "fan"
+					mate.timer=minf(mate.timer,.2)
+		kills+=1
+		chain+=1
+		chain_left=CHAIN_WINDOW
+		best_chain=maxi(best_chain,chain)
+		update_contract("chain",chain)
+		if chain%5==0:
+			score+=50
+			cue("streak",-12,minf(1.6,1+chain*.024))
+			burst(e.p,ICE,12)
+		burst(e.p,GOLD if boss else ROSE,28 if boss else 9)
+		salvage.append({"p":e.p.clamp(ARENA_MIN,ARENA_MAX),"used":false})
+		if e.kind=="thief" and e.get("stolen",0)>0:
+			salvage.append({"p":(e.p+Vector2(12,-4)).clamp(ARENA_MIN,ARENA_MAX),"used":false})
+		cue("break",-18,rng.randf_range(.82,1.15))
+	swarm=swarm.filter(func(e):return e.hp>0)
+	for parent in divisions:
+		for side in 2:
+			var child: Dictionary = encounter_director.add_support("split_half",parent,side)
+			child.p=(parent.p+Vector2(94*side-47,25)).clamp(ARENA_MIN,ARENA_MAX)
+			child.fury=""
+	if not won or swarm.any(func(e): return e.kind in ["warden","black_box"]): return false
+	if boss_clear_seconds<0 and boss_started_at>=0: boss_clear_seconds=age-boss_started_at
+	if secret_key and not secret_encounter:
+		secret_encounter=true
+		encounter_director.start("black_box")
+		announce("SECRET ENCOUNTER   /   WARDEN BLACK BOX")
+		cue("alarm",-12,.78)
+		return false
+	return true
+
+func collect(dt) -> bool:
+	var pulsed=false
+	for g in salvage:
+		if g.used: continue
+		if g.has("transmission"):
+			var closest=nearest(g.p,pilots)
+			if closest!=null and g.p.distance_squared_to(closest.p)<43.0*43.0:
+				g.used=true
+				if g.transmission not in run_transmissions: run_transmissions.append(g.transmission)
+				archive.collect_transmission(g.transmission)
+				announce("TRANSMISSION RECOVERED   /   "+PilotArchive.TRANSMISSIONS[g.transmission][0])
+				cue("contract",-13,1.22)
+			continue
+		if g.get("key",false):
+			var pilot=nearest(g.p,pilots)
+			if pilot!=null and g.p.distance_squared_to(pilot.p)<27.0*27.0:
+				secret_key=true
+				g.used=true
+				announce("BLACK BOX KEY RECOVERED")
+				cue("contract",-12)
+			continue
+		if g.get("repair",false):
+			for pilot in pilots:
+				if pilot.hp>0 and pilot.hp<pilot.maxhp and g.p.distance_squared_to(pilot.p)<=24.0*24.0:
+					repair_hull(pilot,1)
+					g.used=true
+					break
+			continue
+		var q=nearest(g.p,pilots)
+		if q==null: break
+		var d=g.p.distance_to(q.p)
+		if d<16:
+			var ore_scrap=g.get("scrap",false)
+			if not ore_scrap:
+				xp+=1
+				update_contract("crystals",1)
+				q.cool=maxf(0.0,q.cool-gear_modifier(q,"crystal_dash"))
+				var burst_power=q.get("crystal_burst",0)
+				if burst_power>0:
+					q.crystal_charge=(q.get("crystal_charge",0)+1)%CRYSTALS_PER_BURST
+					if q.crystal_charge==0:
+						radial_hit(q.p,112.0,burst_power,RIFT_TINT)
+						if q.links.has("Last Star"): q.shield=maxf(q.shield,.55)
+						cue("pulse",-13,1.18)
+						pulsed=true
+			elif g.get("source_round",0)==active_round: update_contract("ore",1)
+			for pilot in pilots:
+				var income=4+mini(4,pilot.cargo.get("Scrap prism",0)+pilot.income)
+				pilot.fraction+=income*(2 if ore_scrap else 1)
+				var divisor=8*squad
+				pilot.wallet+=int(pilot.fraction/divisor)
+				pilot.fraction%=divisor
+			g.used=true
+			cue("gem",-19)
+		elif d<maxf(16,q.pull-8*q.cargo.get("Slip fins",0)+gear_modifier(q,"pickup_range")):
+			g.p=g.p.move_toward(q.p,300*dt)
+	salvage=salvage.filter(func(g):return not g.used)
+	return pulsed
+
+func repair_strength(pilot: Dictionary, amount: float) -> float:
+	return amount*gear_modifier(pilot,"repairs",1.0)
+
+func repair_hull(pilot,amount):
+	pilot.hp=minf(pilot.maxhp,pilot.hp+repair_strength(pilot,amount))
+	if state=="flight":
+		burst(pilot.p,REPAIR_TINT,10)
+		weapon_traces.append({"p":pilot.p,"radius":33.0,"life":.3,"color":REPAIR_TINT})
+	cue("gem",-13,1.3)
+
+func burst(p,color,count):
+	for i in count:
+		var v=Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(29,144)
+		var life=rng.randf_range(.14,.42)
+		dust.append({"p":p,"v":v,"life":life,"maxlife":life,"color":color})
+
+func update_music(dt):
+	beat_timer-=dt
+	if beat_timer>0: return
+	var docked: bool = state in ["shop","upgrade"]
+	var intensity := mini(3,chain/5) if chain_left>0.0 else 0
+	beat_timer+=.52 if docked else .215 if boss_arrived and not endless_started else .252
+	if music:
+		var root=[1.0,.84,.75,.89][int(beat/8)]
+		var step=beat%8
+		if docked:
+			if step==0: audio.cue("pad",-37,root*.75)
+			if step==5: audio.cue("bell",-37,root)
+			beat=(beat+1)%32
+			return
+		if step in [0,4] or (boss_arrived and step==6): audio.cue("kick",-21)
+		if step in [0,3,6]: audio.cue("bass",-22 if step==0 else -26,root)
+		if step%2==1: audio.cue("hat",-31 if step==7 else -35)
+		if step in [1,5,7]:
+			var interval={1:1.0,5:1.5,7:1.19}[step]
+			audio.cue("bell",-28 if boss_arrived else -32,root*interval)
+		if step in [0,4] and (age>=120 or boss_arrived):
+			audio.cue("pad",-28 if boss_arrived else -34,root*(1.0 if step==0 else 1.5))
+		if intensity>=1 and step in [2,5]: audio.cue("bass",-31+intensity*2,root*1.498)
+		if intensity>=2 and step in [2,4,6]: audio.cue("hat",-35+intensity)
+		if intensity>=3 and step in [0,3,6]: audio.cue("bell",-29,root*2.01)
+	beat=(beat+1)%32
+
+func settle_rewards():
+	if xp>=xp_cost():
+		xp-=xp_cost()
+		level+=1
+		offer_upgrade()
+	else:
+		start_exchange()
+
+func reset_dock():
+	dock.clear()
+	dock_cursor=[0,0]
+	for i in squad:
+		dock.append({"choices":[],"stock":[],"cost":4,"note":"","ready":false})
+
+func offer_upgrade():
+	reset_dock()
+	cue("bell",-14,1.2)
+	for i in squad:
+		dock[i].choices=roll_modules(pilots[i],[])
+	show_upgrade()
+
+func module_groups(pilot) -> Array:
+	var groups=[[pilot.hardpoint,"Pulse drive","Ion core","Split rail","Piercing rail","Drift Shot","Shard Press","Hot Chamber"],
+		["Orbit blades","Repair bay","Afterimage Decoy"],["Long lens","Afterburner","Tractor array","Redline"]]
+	if squad>1: groups[1].append_array(["Wing Salvage","Wing Guard","Wing Rescue"])
+	return groups.map(func(group): return group.filter(func(key): return pilot.modules.get(key,0)<3))
+
+func roll_modules(pilot,previous: Array) -> Array:
+	var choices=[]
+	var remaining=[]
+	for pool in module_groups(pilot):
+		if pool.is_empty(): continue
+		choices.append(pick_module(pool,previous))
+		remaining.append_array(pool)
+	for slot in mini(DOCK_OFFER_LIMIT-choices.size(),remaining.size()):
+		choices.append(pick_module(remaining,previous))
+	return choices
+
+func pick_module(pool: Array,previous: Array):
+	var fresh=pool.filter(func(key): return key not in previous)
+	var candidates=pool if fresh.is_empty() else fresh
+	var key=candidates[rng.randi_range(0,candidates.size()-1)]
+	pool.erase(key)
+	return key
+
+func show_upgrade():
+	state="upgrade"
+	draw_dock()
+
+func install_module(key,pilot=0):
+	if state!="upgrade" or dock[pilot].ready or key not in dock[pilot].choices: return
+	fit_module(pilots[pilot],key)
+	dock[pilot].note=key+" installed"
+	cue("select")
+	next_reward(pilot)
+
+func next_reward(pilot=0):
+	dock[pilot].ready=true
+	if dock.all(func(entry): return entry.ready):
+		if run_mode=="Boss Circuit": resume()
+		else: settle_rewards()
+	else: show_upgrade()
+
+func fit_module(q,key):
+	q.modules[key]=q.modules.get(key,0)+1
+	match key:
+		"Long lens": q.reach+=65
+		"Afterburner":
+			q.speed*=1.10
+			q.recovery*=.88
+		"Piercing rail": q.pierce+=1
+		"Split rail":
+			q.spread+=1
+			q.power*=SPLIT_RAIL_DAMAGE
+			for tag in q.get("gear_power",{}):
+				var applied: Array = q.gear_power[tag]
+				for index in applied.size(): applied[index]*=SPLIT_RAIL_DAMAGE
+		"Pulse drive": q.rate=maxf(.16,q.rate*.90)
+		"Ion core": q.power+=.5
+		"Orbit blades": q.blade+=1
+		"Tractor array": q.pull+=55
+		"Repair bay":
+			q.maxhp+=1
+			if q.hp>0: q.hp=minf(q.maxhp,q.hp+repair_strength(q,2))
+
+func start_exchange():
+	reset_dock()
+	for i in squad: restock(i)
+	show_shop()
+
+func leave_exchange(pilot=0):
+	dock[pilot].ready=true
+	if dock.all(func(entry): return entry.ready):
+		resume()
+		if next_dock<=boss_start_time(): announce("WAVE %02d   /   Weapons online"%planned_round())
+	else: show_shop()
+
+func has_future_exchange() -> bool:
+	return (endless_started or planned_round()<=survival_waves()) and run_mode not in ["Boss Circuit","Bounty Board","Test Range"]
+
+func price_for(key,pilot=0):
+	var q: Dictionary = pilots[pilot]
+	var discount := 0
+	if pilot<dock.size() and key==dock[pilot].get("discount_item",""): discount=4
+	return maxi(1,GOODS[key][0]+4*q.cargo.get(key,0)-q.get("exchange_voucher",0)-discount)
+
+func remember_wishlist(pilot: int, wish: Array):
+	if not online.running or pilot==online_pilot:
+		var slot := 0 if online.running else pilot
+		if settings.get_value("exchange","wishlist_%d"%slot,[])==wish: return
+		settings.set_value("exchange","wishlist_%d"%slot,wish)
+		save_settings()
+
+func restock(pilot=0):
+	var entry: Dictionary = dock[pilot]
+	var stock: Array = entry.stock
+	stock.clear()
+	var q=pilots[pilot]
+	var locked_items=q.get("locked_items",[])
+	stock.append_array(locked_items)
+	var pool=GOODS.keys().filter(func(key): return q.cargo.get(key,0)<2 and key not in locked_items and equipment_available(key,pilot))
+	if q.get("order_dock",999)<=planned_round():
+		var matches := pool.filter(func(key):return GOODS[key].size()>3 and GOODS[key][3]==q.gear_order)
+		if matches.is_empty():
+			q.wallet+=ExchangeServices.DEPOSIT
+			entry.note="Order unavailable / Deposit returned"
+		else:
+			var delivery: String = matches[rng.randi_range(0,matches.size()-1)]
+			if stock.size()<DOCK_OFFER_LIMIT: stock.append(delivery)
+			else: entry.delivery=delivery
+			pool.erase(delivery)
+			entry.note="Custom order ready / "+delivery
+		q.erase("gear_order")
+		q.erase("order_dock")
+	if run_mode=="Daily Flight" and entry.cost==4 and planned_round() in [2,3,4]:
+		var daily_rng := RandomNumberGenerator.new()
+		daily_rng.seed=run_seed+4501
+		var common := GOODS.keys().filter(func(key):return GOODS[key].size()<4 or not Catalog.MASTERY_HULLS.has(GOODS[key][3]))
+		var daily_items := FlightModes.sample(daily_rng,common,12)
+		var start := (planned_round()-2)*4
+		for key in daily_items.slice(start,start+4):
+			if stock.size()>=DOCK_OFFER_LIMIT: break
+			if key in pool:
+				stock.append(key)
+				pool.erase(key)
+	for slot in mini(DOCK_OFFER_LIMIT-stock.size(),pool.size()):
+		var preferred=[]
+		var rare: bool = slot==0 and q.get("rare_offer",false)
+		if rare:
+			preferred=pool.filter(func(key): return key in Catalog.FEATURED_ITEMS and not q.cargo.has(key))
+			if preferred.is_empty(): preferred=pool.filter(func(key):return GOODS[key][0]>=15)
+			if preferred.is_empty(): rare=false
+		if slot<2 and not rare:
+			for key in pool:
+				if GOODS[key].size()<3 or q.cargo.has(key): continue
+				var family=GOODS[key][3]
+				if (slot==0 and set_count(family,pilot)>0) or (slot==1 and family in PATHS[q.track]):
+					preferred.append(key)
+		elif slot==2 and not stock.any(func(key): return key in Catalog.FEATURED_ITEMS):
+			preferred=pool.filter(func(key): return key in Catalog.FEATURED_ITEMS and not q.cargo.has(key))
+		var picks=pool if preferred.is_empty() else preferred
+		var key=picks[rng.randi_range(0,picks.size()-1)]
+		if rare: q.rare_offer=false
+		stock.append(key)
+		pool.erase(key)
+	entry.discount_item=""
+	if not entry.get("discount_used",false) and q.hp>0 and q.hp<=1.0 and not stock.is_empty():
+		entry.discount_item=stock[0]
+
+func equipment_available(key: String, pilot: int) -> bool:
+	if GOODS[key].size()<4: return true
+	var hull_name: String = Catalog.MASTERY_HULLS.get(GOODS[key][3],"")
+	return hull_name.is_empty() or hull_name in pilots[pilot].get("blueprints",[])
+
+func show_shop():
+	state="shop"
+	draw_dock()
+
+func dock_button(label,p,width,action_name,pilot,item="",primary=false) -> Button:
+	button(label,p,width,flight_network.dock_action.bind(action_name,item,pilot),primary)
+	var control: Button=buttons.back()
+	control.set_meta("dock_action",[pilot,action_name,item])
+	return control
+
+func draw_dock():
+	var shopping=state=="shop"
+	dock_map=run_map
+	if shopping and run_mode=="Route Map" and planned_round()<=survival_waves(): dock_map=route_options(planned_round())[queued_route]
+	var title="Salvage exchange" if shopping else localized("Level %02d")%level
+	var subtitle=localized("Wave %d cleared  /  +%d scrap each")%[maxi(1,planned_round()-1),WAVE_SCRAP] if shopping else "Choose one free module. You can reroll once per level."
+	if shopping and contract.get("awarded",false):
+		if contract.get("reward")=="reroll":
+			subtitle="Wave %d cleared  /  Each pilot earned a module reroll" % maxi(1,planned_round()-1)
+		else:
+			subtitle=localized("Wave %d cleared  /  +%d scrap each, including contract bonus")%[maxi(1,planned_round()-1),WAVE_SCRAP+CONTRACT_SCRAP]
+	var local_coop=squad==2 and not online.running
+	var left=56 if squad>1 else 250
+	var width=510 if squad>1 else 650
+	var focused=get_viewport().gui_get_focus_owner()
+	var focused_action=focused.get_meta("dock_action",[]) if focused in buttons else []
+	var focused_position=focused.position if focused in buttons else Vector2.ZERO
+	draw_menu_background(.68)
+	caption(title,Vector2(left,40),46)
+	caption(subtitle,Vector2(left,109),18,MUTED)
+	if shopping: caption("NEXT STAGE  ·  "+localized(dock_map),Vector2(820,117),13,ICE)
+	var visible_pilots: Array = range(squad)
+	if squad>2:
+		var wingmates: Array = visible_pilots.filter(func(slot): return slot!=online_pilot)
+		if dock_view not in wingmates: dock_view=wingmates[0]
+		for j in wingmates.size():
+			var slot: int = wingmates[j]
+			var status := " ✓" if dock[slot].ready else ""
+			button("P%d%s"%[slot+1,status],Vector2(838+j*86,56),78,view_dock_pilot.bind(slot),slot==dock_view)
+		visible_pilots=[online_pilot,dock_view]
+	for column in visible_pilots.size():
+		var i: int = visible_pilots[column]
+		var x=left+column*(width+20)
+		var first=buttons.size()
+		var tint: Color = pilots[i].color
+		var entry=dock[i]
+		var q=pilots[i]
+		var locked_items=q.get("locked_items",[])
+		var inactive=entry.ready or (online.running and i!=online_pilot)
+		var card=Panel.new()
+		card.position=Vector2(x,153)
+		card.size=Vector2(width,425)
+		card.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		card.add_theme_stylebox_override("panel",box(INK,tint.darkened(.6)))
+		ui.add_child(card)
+		var pilot_name="Pilot %d  /  %s"%[i+1,localized(q.rig)]
+		if online.running and i==online_pilot: pilot_name+=localized("  /  You")
+		caption(pilot_name,Vector2(x+16,168),23,tint)
+		if shopping and i==0 and planned_round() in [13,14] and run_mode!="Route Map":
+			var offer_text := "Contract: Rescue pods" if contract_pick=="evac" else "Contract: Escort tug"
+			if planned_round()==14: offer_text="Last Call accepted" if last_call else "Last Call available"
+			var choice := dock_button(offer_text,Vector2(x+width-214,163),198,"contract",i)
+			choice.disabled=inactive
+			choice.add_theme_font_size_override("font_size",14)
+			choice.tooltip_text="Toggle the next flight contract. The tug pays scrap and the pods earn a module reroll." if planned_round()==13 else "Agree to 10 more seconds next wave to earn a rare Exchange offer."
+		if shopping and i==0 and run_mode=="Route Map" and planned_round()<=survival_waves():
+			var routes := route_options(planned_round())
+			var route_label := ("Salvage / " if queued_route==1 else "Relay / ")+str(routes[queued_route])
+			var change_route := dock_button(route_label,Vector2(x+width-214,163),198,"route",i)
+			change_route.disabled=inactive
+			change_route.add_theme_font_size_override("font_size",14)
+			change_route.tooltip_text="Toggle between an extra ore deposit and a relay contract in the next stage."
+		if shopping and i==0 and endless_started:
+			var bank := dock_button("Cash out",Vector2(x+width-214,163),198,"cash",i)
+			bank.disabled=inactive
+		var service: String = entry.get("service","")
+		var details=localized(q.track)
+		if shopping:
+			details+=localized("  /  %d scrap")%q.wallet
+			var hull="%d/%d"%[q.hp,q.maxhp] if is_equal_approx(q.hp,roundf(q.hp)) else "%.1f/%d"%[q.hp,q.maxhp]
+			if polish_nightmare: hull=hull.replace(".",",")
+			details+=localized("  /  Hull %s")%hull
+		if local_coop: details+="  /  "+localized("WASD + Space" if i==0 else "Arrows + Enter")
+		caption(details,Vector2(x+16,205),15,MUTED)
+		var message=PolishNightmare.translate_dock_note(entry.note) if polish_nightmare else entry.note
+		if shopping and entry.ready: message=localized("Ready for launch")
+		if not message.is_empty():
+			var status=caption(message,Vector2(x+16,231),14,tint)
+			if polish_nightmare: status.clip_text=true
+			status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+			status.size.x=width-(144 if shopping else 32)
+			status.tooltip_text=message
+		var items=[] if not service.is_empty() else (entry.stock if shopping else entry.choices)
+		for row in items.size():
+			var key=items[row]
+			var price=price_for(key,i) if shopping else 0
+			var y=258+row*64
+			var label=localized("%d scrap  /  %s")%[price,localized(key)] if shopping else localized(key)
+			if shopping and GOODS[key].size()>3: label+="  ·  %d/5"%set_count(GOODS[key][3],i)
+			var wishlisted: bool = shopping and key in q.get("wishlist",[])
+			if wishlisted: label="★  "+label
+			var offer=dock_button(label,Vector2(x+16,y),width-(136 if shopping else 32),"buy" if shopping else "module",i,key,wishlisted)
+			offer.icon=icons[key]
+			offer.disabled=inactive or (shopping and q.wallet<price)
+			offer.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+			var description: String
+			var tooltip: String
+			if shopping:
+				var item: Array = GOODS[key]
+				var tradeoff := Catalog.tradeoff(key,item)
+				description=item_benefits(key,tradeoff,true)
+				tooltip=item_description(key,i)
+				offer.size.y=32
+				var drawback := localized(tradeoff[1]) if not tradeoff.is_empty() else ""
+				if key==entry.get("discount_item",""):
+					drawback=localized("Last Hull Discount")+"  /  "+drawback
+					tooltip=localized("Last Hull Discount")+"\n"+tooltip
+				var cost=caption(drawback,Vector2(x+17,y+48),13,ROSE,false)
+				cost.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+				cost.size.x=width-34
+				cost.tooltip_text=tooltip
+				cost.mouse_filter=Control.MOUSE_FILTER_PASS
+			else:
+				description=localized("Rank %d/3  /  %s")%[q.modules.get(key,0)+1,localized(MODULES[key])]
+				tooltip=description
+			var detail=caption(description,Vector2(x+17,y+(32 if shopping else 39)),14,MUTED,false)
+			detail.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+			detail.size.x=width-34
+			detail.tooltip_text=tooltip
+			detail.mouse_filter=Control.MOUSE_FILTER_PASS
+			offer.tooltip_text=label+"\n"+tooltip
+			if shopping:
+				var reserved=key in locked_items
+				var lock_button=dock_button("Unlock" if reserved else "Lock",Vector2(x+width-112,y),96,"lock",i,key,reserved)
+				lock_button.size.y=32
+				lock_button.tooltip_text=localized("Release " if reserved else "Reserve ")+localized(key)
+				lock_button.disabled=inactive
+				lock_button.set_meta("shop_lock",[i,key])
+		if shopping and not service.is_empty():
+			exchange_services.draw(i,x,width,inactive)
+		elif shopping:
+			var footer_width=(width-48)/3.0
+			var roll=dock_button(localized("Reroll · %d scrap")%entry.cost,Vector2(x+16,527),footer_width,"reroll",i)
+			roll.disabled=inactive or not can_reroll(i)
+			var patch=dock_button(localized("Patch · %d scrap")%DOCK_REPAIR_COST,Vector2(x+24+footer_width,527),footer_width,"repair",i)
+			patch.disabled=inactive or not can_patch_hull(i)
+			patch.tooltip_text=localized("Restore up to %s hull.") % String.num(repair_strength(q,DOCK_REPAIR_HULL),2)
+			var ready_text="Ready up" if squad>1 else ("Face the Warden" if next_dock>boss_start_time() else "Launch next wave")
+			var launch_button=dock_button("Ready" if entry.ready else ready_text,Vector2(x+32+2*footer_width,527),footer_width,"leave",i,"",true)
+			launch_button.disabled=inactive
+			for control in [roll,patch,launch_button]: control.add_theme_font_size_override("font_size",15)
+		elif items.is_empty():
+			dock_button("Continue",Vector2(x+16,258),width-32,"skip",i).disabled=inactive
+		else:
+			var label="Reroll modules  /  Free" if not entry.get("module_rerolled",false) else "Use bonus reroll" if q.get("bonus_rerolls",0)>0 else "Reroll used"
+			var roll=dock_button(label,Vector2(x+16,527),width-32,"reroll",i)
+			roll.disabled=inactive or not can_reroll(i)
+			if roll.disabled and not inactive and not entry.get("module_rerolled",false):
+				roll.text=localized("All available modules shown")
+		if shopping:
+			var service_button := dock_button("Stock" if not service.is_empty() else "Services",Vector2(x+width-124,205),108,
+				"service",i,"" if not service.is_empty() else "menu")
+			service_button.disabled=inactive
+			service_button.add_theme_font_size_override("font_size",14)
+		if local_coop: pilot_menu_buttons.append(buttons.slice(first))
+	var controls="Left / Right Select action   ·   F Lock   ·   R Reroll   ·   Pad X / Y" if shopping else "R or Pad Y to reroll"
+	if local_coop:
+		controls="P1 F / R   ·   P2 , / .   ·   Pad X / Y   —   Lock / Reroll" if shopping else "P1 R   ·   P2 .   ·   Pad Y   —   Reroll"
+	caption(controls,Vector2(left,596),14,MUTED)
+	if online.running:
+		if online.mode==online.GUEST:
+			button("Leave online session",Vector2(766,588),280,online_menu.back)
+		else:
+			button("End this run",Vector2(766,588),280,confirm_end_run.bind(draw_dock))
+	if local_coop:
+		activate_pilot_menu(dock_cursor)
+		for i in squad:
+			for b in pilot_menu_buttons[i]:
+				b.button_down.connect(select_dock_button.bind(i,b))
+		return
+	var enabled=buttons.filter(func(b): return not b.disabled)
+	enabled.sort_custom(func(a,b): return a.position.x<b.position.x if a.position.y==b.position.y else a.position.y<b.position.y)
+	var restore_focus=enabled[0]
+	for control in enabled:
+		var dock_action_meta: Array = control.get_meta("dock_action",[])
+		if dock_action_meta.size()==3 and dock_action_meta[1] in ["buy","lock","module"]:
+			restore_focus=control
+			break
+	for b in buttons:
+		if b.disabled:
+			b.focus_mode=Control.FOCUS_NONE
+			continue
+		if b.position==focused_position: restore_focus=b
+	for b in enabled:
+		if not focused_action.is_empty() and b.get_meta("dock_action",[])==focused_action:
+			restore_focus=b
+			break
+	for i in enabled.size():
+		var b=enabled[i]
+		b.focus_previous=enabled[posmod(i-1,enabled.size())].get_path()
+		b.focus_next=enabled[(i+1)%enabled.size()].get_path()
+		b.focus_neighbor_top=dock_neighbor(b,enabled,Vector2.UP).get_path()
+		b.focus_neighbor_bottom=dock_neighbor(b,enabled,Vector2.DOWN).get_path()
+		b.focus_neighbor_left=dock_neighbor(b,enabled,Vector2.LEFT).get_path()
+		b.focus_neighbor_right=dock_neighbor(b,enabled,Vector2.RIGHT).get_path()
+	restore_focus.grab_focus()
+
+func view_dock_pilot(slot: int):
+	dock_view=slot
+	draw_dock()
+
+func dock_neighbor(selected: Button,controls: Array,direction_key: Vector2) -> Button:
+	var target=selected
+	var best_step=INF
+	var best_offset=INF
+	for control in controls:
+		if control==selected or control.disabled: continue
+		var delta=control.position-selected.position
+		var step=delta.dot(direction_key)
+		var offset=0.0
+		if direction_key.y!=0:
+			if step==0: continue
+			step=fposmod(step,SIZE.y)
+			offset=absf(delta.x)
+		elif delta.y!=0 or step<=0:
+			continue
+		if step<best_step or (step==best_step and offset<best_offset):
+			best_step=step
+			best_offset=offset
+			target=control
+	return target
+
+func dock_selection(pilot: int):
+	if pilot<0: return null
+	if pilot_menu_buttons.is_empty():
+		var focused=get_viewport().gui_get_focus_owner()
+		return focused if focused in buttons else null
+	var controls=pilot_menu_buttons[pilot]
+	return controls[dock_cursor[pilot]] if not controls.is_empty() else null
+
+func select_dock_button(pilot: int,control: Button):
+	dock_cursor[pilot]=pilot_menu_buttons[pilot].find(control)
+	select_pilot_row(pilot,0)
+
+func navigate_dock(pilot: int,direction_key: Vector2):
+	var selected=dock_selection(pilot)
+	if selected==null or selected.disabled: return
+	if pilot_menu_buttons.is_empty():
+		var neighbor=dock_neighbor(selected,buttons,direction_key)
+		neighbor.grab_focus()
+	else:
+		select_dock_button(pilot,dock_neighbor(selected,pilot_menu_buttons[pilot],direction_key))
+
+func dock_shortcut(pilot: int,action_name: String):
+	if pilot<0 or dock[pilot].ready: return
+	var item=""
+	if action_name=="lock":
+		var selected=dock_selection(pilot)
+		var target=selected.get_meta("dock_action",[]) if selected!=null else []
+		if state!="shop" or target.is_empty() or target[0]!=pilot or target[1] not in ["buy","lock"]: return
+		item=target[2]
+	for control in buttons:
+		if not control.disabled and control.get_meta("dock_action",[])==[pilot,action_name,item]:
+			control.pressed.emit()
+			break
+
+func toggle_item_lock(key,pilot=0):
+	if state!="shop": return
+	var entry=dock[pilot]
+	var q=pilots[pilot]
+	if entry.ready or key not in entry.stock or q.cargo.get(key,0)>=2: return
+	var locked_items=q.get("locked_items",[])
+	if key in locked_items:
+		locked_items.erase(key)
+		entry.note="%s unlocked"%key
+	else:
+		locked_items.append(key)
+		entry.note="%s locked for later"%key
+	q.locked_items=locked_items
+	cue("select")
+	show_shop()
+
+func buy(key,pilot=0):
+	if state!="shop": return
+	var q=pilots[pilot]
+	var entry=dock[pilot]
+	if entry.ready or (key not in entry.stock and key!=entry.get("delivery","")): return
+	var price=price_for(key,pilot)
+	if q.wallet<price or q.cargo.get(key,0)>=2: return
+	entry.note="%s installed  /  %d scrap spent"%[key,price]
+	q.wallet-=price
+	q.exchange_voucher=0
+	if key==entry.get("discount_item",""):
+		entry.discount_item=""
+		entry.discount_used=true
+	entry.stock.erase(key)
+	if key==entry.get("delivery",""): entry.erase("delivery")
+	q.get("locked_items",[]).erase(key)
+	q.cargo[key]=q.cargo.get(key,0)+1
+	q.gear_modifiers=Catalog.modifiers(q.cargo,GOODS)
+	apply_base_gear(key,pilot,1)
+	if GOODS[key].size()>2:
+		apply_item_effect(GOODS[key][2],pilot,1,"gear/"+key)
+		resolve_evolutions(pilot)
+	cue("select")
+	show_shop()
+
+func apply_base_gear(key: String, pilot: int, count: int):
+	match key:
+		"Ballast plate": apply_item_effect({"hull":2},pilot,count)
+		"Glass lens": apply_item_effect({"power":1},pilot,count,"gear/"+key)
+		"Salvage tether": apply_item_effect({"pull":45},pilot,count)
+
+func trade_in(key: String, pilot: int):
+	if state!="shop" or not pilots[pilot].cargo.has(key): return
+	var q: Dictionary = pilots[pilot]
+	var refund := maxi(1,int(GOODS[key][0]*.55))
+	q.wallet+=refund
+	q.cargo[key]-=1
+	if q.cargo[key]<=0: q.cargo.erase(key)
+	q.gear_modifiers=Catalog.modifiers(q.cargo,GOODS)
+	apply_base_gear(key,pilot,-1)
+	if GOODS[key].size()>2: apply_item_effect(GOODS[key][2],pilot,-1,"gear/"+key)
+	for family in Catalog.SETS:
+		var count := set_count(family[0],pilot)
+		for tier in 3:
+			var token: String = family[0]+str(tier)
+			if count<[2,3,5][tier] and q.links.erase(token):
+				var effect: String = family[4].split("|")[tier]
+				apply_item_effect(Catalog.EFFECTS[effect][1],pilot,-1,"link/"+token)
+	for name_key in SIGNATURE_FUSIONS:
+		var fusion: Array = SIGNATURE_FUSIONS[name_key]
+		if not q.links.has(fusion[0]+"2") or not q.links.has(fusion[1]+"2"): q.links.erase(name_key)
+	dock[pilot].note="Traded %s / +%d scrap" % [key,refund]
+
+func can_patch_hull(pilot: int) -> bool:
+	var q=pilots[pilot]
+	return not dock[pilot].ready and q.hp>0 and q.hp<q.maxhp and q.wallet>=DOCK_REPAIR_COST
+
+func patch_hull(pilot=0):
+	if state!="shop" or not can_patch_hull(pilot): return
+	var q=pilots[pilot]
+	q.wallet-=DOCK_REPAIR_COST
+	repair_hull(q,DOCK_REPAIR_HULL)
+	dock[pilot].note="Hull patched  /  %d scrap spent"%DOCK_REPAIR_COST
+	show_shop()
+
+func can_reroll(pilot: int) -> bool:
+	var entry=dock[pilot]
+	if entry.ready: return false
+	if state=="upgrade":
+		if entry.get("module_rerolled",false) and pilots[pilot].get("bonus_rerolls",0)<=0: return false
+		var total=0
+		for pool in module_groups(pilots[pilot]): total+=pool.size()
+		return total>entry.choices.size()
+	var q=pilots[pilot]
+	return state=="shop" and q.wallet>=entry.cost and q.get("locked_items",[]).size()<DOCK_OFFER_LIMIT
+
+func reroll(pilot=0):
+	if not at_dock() or not can_reroll(pilot): return
+	var q=pilots[pilot]
+	var entry=dock[pilot]
+	if state=="upgrade":
+		entry.choices=roll_modules(q,entry.choices)
+		if entry.get("module_rerolled",false): q.bonus_rerolls-=1
+		entry.module_rerolled=true
+		entry.note="New module choices"
+		cue("select")
+		show_upgrade()
+		return
+	entry.note="New stock  /  %d scrap spent"%entry.cost
+	q.wallet-=entry.cost
+	entry.cost+=2
+	restock(pilot)
+	show_shop()
+
+func set_count(family,pilot=0) -> int:
+	var count=0
+	for key in pilots[pilot].cargo:
+		if GOODS.has(key) and GOODS[key].size()>2 and GOODS[key][3]==family: count+=1
+	return count
+
+func apply_item_effect(effect,pilot,multiplier := 1,tag := ""):
+	var q=pilots[pilot]
+	q.income+=effect.get("income",0)*multiplier
+	for stat in effect:
+		match stat:
+			"income": pass
+			"hull":
+				q.maxhp+=int(effect[stat])*multiplier
+				if q.hp>0: q.hp=minf(q.maxhp,q.hp+repair_strength(q,maxi(0,int(effect[stat])*multiplier)))
+			"shield": q["dash_shield"]=q.get("dash_shield",0.0)+effect[stat]*multiplier
+			"power":
+				var mapped: Dictionary = q.get("gear_power",{})
+				var applied: Array = mapped.get(tag,[])
+				if multiplier>0:
+					q.power+=effect[stat]
+					if not tag.is_empty():
+						applied.append(effect[stat])
+						mapped[tag]=applied
+						q.gear_power=mapped
+				else:
+					q.power-=applied.pop_back() if not applied.is_empty() else effect[stat]*pow(SPLIT_RAIL_DAMAGE,split_rail_rank(q))
+					if applied.is_empty(): mapped.erase(tag)
+			"rate": q.rate=maxf(.1,q.rate*pow(effect[stat],multiplier))
+			"speed", "recovery": q[stat]*=pow(effect[stat],multiplier)
+			_: q[stat]=q.get(stat,0)+effect[stat]*multiplier
+
+func resolve_evolutions(pilot=0):
+	for family in Catalog.SETS:
+		var count=set_count(family[0],pilot)
+		var evolutions=pilots[pilot].links
+		for tier in 3:
+			var threshold=[2,3,5][tier]
+			var token=family[0]+str(tier)
+			if count>=threshold and not evolutions.has(token):
+				evolutions[token]=true
+				var stat=family[4].split("|")[tier]
+				apply_item_effect(Catalog.EFFECTS[stat][1],pilot,1,"link/"+token)
+				dock[pilot].note+="  /  "+family[0]+[" Link"," Overdrive"," Evolution"][tier]
+				cue("streak",-13)
+	var links: Dictionary = pilots[pilot].links
+	for name_key in SIGNATURE_FUSIONS:
+		var fusion: Array = SIGNATURE_FUSIONS[name_key]
+		if links.has(fusion[0]+"2") and links.has(fusion[1]+"2") and not links.has(name_key):
+			links[name_key]=true
+			dock[pilot].note+="  /  "+name_key+" fusion"
+			cue("streak",-13,1.2)
+
+func item_benefits(key: String, tradeoff: Array, compact := false) -> String:
+	var item: Array = GOODS[key]
+	var benefit := localized("+25% crystal income" if compact and item.size()>4 and item[4]=="income" else item[1])
+	if not tradeoff.is_empty() and not tradeoff[0].is_empty():
+		benefit=localized(tradeoff[0])+"  /  "+benefit
+	return benefit
+
+func item_description(key: String,pilot: int) -> String:
+	var item: Array = GOODS[key]
+	var tradeoff := Catalog.tradeoff(key,item)
+	var description := item_benefits(key,tradeoff)
+	if not tradeoff.is_empty(): description+="\n"+localized(tradeoff[1])
+	if item.size()>3:
+		var family: String = item[3]
+		description+="\n%s %d/5"%[localized(family),set_count(family,pilot)]
+	return description
+
+func manifest(page=0):
+	state="manifest"
+	var lines=[]
+	var line_icons={}
+	var q=pilots[active_pilot]
+	var cargo=q.cargo
+	for name_key in SIGNATURE_FUSIONS:
+		if q.links.has(name_key):
+			lines.append(name_key+"  /  "+SIGNATURE_FUSIONS[name_key][2])
+	for key in q.modules:
+		if key==q.hardpoint:
+			line_icons[lines.size()]=key
+			lines.append(localized("%s   /   Rank %d   /   %s")%[localized(key),q.modules[key],localized(HARDPOINTS[key])])
+			continue
+		line_icons[lines.size()]=key
+		lines.append("%dx %s   /   %s"%[q.modules[key],localized(key),localized(MODULES[key])])
+	for family in Catalog.SETS:
+		var count=set_count(family[0],active_pilot)
+		if count==0: continue
+		lines.append(localized("%s: %d/5 different pieces (copies do not advance links)")%[localized(family[0]),count])
+		for tier in 3:
+			var threshold=[2,3,5][tier]
+			var effect=Catalog.EFFECTS[family[4].split("|")[tier]][0]
+			lines.append(localized("  %s %d pieces: %s")%[localized("ACTIVE" if count>=threshold else "NEED"),threshold,localized(effect)])
+		for piece in family[2].split("|"):
+			line_icons[lines.size()]=piece
+			lines.append("  %s %s"%[localized("OWNED" if cargo.has(piece) else "FIND"),localized(piece)])
+	for key in cargo:
+		line_icons[lines.size()]=key
+		lines.append("%dx %s  /  %s"%[cargo[key],localized(key),item_description(key,active_pilot).replace("\n","  /  ")])
+	var pages=maxi(1,int(ceil(lines.size()/6.0)))
+	page=clampi(page,0,pages-1)
+	panel(localized("P%d   /   Manifest")%(active_pilot+1),localized("%s   /   %d scrap   /   Page %d of %d")%[localized(q.track),q.wallet,page+1,pages])
+	if squad>1: action("View other pilot",switch_manifest)
+	action("Back to pause menu",back_to_pause)
+	action("Previous page",manifest.bind((page-1+pages)%pages))
+	action("Next page",manifest.bind((page+1)%pages))
+	if lines.is_empty(): lines.append("Empty hold. Buy matching set pieces at the salvage exchange.")
+	for idx in range(page*6,mini(lines.size(),page*6+6)):
+		if line_icons.has(idx):
+			var icon=TextureRect.new()
+			icon.texture=icons[line_icons[idx]]
+			icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+			icon.position=Vector2(250,panel_y)
+			icon.size=Vector2(22,22)
+			ui.add_child(icon)
+		var line=caption(lines[idx],Vector2(279,panel_y),14)
+		line.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		line.size.x=SIZE.x-307
+		line.tooltip_text=lines[idx]
+		panel_y+=26
+
+func switch_manifest():
+	active_pilot=(active_pilot+1)%squad
+	manifest()
+
+func finish(won,pilot_index=0):
+	if result_recorded: return
+	result_recorded=true
+	if online.mode!=online.GUEST:
+		FlightSave.remove(settings_path,not run_crew.is_empty())
+	var unlocked_before=unlocked_danger
+	var nightmare_before=danger_unlocked(6)
+	if won and boss_arrived and not swarm.any(func(e): return e.kind=="warden" and e.hp>0):
+		if run_danger<5: unlocked_danger=maxi(unlocked_danger,run_danger+1)
+		if run_danger==5:
+			# Local co-op uses the lead hull. Online, each profile credits its own hull.
+			danger5_clears[pilots[pilot_index].rig+"|"+run_map]=true
+		save_settings()
+	state="results"
+	var new_rig=best<750 and score>=750
+	var new_best=score>best
+	if new_best:
+		best=score
+		save_settings()
+	archive.result(won,pilot_index)
+	result_view={"won":won,"unlocked_before":unlocked_before,"nightmare_before":nightmare_before,
+		"new_rig":new_rig,"new_best":new_best}
+	show_results()
+	if online.mode!=online.GUEST: cue("clear" if won else "alarm")
+	flight_network.capture_result(won)
+	flight_network.sync_phase()
+
+func show_results():
+	state="results"
+	var won: bool = result_view.get("won",false)
+	var new_best: bool = result_view.get("new_best",false)
+	draw_menu_background(.88)
+	caption("Sector cleared" if won else "Signal lost",Vector2(53,48),58,ICE if won else WHITE)
+	var difficulty=localized("DANGER %d  /  %s")%[run_danger,localized(DANGERS[run_danger][0])]
+	caption(localized(run_map)+"     /     "+difficulty,Vector2(56,133),17,MUTED,false)
+	menu_card(Rect2(56,184,438,220),ICE)
+	menu_card(Rect2(514,184,582,220),GOLD)
+	caption("NEW PERSONAL BEST" if new_best else "SCORE",Vector2(80,210),16,ICE)
+	caption("%07d"%score,Vector2(76,232),68)
+	if not new_best:
+		caption(localized("PERSONAL BEST")+"   %07d"%best,Vector2(80,346),15,MUTED,false)
+	var metrics=[
+		["TIME SURVIVED","%d:%02d"%[int(age)/60,int(age)%60]],
+		["TARGETS","%d"%kills],
+		["LEVEL","%02d"%level],
+		["ROUND","%02d"%maxi(1,active_round)],
+		["BEST CHAIN","%d"%best_chain],
+		["CONTRACTS","%d"%contracts_cleared]
+	]
+	for i in metrics.size():
+		var position=Vector2(538+i%3*184,208+int(i/3)*91)
+		caption(metrics[i][0],position,13,MUTED)
+		caption(metrics[i][1],position+Vector2(0,20),30)
+	if unlocked_danger>result_view.get("unlocked_before",unlocked_danger): caption(localized("DANGER %d UNLOCKED")%unlocked_danger,Vector2(56,432),17,GOLD)
+	elif not result_view.get("nightmare_before",true) and danger_unlocked(6): caption("NIGHTMARE UNLOCKED",Vector2(56,432),17,GOLD)
+	elif run_danger==5: caption(localized("NIGHTMARE PROGRESS: %d / 10 UNIQUE CLEARS")%mini(10,nightmare_progress()),Vector2(56,432),17,GOLD)
+	if result_view.get("new_rig",false): caption("INTERCEPTOR UNLOCKED    /    Select it in the crew hangar.",Vector2(56,466),17,ICE)
+	if not online.running:
+		button("Launch again",Vector2(56,544),280,launch_again,true)
+		button("Return to hangar",Vector2(352,544),280,hangar)
+	elif online.mode==online.HOST:
+		button("Launch again",Vector2(56,544),280,launch_again,true)
+		button("Return to lobby",Vector2(352,544),280,flight_network.to_lobby)
+	else:
+		caption("The host can launch again or return to the lobby.",Vector2(56,504),16,MUTED)
+		button("Leave online session",Vector2(56,544),280,online_menu.back)
+	if supported_share(): button("Copy flight code",Vector2(647,544),215,share_flight)
+	if not won and not archive.result_record.is_empty():
+		button("Damage report",Vector2(647,595),215,archive.damage_report.bind(archive.result_record,show_results))
+	if archive.recent.size()>1:
+		button("Save and watch replay",Vector2(875,544),221,save_result_replay)
+
+func save_result_replay():
+	if archive.save_clip(): archive.open_replay(0,true)
+

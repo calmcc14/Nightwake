@@ -1,0 +1,302 @@
+extends RefCounted
+
+var game
+var session
+var display_name = ""
+var host_address = ""
+var host_port = ""
+var invite = ""
+var selected_friend = ""
+var selected_pilot = 0
+var connect_tab = "public"
+var selected_server = 0
+var join_endpoint = ""
+var join_port = str(30741)
+var directory_url = ""
+
+func _init(flight, online):
+	game = flight
+	session = online
+	display_name = session.pilot_name
+	host_address = session.address
+	host_port = str(session.port)
+	directory_url = session.directory_url
+
+func show():
+	if session.mode == session.HOST or session.has_partner():
+		_show_lobby()
+	else:
+		_show_connect()
+
+func _show_connect():
+	game.state = "online"
+	_background("Online co-op", "Host or join a crew of up to four pilots.")
+	game.menu_card(Rect2(40,156,502,382),game.ICE)
+	game.menu_card(Rect2(599,156,512,382),game.GOLD)
+	var connecting = session.mode == session.GUEST or session.is_searching()
+	_field("Pilot name", display_name, Vector2(56, 172), 470, 24, func(value): display_name = value, connecting)
+	_field("Host address to share", host_address, Vector2(56, 248), 338, 253, func(value): host_address = value, connecting)
+	_field("UDP port", host_port, Vector2(414, 248), 112, 5, func(value): host_port = value, connecting)
+	game.button("Host private", Vector2(56, 324), 228, _host, true).disabled = connecting
+	game.button("Host public", Vector2(296, 324), 230, _host.bind(true)).disabled = connecting
+	game.caption("Internet hosts may need to forward the UDP port.", Vector2(56, 369), 15, game.MUTED)
+	var invite_input = _field("Invite code", invite, Vector2(56, 395), 470, 340, func(value): invite = value, connecting)
+	if not connecting:
+		invite_input.text_submitted.connect(func(_value): _join())
+	game.button("Join by invite", Vector2(56, 476), 470, _join, true).disabled = connecting
+	var tabs := [["Public servers","public"],["Join by address","address"],["Friends","friends"]]
+	for i in tabs.size():
+		var tab: Array = tabs[i]
+		var tab_button: Button = game.button(tab[0], Vector2(615+i*160,170), 154, _open_tab.bind(tab[1]), connect_tab == tab[1])
+		tab_button.add_theme_font_size_override("font_size", 15)
+		tab_button.disabled = connecting
+	match connect_tab:
+		"public": _public_servers(connecting)
+		"address": _join_by_address(connecting)
+		"friends": _friends(connecting)
+	game.button("Cancel connection" if connecting else "Return to hangar", Vector2(56, 580), 280, back)
+	_status()
+
+func _open_tab(tab: String):
+	connect_tab = tab
+	show()
+
+func _public_servers(connecting: bool):
+	_field("Public directory URL (blank for LAN)", directory_url, Vector2(615,222), 480, 253, func(value): directory_url = value, connecting)
+	var list := _list(Vector2(615,293), Vector2(480,126), connecting)
+	for room in session.directory.rooms:
+		list.add_item("%s   /   %d/%d" % [room.name, room.pilots, session.MAX_PILOTS])
+		list.set_item_tooltip(list.item_count-1, _endpoint_label(room.address,room.port))
+	if list.item_count > 0:
+		selected_server = clampi(selected_server,0,list.item_count-1)
+		list.select(selected_server)
+		list.item_selected.connect(func(index): selected_server = index)
+		list.item_activated.connect(func(index):
+			selected_server = index
+			if not connecting: _join_public())
+	else:
+		list.add_item(game.localized("Refresh to find open lobbies."))
+		list.set_item_disabled(0,true)
+	game.button("Refresh servers", Vector2(615, 430), 230, _search.bind(false)).disabled = connecting
+	game.button("Quick join", Vector2(863, 430), 232, _search.bind(true), true).disabled = connecting
+	game.button("Join selected server", Vector2(615, 481), 480, _join_public).disabled = connecting or session.directory.rooms.is_empty()
+
+func _join_by_address(connecting: bool):
+	_field("Server IP or hostname", join_endpoint, Vector2(615,235), 345, 253, func(value): join_endpoint = value, connecting)
+	var port_input = _field("UDP port", join_port, Vector2(975,235), 120, 5, func(value): join_port = value, connecting)
+	if not connecting:
+		port_input.text_submitted.connect(func(_value): _join_direct())
+	game.button("Join server", Vector2(615, 330), 480, _join_direct, true).disabled = connecting
+	game.wrapped_caption("You can join a public lobby by address. Use an invite code for a private lobby.", Vector2(615,397), 468, 17, game.MUTED)
+
+func _list(position: Vector2, size: Vector2, connecting: bool) -> ItemList:
+	var list := ItemList.new()
+	list.position = position
+	list.size = size
+	list.add_theme_font_size_override("font_size", 17)
+	list.add_theme_constant_override("v_separation", 7)
+	list.focus_mode = Control.FOCUS_NONE if connecting else Control.FOCUS_ALL
+	game.ui.add_child(list)
+	return list
+
+func _endpoint_label(endpoint: String, port: int) -> String:
+	return "%s  /  UDP %d" % [endpoint,port]
+
+func _friends(connecting: bool):
+	if session.friends.is_empty():
+		game.caption("Send or accept a friend request in a lobby.", Vector2(615, 242), 17, game.MUTED)
+		return
+	var list := _list(Vector2(615,222),Vector2(480,242),connecting)
+	var ids = session.friends.keys()
+	ids.sort_custom(func(a, b): return session.friends[a].name.naturalnocasecmp_to(session.friends[b].name) < 0)
+	if not session.friends.has(selected_friend):
+		selected_friend = ids[0]
+	for id in ids:
+		var friend = session.friends[id]
+		list.add_item(friend.name)
+		list.set_item_tooltip(list.item_count - 1, friend.address if not friend.address.is_empty() else game.localized("Join by invite the first time this friend hosts."))
+	list.select(ids.find(selected_friend))
+	list.item_selected.connect(func(index): selected_friend = ids[index])
+	list.item_activated.connect(func(index):
+		selected_friend = ids[index]
+		if not connecting: _join_saved())
+	list.focus_mode = Control.FOCUS_NONE if connecting else Control.FOCUS_ALL
+	game.button("Join selected friend", Vector2(615, 476), 228, _join_saved)
+	game.buttons.back().disabled = connecting
+	game.button("Remove selected friend", Vector2(853, 476), 242, _remove_saved)
+	game.buttons.back().disabled = connecting
+	game.caption("Your friend needs to have a lobby open.", Vector2(615, 524), 15, game.MUTED)
+
+func _show_lobby():
+	var hosting = session.mode == session.HOST
+	game.state = "online_lobby"
+	_background("Co-op lobby", "Outfit your pilot before launch.")
+	game.menu_card(Rect2(40,156,508,386),game.ICE)
+	game.menu_card(Rect2(599,156,512,386),game.GOLD)
+	_single_line(game.localized("YOUR LOADOUT  /  ") + session.pilot_name, Vector2(56, 170), 476, 17, game.ICE)
+	var stats = game.CREW[game.rig]
+	game.button(game.localized("%s    /    %d hull    /    %d rail range") % [game.localized(game.rig), stats[0], stats[1]], Vector2(56, 209), 476, _cycle.bind(0))
+	game.caption(stats[8], Vector2(68, 251), 15, game.MUTED)
+	game.button(game.localized(game.tracks[0]) + "    /    " + game.localized(game.PATHS[game.tracks[0]][0]), Vector2(56, 291), 476, _cycle.bind(1))
+	game.button(game.hardpoints[0], Vector2(56, 347), 476, _cycle.bind(2))
+	game.buttons.back().icon = game.icons[game.hardpoints[0]]
+	game.caption(game.HARDPOINTS[game.hardpoints[0]], Vector2(68, 390), 15, game.MUTED)
+	if hosting:
+		game.button("Choose map and danger", Vector2(56, 449), 476, game.difficulty_screen.bind(session.guests.size()+1), true)
+		game.buttons.back().disabled = not game.online_can_launch()
+		var checkpoint = game.online_checkpoint()
+		if not checkpoint.is_empty():
+			game.button(game.localized("Resume flight  /  %s") % game.localized(checkpoint.run_map), Vector2(56, 496), 476, game.restore_flight.bind(checkpoint), true)
+			game.buttons.back().disabled = not game.online_can_launch()
+			if game.online_can_launch(): game.buttons.back().grab_focus()
+	else:
+		game.button("Cancel ready" if session.local_ready else "Ready for launch", Vector2(56, 449), 476, _ready_up, true)
+	_partner(hosting)
+	game.button("Close lobby" if hosting else "Leave lobby", Vector2(56, 580), 280, back)
+	_status()
+
+func _partner(hosting: bool):
+	game.caption(game.localized("CREW  /  %d of %d") % [session.roster.size(),session.MAX_PILOTS], Vector2(615, 170), 17, game.GOLD)
+	var targets: Array = session.guests.keys() if hosting else [session.SERVER]
+	if selected_pilot not in targets:
+		selected_pilot = targets[0] if not targets.is_empty() else 0
+	for i in session.MAX_PILOTS:
+		var position := Vector2(615,199+i*44)
+		if i >= session.roster.size():
+			_single_line(game.localized("Open seat"), position+Vector2(8,8), 460, 16, game.MUTED, false)
+			continue
+		var pilot: Dictionary = session.roster[i]
+		var label := "P%d   %s   /   %s" % [i+1,pilot.name,game.localized("Host" if i==0 else ("Ready" if pilot.ready else "Choosing a loadout"))]
+		var local_id: int = session.SERVER if hosting else session.multiplayer.get_unique_id()
+		if pilot.id==local_id: label+=game.localized("  /  You")
+		if hosting and i>0:
+			var choose: Button = game.button(label, position, 480, _select_pilot.bind(pilot.id), selected_pilot==pilot.id)
+			choose.add_theme_font_size_override("font_size", 16)
+			choose.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			choose.tooltip_text = "  /  ".join(pilot.loadout.map(game.localized))
+		else:
+			_single_line(label, position+Vector2(8,8), 460, 16, game.WHITE, false)
+	if session.has_partner():
+		var pilot: Dictionary = session.member(selected_pilot)
+		var request: String = pilot.get("friend_request","")
+		if session.is_friend(selected_pilot):
+			game.caption("Saved friend",Vector2(615,387),17,game.ICE)
+		elif request == "incoming":
+			game.button("Accept friend request",Vector2(615,379),232,session.answer_friend.bind(true,selected_pilot),true)
+			game.button("Decline",Vector2(861,379),160,session.answer_friend.bind(false,selected_pilot))
+		elif request == "outgoing":
+			game.caption("Friend request sent",Vector2(615,387),17,game.MUTED)
+		else:
+			game.button("Send friend request",Vector2(615,379),280,session.request_friend.bind(selected_pilot))
+	if hosting:
+		game.button("Copy invite code",Vector2(615,427),280,_copy_invite)
+		_single_line(game.localized("Sharing %s  /  UDP %d") % [session.address,session.port],Vector2(615,472),480,15,game.MUTED)
+		var visibility := "Private lobby"
+		if session.public_lobby:
+			visibility = "Public on the local network" if session.lan_available else "Public by address"
+			if not session.directory.status.is_empty(): visibility = session.directory.status
+		_single_line(visibility,Vector2(615,500),480,15,game.GOLD)
+
+func _select_pilot(id: int):
+	selected_pilot = id
+	show()
+
+func _background(title: String, subtitle: String):
+	game.draw_menu_background(.93)
+	game.caption(title, Vector2(53, 35), 49)
+	game.caption(subtitle, Vector2(56, 110), 18, game.MUTED)
+
+func _status():
+	_single_line(session.note, Vector2(56, 548), 1040, 17, game.GOLD)
+
+func _single_line(value: String, position: Vector2, width: int, font_size: int, tint: Color, translate := true):
+	var label = game.caption(value, position, font_size, tint, translate)
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.clip_text = true
+	label.set_deferred("size", Vector2(width,label.size.y))
+	label.tooltip_text = label.text
+
+func _field(label: String, value: String, position: Vector2, width: int, limit: int, update: Callable, locked: bool) -> LineEdit:
+	game.caption(label, position, 15, game.MUTED)
+	var input = LineEdit.new()
+	input.text = value
+	input.max_length = limit
+	input.position = position + Vector2(0, 25)
+	input.size = Vector2(width, 38)
+	input.editable = not locked
+	input.add_theme_stylebox_override("normal", game.box(game.INK, game.MUTED))
+	input.add_theme_font_size_override("font_size", 16)
+	input.text_changed.connect(update)
+	game.ui.add_child(input)
+	if game.polish_nightmare:
+		game.PolishNightmare.translate_popup(input.get_menu())
+	return input
+
+func back():
+	if session.mode == session.OFFLINE and not session.is_searching():
+		_save_draft()
+		game.hangar()
+	else:
+		session.close()
+
+func _save_draft():
+	var number = host_port.to_int()
+	session.directory_url = directory_url.strip_edges()
+	var valid = host_port.is_valid_int() and number >= 1024 and number <= 65535
+	session.save_profile(display_name, host_address.strip_edges() if valid else session.address, number if valid else session.port)
+
+func _host(listed := false):
+	if not host_port.is_valid_int():
+		session.note = game.localized("Enter a UDP port from 1024 to 65535.")
+		show()
+		return
+	_save_draft()
+	session.host(host_address.strip_edges(), host_port.to_int(), listed)
+
+func _join():
+	_save_draft()
+	session.join_invite(invite)
+
+func _join_direct():
+	_save_draft()
+	session.join_address(join_endpoint.strip_edges(),join_port.to_int() if join_port.is_valid_int() else 0)
+
+func _search(random: bool):
+	_save_draft()
+	session.find_public(random)
+
+func _join_public():
+	if selected_server < 0 or selected_server >= session.directory.rooms.size():
+		return
+	_save_draft()
+	var room: Dictionary = session.directory.rooms[selected_server]
+	session.join_address(room.address,room.port)
+
+func _join_saved():
+	_save_draft()
+	session.join_friend(selected_friend)
+
+func _remove_saved():
+	_save_draft()
+	session.remove_friend(selected_friend)
+
+func _copy_invite():
+	DisplayServer.clipboard_set(session.invite_code())
+	session.note = "Invite copied. Send it to your wingmate."
+	show()
+
+func _ready_up():
+	game.online_refresh_loadout(not session.local_ready)
+
+func _cycle(part: int):
+	match part:
+		0: game.rig = game.next_rig(game.rig)
+		1:
+			var builds = game.PATHS.keys()
+			game.tracks[0] = builds[(builds.find(game.tracks[0]) + 1) % builds.size()]
+		2:
+			var weapons = game.HARDPOINTS.keys()
+			game.hardpoints[0] = weapons[(weapons.find(game.hardpoints[0]) + 1) % weapons.size()]
+	game.save_settings()
+	game.online_refresh_loadout(false)
+	game.buttons[part].grab_focus()

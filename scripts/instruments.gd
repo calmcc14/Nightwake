@@ -1,0 +1,1147 @@
+extends Node2D
+## All arena coordinates use the design viewport. HUD and menus stay fixed during shake.
+const PolishNightmare = preload("res://scripts/polish_nightmare.gd")
+const StageLayout = preload("res://scripts/stage_layout.gd")
+const Encounters = preload("res://scripts/flight_encounters.gd")
+const FlightContracts = preload("res://scripts/flight_contracts.gd")
+const FlightModes = preload("res://scripts/flight_modes.gd")
+const BOSS_TIME = 570 # Nineteen 30-second survival rounds, then the round-20 boss.
+const SIZE = Vector2(1152,648)
+const ARENA_SIZE = SIZE * 2.0
+const ARENA_MIN = Vector2(16, 71)
+const ARENA_MAX = ARENA_SIZE - Vector2(16, 17)
+const COMBAT_SCREEN = Rect2(0, 52, 1152, 596)
+const ICE = Color("#83f1e7")
+const REPAIR_TINT = Color("#a6f08e")
+const GOLD = Color("#ffca81")
+const PILOT_COLORS = [ICE, GOLD, Color("#c6adff"), Color("#b9ee86")]
+const ROSE = Color("#ff829b")
+const WHITE = Color("#f0f3ff")
+const MUTED = Color("#abb5d0")
+const INK = Color("#10182d")
+const RIFT_TRIGGER_RADIUS = 38.0
+const RIFT_TINT = Color("#c3abff")
+const HUD_PANEL = Color("#0e182b")
+const METER_TRACK = Color("#303d54")
+const WARDEN_TINT = Color("#d4a0ff")
+const CONTRACT_SCRAP = 2
+const CRYSTALS_PER_BURST = 4
+const RELAY_RADIUS = 54.0
+const FOG_RADIUS = 347.4 # 90 clear pixels plus the distance to 78% opacity.
+const WARDEN_PHASE_TINTS = [WARDEN_TINT,GOLD,ROSE]
+const WARDEN_THRESHOLDS = [2.0/3.0,1.0/3.0]
+enum WardenAttack { FAN, RING, CHARGE, SPLIT, NOVA }
+const WARDEN_ATTACKS = [
+	[WardenAttack.FAN,WardenAttack.RING],
+	[WardenAttack.CHARGE,WardenAttack.SPLIT,WardenAttack.RING],
+	[WardenAttack.CHARGE,WardenAttack.NOVA,WardenAttack.SPLIT,WardenAttack.NOVA]
+]
+const WARDEN_WINDUP = [.7,.6,.85,.65,.75]
+const WARDEN_FAN = [-.36,-.18,0,.18,.36]
+const WARDEN_SPLIT = [-.68,-.52,-.36,-.20,.20,.36,.52,.68]
+const WARDEN_MIN = Vector2(45,100)
+const WARDEN_MAX = ARENA_SIZE-Vector2(45,45)
+const WARDEN_CHARGE_DISTANCE = 480.0
+var backdrop
+var ember_backdrop
+var arena_vignette: GradientTexture2D
+var nightmare_fog: GradientTexture2D
+var blackout_fog: GradientTexture2D
+var clock = 0.0
+var state = "hangar"
+var pilots = []
+var swarm = []
+var ore_deposits = []
+var rounds = []
+var threats = []
+var salvage = []
+var dust = []
+var missiles = []
+var rift_mines = []
+var return_blades: Array = []
+var pilot_pings: Array = []
+var weapon_traces = []
+var chain = 0
+const CHAIN_WINDOW = 4.0
+var chain_left = 0.0
+var best_chain = 0
+var contract: Dictionary = {}
+var contracts_cleared = 0
+var age = 0.0
+var score = 0
+var level = 1
+var xp = 0
+var boss_arrived = false
+var run_danger = 0
+var run_map = "Heliopause"
+var run_remix := 0
+var run_mode := "Standard"
+var active_round := 0
+var next_dock := 30
+var wave_delay := 0
+var endless_started := false
+var circuit_step := 0
+var run_bounty := 0
+var radio_line := ""
+var radio_left := 0.0
+var radio_enabled := true
+var hazard_shapes := false
+var hud_layout := 0
+var ghost_enabled := true
+var ghost_route: PackedVector3Array = []
+var replay_frame: Dictionary = {}
+var replay_caption := ""
+var replay_map := ""
+var dock_map := "Heliopause"
+var stage_sites: Array = []
+var active_lamps: Dictionary = {}
+var environment_warnings = []
+var reduced_motion = false
+var shake = 0.0
+var announcement = ""
+var announcement_left = 0.0
+var squad = 1
+var best = 0
+var online_pilot = -1
+var polish_nightmare = PolishNightmare.is_active(Time.get_date_dict_from_system())
+var camera_origin := Vector2.ZERO
+var camera_zoom := 1.0
+var world_offset := Vector2.ZERO
+
+func crew_center() -> Vector2:
+	var center := Vector2.ZERO
+	var living := 0
+	for pilot in pilots:
+		if pilot.hp <= 0: continue
+		center += Vector2(pilot.p)
+		living += 1
+	return center / living if living > 0 else ARENA_SIZE * .5
+
+func wave_length() -> int:
+	return FlightModes.FORMATS[run_mode][1]
+
+func survival_waves() -> int:
+	return FlightModes.FORMATS[run_mode][0]
+
+func update_flight_camera():
+	var focus := crew_center()
+	var scale_factor := 1.0
+	if online_pilot >= 0 and online_pilot < pilots.size():
+		var local = pilots[online_pilot]
+		if local.hp > 0: focus = local.p
+	elif pilots.size() == 2 and (pilots[0].hp > 0 or pilots[1].hp > 0):
+		var separation: Vector2 = (pilots[0].p - pilots[1].p).abs()
+		var visible := combat_screen().size - Vector2(160, 140)
+		scale_factor = minf(1.0, minf(visible.x / maxf(1.0, separation.x), visible.y / maxf(1.0, separation.y)))
+		scale_factor = maxf(.36, scale_factor)
+		focus = (pilots[0].p + pilots[1].p) * .5
+	camera_zoom = scale_factor
+	var screen := combat_screen()
+	var span := screen.size / camera_zoom
+	var lower := Vector2(0, screen.position.y)
+	var upper := (ARENA_SIZE - span).max(lower)
+	camera_origin = (focus - span * .5).clamp(lower, upper)
+	world_offset = screen.position - camera_origin * camera_zoom
+
+func combat_screen() -> Rect2:
+	return Rect2(0,0,1152,596) if hud_layout==2 else COMBAT_SCREEN
+
+func world_to_screen(point: Vector2) -> Vector2:
+	return point * camera_zoom + world_offset
+
+func covers_wingmate(pilot: Dictionary) -> bool:
+	if pilots.size()!=2 or pilot.hp<=0 or pilot.shield<=0: return false
+	for wing in pilots:
+		if not is_same(wing,pilot) and wing.hp>0 and wing.p.distance_squared_to(pilot.p)<116.0*116.0:
+			return true
+	return false
+
+func gravity_wells() -> Array[Vector2]:
+	return [ARENA_SIZE*Vector2(.37,.28),ARENA_SIZE*Vector2(.64,.69),
+		ARENA_SIZE*Vector2(.20,.66),ARENA_SIZE*Vector2(.82,.33)]
+
+func draw_world_transform(position := Vector2.ZERO, angle := 0.0, scale_factor := 1.0):
+	draw_set_transform(world_to_screen(position), angle, Vector2.ONE * camera_zoom * scale_factor)
+
+func draw_offscreen_marker(point: Vector2, tint: Color, marker := ""):
+	var projected := world_to_screen(point)
+	var available := combat_screen().grow_individual(-18,-23,-18,-23)
+	var edge := projected.clamp(available.position,available.end)
+	if edge.distance_squared_to(projected) < 100: return
+	var direction := edge.direction_to(projected)
+	var base := edge - direction * 10
+	var wing := direction.orthogonal() * 6
+	draw_polyline(PackedVector2Array([base - wing, edge, base + wing]), tint, 2, true)
+	if not marker.is_empty(): label_at(base - direction * 16 + Vector2(-6, 4), marker, 12, tint)
+
+func localized(source: String) -> String:
+	return PolishNightmare.translate(source) if polish_nightmare else source
+
+func split_rail_rank(pilot: Dictionary) -> int:
+	return pilot.get("modules",{}).get("Split rail",0)
+
+func gear_modifier(pilot: Dictionary, stat: String, fallback := 0.0) -> float:
+	return pilot.get("gear_modifiers",{}).get(stat,fallback)
+
+func rail_reach(pilot: Dictionary) -> float:
+	return maxf(90.0,pilot.reach+gear_modifier(pilot,"rail_reach"))
+
+func dash_interval(pilot: Dictionary) -> float:
+	return pilot.recovery*pow(.82,pilot.cargo.get("Wake battery",0))*gear_modifier(pilot,"dash_interval",1.0)
+
+func xp_cost():
+	return 4+3*level
+
+func load_sky():
+	backdrop = load_backdrop("res://assets/heliopause.png")
+	ember_backdrop = load_backdrop("res://assets/ember_reach.png")
+	var falloff=Gradient.new()
+	falloff.offsets=PackedFloat32Array([0,.57,1])
+	falloff.colors=PackedColorArray([Color(INK,0),Color(INK,.05),Color("#070b18a8")])
+	arena_vignette=GradientTexture2D.new()
+	arena_vignette.gradient=falloff
+	arena_vignette.width=256
+	arena_vignette.height=144
+	arena_vignette.fill=GradientTexture2D.FILL_RADIAL
+	arena_vignette.fill_from=Vector2(.5,.49)
+	arena_vignette.fill_to=Vector2(.99,.90)
+	var fog_falloff=Gradient.new()
+	fog_falloff.offsets=PackedFloat32Array([0,90.0/FOG_RADIUS,1])
+	fog_falloff.colors=PackedColorArray([Color(.09,.11,.17,0),Color(.09,.11,.17,0),Color(.09,.11,.17,.78)])
+	nightmare_fog=GradientTexture2D.new()
+	nightmare_fog.gradient=fog_falloff
+	nightmare_fog.width=256
+	nightmare_fog.height=256
+	nightmare_fog.fill=GradientTexture2D.FILL_RADIAL
+	nightmare_fog.fill_from=Vector2(.5,.5)
+	nightmare_fog.fill_to=Vector2(1,.5)
+	blackout_fog=nightmare_fog.duplicate()
+	var darkness := Gradient.new()
+	darkness.offsets=PackedFloat32Array([0,.19,1])
+	darkness.colors=PackedColorArray([Color(.015,.025,.045,0),Color(.015,.025,.045,0),Color(.015,.025,.045,.96)])
+	blackout_fog.gradient=darkness
+
+func load_backdrop(path: String) -> Texture2D:
+	if ResourceLoader.exists(path, "Texture2D"):
+		return load(path)
+	var img = Image.new()
+	return ImageTexture.create_from_image(img) if img.load(path) == OK else null
+
+func label_at(pos, s, size=16, color=WHITE):
+	draw_string(ThemeDB.fallback_font,pos,localized(str(s)),HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
+
+func poly(points, color):
+	draw_colored_polygon(PackedVector2Array(points),color)
+
+func ring(p,r,c,width=1.0):
+	draw_arc(p,r,0,TAU,48,c,width,true)
+
+func warden_attack(e) -> int:
+	var attacks=WARDEN_ATTACKS[posmod(e.phase+e.get("remix",0),WARDEN_ATTACKS.size())]
+	return attacks[e.pattern%attacks.size()]
+
+func warden_charge_end(origin: Vector2, aim: float) -> Vector2:
+	var ray=Vector2.from_angle(aim)
+	var bounds=Vector2(WARDEN_MAX.x if ray.x>0 else WARDEN_MIN.x,WARDEN_MAX.y if ray.y>0 else WARDEN_MIN.y)
+	var x_distance=(bounds.x-origin.x)/ray.x if not is_zero_approx(ray.x) else INF
+	var y_distance=(bounds.y-origin.y)/ray.y if not is_zero_approx(ray.y) else INF
+	return origin+ray*clampf(minf(x_distance,y_distance),0,WARDEN_CHARGE_DISTANCE)
+
+func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := Color.TRANSPARENT):
+	draw_world_transform(p,angle,scale_factor)
+	var tail = -15-6*thrust
+	if not reduced_motion: tail-=3*sin(clock*28)*thrust
+	var exhaust: Color = trail if trail!=Color.TRANSPARENT else tint
+	poly([Vector2(-9,-6),Vector2(tail-8,0),Vector2(-9,6)],Color(exhaust,.17))
+	poly([Vector2(-10,-4),Vector2(tail,0),Vector2(-10,4)],exhaust)
+	poly([Vector2(-10,-2),Vector2(tail+6,0),Vector2(-10,2)],WHITE)
+	var nose=19.0
+	var wing_tip=Vector2(-12,15)
+	match model:
+		"Anvil": wing_tip=Vector2(-16,14)
+		"Needle":
+			nose=28.0
+			wing_tip=Vector2(-13,11)
+		"Moth": wing_tip=Vector2(1,22)
+		"Interceptor":
+			nose=22.0
+			wing_tip=Vector2(-20,15)
+	var armor=Color("#24364e")
+	var plating=Color("#a6b7cd")
+	for side in [-1,1]:
+		var tip=wing_tip*Vector2(1,side)
+		var leading=Vector2(9,side*3)
+		var trailing=Vector2(-13,side*6)
+		poly([leading,tip+Vector2(3,0),tip-Vector2(3,0),trailing],armor)
+		poly([leading,tip+Vector2(2,0),tip.lerp(trailing,.50)],plating)
+		draw_line(tip+Vector2(2,0),tip.lerp(trailing,.49),tint,1.8,true)
+		if model=="Anvil":
+			draw_rect(Rect2(-14,side*9-2,24,4),armor)
+			draw_line(Vector2(-13,side*9),Vector2(6,side*9),tint,1.6,true)
+		elif model=="Interceptor":
+			draw_line(tip,Vector2(12,side*6),tint,2,true)
+	poly([Vector2(nose,0),Vector2(3,-6),Vector2(-11,-5),Vector2(-14,0),Vector2(-11,5),Vector2(3,6)],plating)
+	poly([Vector2(nose,0),Vector2(3,-6),Vector2(-11,-5),Vector2(-7,0)],WHITE)
+	poly([Vector2(12,0),Vector2(2,-3.5),Vector2(-6,0),Vector2(2,3.5)],armor)
+	draw_line(Vector2(1,-1.2),Vector2(7,-.3),tint,1.2,true)
+	draw_line(Vector2(-10,0),Vector2(-13,0),tint,1.6,true)
+	if polish_nightmare:
+		PolishNightmare.draw_flag(self,Rect2(-11,-12,8,5))
+		PolishNightmare.draw_flag(self,Rect2(-11,7,8,5))
+	draw_world_transform()
+
+func enemy_art(e,offset):
+	var p = e.p+offset
+	var r = e.r
+	var angle = e.face
+	var tint = ROSE
+	if e.kind=="lancer": tint=GOLD
+	if e.kind=="raider": tint=Color("#afdb75")
+	if e.kind=="bomber": tint=Color("#f19d65")
+	if e.kind=="sentinel": tint=ICE
+	if e.kind=="stalker": tint=Color("#ec5fe7")
+	if e.kind=="disruptor": tint=Color("#74afff")
+	if e.kind=="elite": tint=Color("#ff533d")
+	if e.kind=="warden": tint=WARDEN_PHASE_TINTS[e.phase]
+	if Encounters.ENEMIES.has(e.kind): tint=Encounters.ENEMIES[e.kind][4]
+	draw_world_transform(p,angle)
+	if e.kind=="warden":
+		draw_warden_hull(r,tint,e.flash>0)
+	else:
+		draw_enemy_hull(e.kind,r,tint,e.flash>0)
+	draw_world_transform()
+	var featured: bool = e.kind in Encounters.ELITES or e.kind in ["courier","black_box"]
+	if e.kind!="warden" and (featured or (e.hp<e.maxhp and (e.flash>0 or e.kind=="elite"))):
+		draw_meter(Rect2(p+Vector2(-r,-r-8),Vector2(r*2,3)),e.hp/float(e.maxhp),tint)
+	if featured: draw_encounter(e,p,tint,offset)
+	if e.get("bounty",false):
+		draw_arc(p,e.r+10,0,TAU,20,GOLD,2.5,true)
+		label_at(p-Vector2(29,e.r+14),"BOUNTY",12,GOLD)
+	if e.get("ping",{}).get("life",0.0)>0: draw_pilot_ping(e.p+offset,e.ping)
+	draw_set_transform(Vector2.ZERO)
+	draw_offscreen_marker(p,tint,"!" if featured else "")
+	draw_world_transform()
+	if e.kind=="warden":
+		draw_warden_warning(e,tint,offset)
+	elif e.warn>0:
+		if e.kind=="lancer":
+			draw_dashed_line(p,p+Vector2.from_angle(e.aim)*820,Color(1,.72,.47,.72),1.6,10)
+		else:
+			ring(p,r+7+8*e.warn,tint,2)
+		draw_arc(p,r+5,-PI/2,-PI/2+TAU*clampf(1-e.warn/.9,0,1),44,WHITE,2,true)
+
+func draw_encounter(e: Dictionary, p: Vector2, tint: Color, offset: Vector2):
+	var title: String = Encounters.ENEMIES[e.kind][0]
+	if e.kind=="false_dock" and age<e.get("open_after",0.0): title="DOCK BEACON"
+	if e.kind=="courier": title+=" %d/3" % e.get("jumps",0)
+	draw_string(ThemeDB.fallback_font,p-Vector2(82,e.r+15),localized(title),HORIZONTAL_ALIGNMENT_CENTER,164,12,tint)
+	match e.kind:
+		"bulwark":
+			draw_arc(p,e.r+8,e.face-.96,e.face+.96,18,tint,4,true)
+		"anchor":
+			for partner in swarm:
+				if partner.kind=="anchor" and partner.get("encounter",-1)==e.get("encounter",-2) and not is_same(partner,e):
+					draw_line(p,partner.p+offset,Color(tint,.46),7,true)
+					draw_line(p,partner.p+offset,tint,1.5,true)
+					break
+		"lighthouse":
+			if e.get("sweep",0.0)>0:
+				var end := p+Vector2.from_angle(e.get("sweep_angle",0.0))*570.0
+				if e.get("sweep_active",false):
+					draw_line(p,end,Color(tint,.32),25,true)
+					draw_line(p,end,tint,3,true)
+				else: draw_dashed_line(p,end,Color(tint,.47),2,16)
+		"furnace":
+			var phase := fposmod(age-e.get("birth",0.0),4.0)
+			for vent in e.get("vents",PackedVector2Array()):
+				ring(vent+offset,53.0,Color(tint,.88 if phase>2.25 else .28),2)
+				if phase>=2.9: draw_circle(vent+offset,53.0,Color(tint,.23))
+			if e.get("hot",0.0)<=0: ring(p,e.r+5,Color(MUTED,.72),3)
+		"weak_point":
+			draw_circle(Encounters.weak_point(e,age)+offset,6,tint)
+			ring(Encounters.weak_point(e,age)+offset,7.5,WHITE,1.8)
+		"switchback":
+			if e.get("turn_soon",false): ring(p,e.r+8,tint,2.5)
+		"false_dock":
+			if age<e.get("open_after",0.0):
+				draw_circle(p,25,INK)
+				ring(p,24,ICE,2)
+				draw_line(p-Vector2(9,0),p+Vector2(9,0),ICE,3,true)
+				draw_line(p-Vector2(0,9),p+Vector2(0,9),ICE,3,true)
+
+func draw_enemy_hull(kind: String, r: float, tint: Color, hit: bool):
+	var nose=1.0
+	var wing=Vector2(-.9,1)
+	match kind:
+		"raider":
+			nose=1.3
+			wing=Vector2(-1.12,.62)
+		"lancer":
+			nose=1.55
+			wing=Vector2(-.32,.72)
+		"sentinel", "elite": wing=Vector2(.1,.92)
+		"spitter", "bomber", "disruptor": wing=Vector2(-.42,1.04)
+	for side in [-1,1]:
+		var tip=wing*Vector2(r,r*side)
+		var tip_inner=tip+Vector2(r*.42,-r*.08*side)
+		poly([Vector2(-r*.8,side*r*.38),tip,tip_inner,Vector2(r*.66,side*r*.32)],tint.darkened(.49))
+		draw_line(tip,tip_inner,tint,2,true)
+	poly([Vector2(r*nose,0),Vector2(0,-r*.55),Vector2(-r*.85,0),Vector2(0,r*.55)],WHITE if hit else tint.darkened(.36))
+	poly([Vector2(r*nose,0),Vector2(0,r*.55),Vector2(-r*.85,0)],Color(INK,.55))
+	draw_circle(Vector2(r*.25,0),r*.23,tint)
+	draw_circle(Vector2(r*.28,-r*.06),r*.078,WHITE)
+	if kind=="elite":
+		ring(Vector2.ZERO,r+6,GOLD,3)
+		for i in 6: draw_circle(Vector2.from_angle(i*TAU/6)*r,4,GOLD)
+	if kind=="disruptor":
+		for i in 4: ring(Vector2.from_angle(i*TAU/4)*r*.7,4,ICE,2)
+	if kind=="stalker":
+		poly([Vector2(r+12,0),Vector2(0,-5),Vector2(0,5)],tint)
+	if kind=="sentinel":
+		draw_arc(Vector2.ZERO,r,-1.2,1.2,16,tint,4,true)
+	if kind=="bomber":
+		for i in 4: draw_circle(Vector2.from_angle(i*TAU/4)*r*.8,4,GOLD)
+
+func draw_warden_hull(r: float, tint: Color, hit: bool):
+	draw_circle(Vector2.ZERO,r*.76,Color(tint,.13))
+	for side in [-1,1]:
+		var prow=Vector2(r*.94,side*r*.61)
+		var tip=Vector2(-r*.12,side*r*1.08)
+		var stern=Vector2(-r*.96,side*r*.68)
+		var joint=Vector2(-r*.42,side*r*.36)
+		poly([prow,tip,stern,joint],tint.darkened(.58))
+		poly([prow,tip,stern,Vector2(-r*.48,side*r*.74)],tint.darkened(.15))
+		draw_line(prow.lerp(tip,.18),tip,tint,2.4,true)
+		draw_line(stern,stern.lerp(tip,.45),WHITE,1.6,true)
+	var nose=Vector2(r*.78,0)
+	poly([nose,Vector2(0,-r*.47),Vector2(-r*.76,0),Vector2(0,r*.47)],WHITE if hit else tint.darkened(.49))
+	poly([nose,Vector2(0,r*.47),Vector2(-r*.76,0)],Color(INK,.54))
+	ring(Vector2.ZERO,r*.27,tint,2.1)
+	draw_circle(Vector2.ZERO,r*.13,tint.lightened(.34))
+	var spin=0.0 if reduced_motion else clock*.4
+	for i in 3:
+		var bearing=spin+i*TAU/3
+		draw_arc(Vector2.ZERO,r+8,bearing,bearing+1.12,16,Color(tint,.67),1.8,true)
+
+func draw_warden_warning(e,tint,shake_offset):
+	var p: Vector2=e.p+shake_offset
+	var r: float=e.r
+	if e.has("charge_to"):
+		draw_line(p-Vector2.from_angle(e.aim)*r*2.4,p,tint,r*.8,true)
+	elif e.get("shift",0.0)>0:
+		ring(p,r+12,Color(tint,.9),3)
+		ring(p,r+21,Color(tint,.55),2)
+	elif e.warn>0:
+		var attack=warden_attack(e)
+		match attack:
+			WardenAttack.CHARGE:
+				var end=warden_charge_end(p-shake_offset,e.aim)+shake_offset
+				var radius=r+8
+				var edge=Vector2.from_angle(e.aim+PI/2)*radius
+				if p.distance_squared_to(end)>1:
+					var lane=[p-edge]
+					for step in 13:
+						lane.append(end+Vector2.from_angle(e.aim-PI/2+PI*step/12)*radius)
+					lane.append(p+edge)
+					poly(lane,Color(tint,.19))
+					for side in [-1,1]:
+						draw_dashed_line(p+edge*side,end+edge*side,Color(tint,.85),2,10)
+					draw_arc(end,radius,e.aim-PI/2,e.aim+PI/2,16,Color(tint,.85),2,true)
+				else:
+					ring(p,radius,tint,2)
+			WardenAttack.FAN,WardenAttack.SPLIT:
+				for offset in WARDEN_FAN if attack==WardenAttack.FAN else WARDEN_SPLIT:
+					draw_dashed_line(p,p+Vector2.from_angle(e.aim+offset)*820,Color(tint,.64),1.6,10)
+			WardenAttack.RING,WardenAttack.NOVA:
+				ring(p,r+14+14*e.warn,tint,2)
+				if attack==WardenAttack.NOVA: ring(p,r+24+14*e.warn,Color(tint,.7),2)
+		draw_arc(p,r+5,-PI/2,-PI/2+TAU*clampf(1-e.warn/WARDEN_WINDUP[attack],0,1),44,WHITE,2,true)
+
+func ore_art(ore, p: Vector2):
+	draw_world_transform(p)
+	poly([Vector2(-24,8),Vector2(-21,-9),Vector2(-13,-19),Vector2(10,-20),
+		Vector2(22,-9),Vector2(24,8),Vector2(15,19),Vector2(-10,21)],Color("#8994ae"))
+	poly([Vector2(-22,7),Vector2(-17,-10),Vector2(-9,-16),Vector2(12,-16),
+		Vector2(20,-7),Vector2(22,7),Vector2(14,17),Vector2(-10,19)],Color("#353e54"))
+	poly([Vector2(-22,7),Vector2(-7,8),Vector2(12,3),Vector2(22,7),
+		Vector2(14,17),Vector2(-10,19)],Color("#1d2436"))
+	var crystal_tint=WHITE if ore.flash>0 else GOLD
+	poly([Vector2(-17,4),Vector2(-14,-7),Vector2(-9,-11),Vector2(-5,4),Vector2(-9,9)],crystal_tint.darkened(.22))
+	poly([Vector2(4,8),Vector2(10,-5),Vector2(16,-6),Vector2(18,3),Vector2(11,11)],crystal_tint.darkened(.22))
+	poly([Vector2(-6,2),Vector2(-5,-12),Vector2(1,-23),Vector2(9,-15),Vector2(10,0),Vector2(2,10)],crystal_tint)
+	poly([Vector2(1,-23),Vector2(9,-15),Vector2(10,0),Vector2(2,10),Vector2(4,-2)],
+		crystal_tint.darkened(.35))
+	draw_line(Vector2(1,-18),Vector2(0,-9),WHITE,1.4,true)
+	draw_meter(Rect2(-13,25,26,3),ore.hp/float(ore.maxhp),GOLD)
+	draw_world_transform()
+
+func _draw():
+	if state=="replay":
+		draw_replay_frame()
+		return
+	var in_hangar = state in ["hangar","options","guide","online","online_lobby","modes","archive","damage_report"]
+	var outfitting = state in ["crew","difficulty"]
+	var display_map: String = dock_map if state=="shop" else run_map
+	var ember = display_map == "Ember Reach" and not (in_hangar or outfitting)
+	var stage_tint: Color = StageLayout.STAGES.get(display_map,StageLayout.STAGES["Heliopause"])[1]
+	var sky = ember_backdrop if ember and ember_backdrop else backdrop
+	if sky:
+		var tint = Color(.66,.56,.57) if ember else Color.WHITE if in_hangar else Color(.72,.77,.89)
+		if not (in_hangar or outfitting or ember): tint = tint.lerp(stage_tint,.24)
+		draw_texture_rect(sky,Rect2(Vector2.ZERO,SIZE),false,tint)
+	if in_hangar:
+		camera_zoom = 1.0
+		world_offset = Vector2.ZERO
+		draw_hangar_backdrop()
+		return
+	if outfitting: return
+	if state in ["shop","upgrade"]:
+		draw_quiet_dock(display_map,stage_tint)
+		return
+	if arena_vignette: draw_texture_rect(arena_vignette,Rect2(Vector2.ZERO,SIZE),false)
+	update_flight_camera()
+	draw_world_transform()
+	draw_arena_boundary()
+	draw_stage()
+	if ghost_enabled and state=="flight": draw_ghost()
+	if polish_nightmare:
+		PolishNightmare.draw_flag(self,Rect2(Vector2(0,52),ARENA_SIZE-Vector2(0,52)),.17)
+		for x in [0,ARENA_SIZE.x-4]:
+			PolishNightmare.draw_flag(self,Rect2(x,52,4,ARENA_SIZE.y-52),.78)
+		for x in [24,ARENA_SIZE.x-80]:
+			for y in [69,ARENA_SIZE.y-52]:
+				PolishNightmare.draw_flag(self,Rect2(x,y,56,35),.52)
+	var offset := Vector2.ZERO
+	if not reduced_motion:
+		offset=Vector2(sin(clock*94),cos(clock*73))*shake
+	if contract.has("site") and contract.progress < contract.goal and state in ["flight","pause","pause_help","manifest"]:
+		draw_relay(contract.site+offset,contract.progress/contract.goal)
+	draw_contract_objects(offset)
+	for ore in ore_deposits:
+		ore_art(ore,ore.p+offset)
+	for g in salvage:
+		var p=g.p+offset
+		if g.get("key",false):
+			poly([p+Vector2(0,-10),p+Vector2(8,0),p+Vector2(0,10),p+Vector2(-8,0)],RIFT_TINT)
+			ring(p,14,Color(RIFT_TINT,.55))
+		elif g.get("repair",false):
+			var pulse=0.0 if reduced_motion else .5+.5*sin(clock*4.5)
+			draw_circle(p,19,Color(REPAIR_TINT,.10+.07*pulse))
+			draw_circle(p,12,INK)
+			ring(p,12,REPAIR_TINT,1.6)
+			draw_line(p-Vector2(5,0),p+Vector2(5,0),REPAIR_TINT,3,true)
+			draw_line(p-Vector2(0,5),p+Vector2(0,5),REPAIR_TINT,3,true)
+		elif g.has("transmission"):
+			var wreck := PackedVector2Array([p+Vector2(-31,9),p+Vector2(-18,-13),p+Vector2(2,-11),p+Vector2(16,5),p+Vector2(29,13)])
+			draw_colored_polygon(wreck,Color(INK,.92))
+			draw_polyline(wreck,Color(MUTED,.57),2,true)
+			draw_line(p,p+Vector2(0,-13),GOLD,2,true)
+			ring(p+Vector2(0,-16),5,GOLD,2)
+		elif g.get("scrap",false):
+			draw_circle(p,8,INK)
+			draw_circle(p,6,GOLD.darkened(.28))
+			ring(p,6,GOLD,1.7)
+			draw_line(p+Vector2(0,-3),p+Vector2(0,3),GOLD.lightened(.35),1.6,true)
+		else:
+			draw_circle(p,8,Color(ICE,.13))
+			poly([p+Vector2(0,-6),p+Vector2(4,0),p+Vector2(0,6),p+Vector2(-4,0)],ICE)
+			poly([p+Vector2(0,-5),p,p+Vector2(-3,0)],WHITE)
+		if hazard_shapes:
+			if g.get("repair",false): draw_rect(Rect2(p-Vector2.ONE*15,Vector2.ONE*30),REPAIR_TINT,false,1.5)
+			elif not g.has("transmission"): ring(p,11,GOLD if g.get("scrap",false) else ICE,1.1)
+	for e in swarm:
+		enemy_art(e,offset)
+	for b in threats:
+		var p=b.p+offset
+		var tint=ICE if b.get("ice",0.0)>0 else GOLD if b.gold else ROSE
+		var trail=b.v.limit_length(360)*.043
+		draw_line(p-trail,p,Color(tint,.27),6,true)
+		draw_line(p-trail*.55,p,tint,2,true)
+		draw_circle(p,5.5,INK)
+		draw_circle(p,3.6,tint)
+		draw_circle(p,1.4,WHITE)
+		if b.get("ice",0.0)>0: ring(p,8,ICE,1.5)
+		if hazard_shapes:
+			draw_polyline(PackedVector2Array([p+Vector2(0,-7),p+Vector2(7,5),p+Vector2(-7,5),p+Vector2(0,-7)]),tint,1.7,true)
+	for b in rounds:
+		var p=b.p+offset
+		draw_line(p-b.v*.032,p,Color(b.color,.26),5,true)
+		draw_line(p-b.v*.021,p,b.color,2,true)
+		draw_line(p-b.v*.006,p,WHITE,1.4,true)
+		if hazard_shapes: draw_line(p+Vector2(-4,0),p+Vector2(4,0),WHITE,1.4,true)
+	for missile in missiles:
+		var p=missile.p+offset
+		var dir=missile.dir
+		draw_line(p-dir*14,p,missile.color,3,true)
+		poly([p+dir*6,p-dir*4+dir.orthogonal()*3,p-dir*4-dir.orthogonal()*3],WHITE)
+	for mine in rift_mines:
+		var p=mine.p+offset
+		var armed=mine.arm<=0
+		var tint=RIFT_TINT if armed else Color(RIFT_TINT,.46)
+		if armed: ring(p,RIFT_TRIGGER_RADIUS,Color(tint,.26),1.2)
+		poly([p+Vector2(0,-9),p+Vector2(9,0),p+Vector2(0,9),p+Vector2(-9,0)],tint)
+		draw_circle(p,3,INK)
+	for blade in return_blades:
+		var p := Vector2(blade.p)+offset
+		draw_arc(p,12,age*12,age*12+PI*1.58,14,blade.color,3,true)
+		draw_circle(p,3,WHITE)
+	for ping in pilot_pings: draw_pilot_ping(ping.p+offset,ping)
+	for trace in weapon_traces:
+		var tint=trace.color
+		if trace.has("path"):
+			tint.a=clampf(trace.life/.18,0,1)
+			if trace.has("width"):
+				draw_line(trace.path[0]+offset,trace.path[1]+offset,tint,trace.width,true)
+				draw_line(trace.path[0]+offset,trace.path[1]+offset,Color(WHITE,tint.a),2,true)
+			else:
+				draw_world_transform(offset)
+				draw_polyline(trace.path,tint,2.5,true)
+				draw_world_transform()
+		else:
+			tint.a=clampf(trace.life/.30,0,1)
+			var progress=1-tint.a
+			ring(trace.p+offset,trace.radius*(1 if reduced_motion else .2+.8*progress),tint,2.5)
+	for i in pilots.size():
+		var q=pilots[i]
+		var p=q.p+offset
+		if q.get("beacon_left",0.0)>0:
+			var beacon: Vector2 = q.beacon+offset
+			ring(beacon,19,Color(RIFT_TINT,.64),1.5)
+			draw_arc(beacon,15,-PI/2,-PI/2+TAU*q.beacon_left/4.5,34,q.color,2,true)
+		if q.get("decoy",{}).get("left",0.0)>0:
+			var shadow: Dictionary = q.decoy
+			hull(shadow.p+offset,shadow.a,Color(q.color,.41),1.0,.8,q.rig)
+			ring(shadow.p+offset,22,Color(q.color,.35))
+		if q.hp<=0:
+			draw_revive_marker(p,q,i)
+			continue
+		if pilots.size()>1:
+			var badge=p+Vector2(-12,-42)
+			draw_rect(Rect2(badge,Vector2(24,15)),Color(HUD_PANEL,.92))
+			draw_string(ThemeDB.fallback_font,badge+Vector2(0,11),"P%d"%(i+1),HORIZONTAL_ALIGNMENT_CENTER,24,10,q.color)
+		for tick in 8:
+			var bearing=tick*TAU/8
+			draw_arc(p,rail_reach(q),bearing-.045,bearing+.045,5,Color(q.color,.32),1.4,true)
+		if q.boost>0 and not reduced_motion:
+			var wake=Vector2.from_angle(q.a)*44
+			var flank=wake.orthogonal()*.22
+			var trail_color: Color = q.get("trail",q.color)
+			poly([p-flank,p+flank,p-wake*1.65],Color(trail_color,.19))
+			draw_line(p-wake,p,Color(trail_color,.72),3,true)
+		hull(p,q.a,q.get("paint",q.color),1.0,2.5 if q.boost>0 else .7,q.rig,q.get("trail",q.color))
+		if q.shield>0:
+			var shield_tint=ROSE if q.get("impact_flash",0.0)>0 else q.color
+			var shield_radius := 26.0 if covers_wingmate(q) else 22.0
+			draw_circle(p,shield_radius,Color(shield_tint,.13))
+			ring(p,shield_radius,shield_tint,2)
+		var tow: int = q.get("tow_target",1-i)
+		if q.get("towing",false) and tow>=0 and tow<pilots.size() and pilots[tow].hp<=0:
+			draw_dashed_line(p,pilots[tow].p+offset,Color(q.color,.7),2,8)
+		if q.cool>0:
+			var cooldown=dash_interval(q)
+			var charged=clampf(1-q.cool/cooldown,0,1)
+			draw_arc(p,26,PI*.2,PI*.2+PI*.6,14,Color(q.color,.24),2,true)
+			if charged>0: draw_arc(p,26,PI*.2,PI*(.2+.6*charged),14,q.color,2,true)
+		if q.get("crystal_burst",0)>0:
+			for charge in CRYSTALS_PER_BURST:
+				var pip=p+Vector2((charge-1.5)*7,32)
+				var tint=RIFT_TINT if charge<q.get("crystal_charge",0) else Color(RIFT_TINT,.25)
+				draw_circle(pip,2.1,tint)
+		if q.blade>0:
+			var spin=0.0 if reduced_motion else age*7
+			for copy in 1+split_rail_rank(q):
+				var angle=spin+copy*.65
+				var radius=44-copy*5
+				draw_arc(p,radius,angle,angle+2.3,22,ICE,4,true)
+				draw_arc(p,radius,angle+PI,angle+PI+2.3,22,ICE,2,true)
+	for f in dust:
+		var c=f.color
+		c.a=clampf(f.life/f.maxlife,0,1)
+		if not reduced_motion: draw_line(f.p+offset,f.p+offset-f.v*.044,c,2,true)
+	if (run_danger==6 or run_map=="Darkside Array" or run_mode=="Blackout Run") and state in ["flight","pause","pause_help","manifest"]:
+		draw_nightmare_fog(offset)
+	for warning in environment_warnings:
+		var origin: float = warning.get("x",0.0)
+		var end: float = warning.get("end",ARENA_SIZE.x)
+		draw_rect(Rect2(origin,warning.y-34,end-origin,68),Color(1,.55,.1,.12))
+		draw_dashed_line(Vector2(origin,warning.y),Vector2(end,warning.y),GOLD,2,12)
+		label_at(Vector2(maxf(origin,camera_origin.x)+30,warning.y-40),"SOLAR CROSSING",13,GOLD)
+		if hazard_shapes:
+			for x in range(int(origin),int(end),66):
+				draw_line(Vector2(x,warning.y+31),Vector2(x+34,warning.y-31),Color(GOLD,.45),2,true)
+	draw_set_transform(Vector2.ZERO)
+	if state == "flight":
+		for i in pilots.size():
+			draw_offscreen_marker(pilots[i].p,pilots[i].color,"P%d" % (i+1))
+			if pilots[i].get("beacon_left",0.0)>0:
+				draw_offscreen_marker(pilots[i].beacon,RIFT_TINT,"R")
+		if contract.has("site") and contract.progress < contract.goal:
+			draw_offscreen_marker(contract.site,ICE,"+")
+		for objective in contract.get("objects",[]):
+			if not objective.used and objective.objective!="cache":
+				draw_offscreen_marker(objective.p,ICE,"+")
+		for ping in pilot_pings: draw_offscreen_marker(ping.p,ping.color,"!")
+		if run_mode=="Blackout Run":
+			for warning in environment_warnings:
+				draw_offscreen_marker(Vector2(camera_origin.x+200,warning.y),GOLD,"HAZARD")
+	draw_navigation()
+	draw_hud()
+	if not contract.is_empty() and state == "flight":
+		if hud_layout==2: draw_set_transform(Vector2(0,-56))
+		draw_contract()
+		draw_set_transform(Vector2.ZERO)
+
+func draw_nightmare_fog(offset: Vector2):
+	var visible := Rect2(camera_origin,combat_screen().size/camera_zoom)
+	var bounds := PackedVector2Array([visible.position,Vector2(visible.end.x,visible.position.y),visible.end,Vector2(visible.position.x,visible.end.y)])
+	var centers: Array[Vector2]=[]
+	for pilot in pilots:
+		if pilot.hp>0: centers.append(pilot.p+offset)
+	if run_map=="Darkside Array":
+		for object in stage_sites:
+			if object.kind=="lamp" and active_lamps.has(object.index) and visible.grow(FOG_RADIUS).has_point(object.p):
+				centers.append(object.p)
+	if centers.is_empty():
+		draw_rect(visible,Color(.09,.11,.17,.78))
+	else:
+		# Partition the screen by its nearest light so overlapping lights keep the fog soft.
+		for i in centers.size():
+			var region := bounds
+			for j in centers.size():
+				if i==j: continue
+				if centers[i].is_equal_approx(centers[j]):
+					if j<i:
+						region=PackedVector2Array()
+						break
+					continue
+				region=clip_fog_region(region,(centers[i]+centers[j])*.5,centers[i].direction_to(centers[j]))
+				if region.size()<3: break
+			draw_fog_region(region,centers[i])
+
+func draw_stage():
+	var tint: Color = StageLayout.STAGES.get(run_map,StageLayout.STAGES["Heliopause"])[1]
+	var visible := Rect2(camera_origin,combat_screen().size/camera_zoom).grow(80)
+	for well in gravity_wells():
+		if not visible.has_point(well): continue
+		draw_circle(well,42,Color(RIFT_TINT,.07))
+		ring(well,42,Color(RIFT_TINT,.4),2)
+		draw_arc(well,88,age*.82,age*.82+PI*1.53,32,Color(RIFT_TINT,.34),1.6,true)
+	for object in stage_sites:
+		var p := StageLayout.position(object,age)
+		var r: float = object.r
+		if object.kind in ["tide","aurora"]:
+			if p.y+r<visible.position.y or p.y-r>visible.end.y: continue
+			draw_rect(Rect2(0,p.y-r,ARENA_SIZE.x,r*2),Color(tint,.12))
+			for side in [-1,1]:
+				draw_dashed_line(Vector2(0,p.y+side*r),Vector2(ARENA_SIZE.x,p.y+side*r),Color(tint,.47),2,21)
+			for x in range(80,int(ARENA_SIZE.x),180):
+				var direction := -1.0 if object.index%2==1 else 1.0
+				var arrow := Vector2(x,p.y)
+				draw_polyline(PackedVector2Array([arrow+Vector2(-8*direction,-7),arrow,arrow+Vector2(-8*direction,7)]),Color(tint,.48),2,true)
+			continue
+		if not visible.has_point(p): continue
+		match object.kind:
+			"debris","wreck","moon","core","ring":
+				if not StageLayout.solid(object,age):
+					ring(p,r,Color(tint,.25))
+					continue
+				var points := PackedVector2Array()
+				for side in 7:
+					var shape := 1.0 if object.kind in ["core","ring"] else .75+.25*sin(side*2.3+object.index)
+					points.append(p+Vector2.from_angle(side*TAU/7.0)*r*shape)
+				draw_colored_polygon(points,Color(tint.darkened(.8),.93))
+				points.append(points[0])
+				draw_polyline(points,Color(tint,.66),2,true)
+			"vent":
+				var phase := StageLayout.vent_phase(object,age)
+				var flare := phase>=6.9
+				ring(p,r,Color(tint,.9 if flare else .54 if phase>=5.65 else .19),2)
+				draw_circle(p,r*(1.0 if flare else .48),Color(tint,.32 if flare else .09))
+				for slit in [-1,0,1]:
+					draw_line(p+Vector2(-17,slit*8),p+Vector2(17,slit*8),Color(tint,.86 if flare else .45),3,true)
+			"lamp":
+				var active := active_lamps.has(object.index)
+				ring(p,r,Color(tint,.78 if active else .3),2)
+				draw_circle(p,9,tint if active else INK)
+				draw_line(p-Vector2(6,0),p+Vector2(6,0),tint,2,true)
+				draw_line(p-Vector2(0,6),p+Vector2(0,6),tint,2,true)
+			"prism":
+				var crystal := PackedVector2Array([p+Vector2(0,-r),p+Vector2(r,0),p+Vector2(0,r),p+Vector2(-r,0)])
+				draw_colored_polygon(crystal,Color(tint,.16))
+				crystal.append(crystal[0])
+				draw_polyline(crystal,tint,2,true)
+				draw_line(p-Vector2(r,0),p+Vector2(r,0),Color(tint,.52),2,true)
+			"gate":
+				var gate_tint := tint if object.index<2 else ICE
+				draw_circle(p,r,Color(gate_tint,.14))
+				ring(p,r,gate_tint,2.5)
+				ring(p,r-7,Color(gate_tint,.48),2)
+				label_at(p+Vector2(-6,5),"A" if object.index<2 else "B",17,gate_tint)
+
+func clip_fog_region(bounds: PackedVector2Array, midpoint: Vector2, normal: Vector2) -> PackedVector2Array:
+	var region=PackedVector2Array()
+	for i in bounds.size():
+		var from=bounds[i]
+		var to=bounds[(i+1)%bounds.size()]
+		var start_distance=(from-midpoint).dot(normal)
+		var end_distance=(to-midpoint).dot(normal)
+		if start_distance<=0: region.append(from)
+		if start_distance*end_distance<0:
+			region.append(from.lerp(to,start_distance/(start_distance-end_distance)))
+	return region
+
+func draw_fog_region(region: PackedVector2Array, center: Vector2):
+	if region.size()<3: return
+	var uvs=PackedVector2Array()
+	var radius := FOG_RADIUS*.72 if run_mode=="Blackout Run" else FOG_RADIUS
+	for point in region:
+		uvs.append((point-center)/(radius*2)+Vector2(.5,.5))
+	draw_polygon(region,PackedColorArray([Color.WHITE]),uvs,blackout_fog if run_mode=="Blackout Run" else nightmare_fog)
+
+func draw_arena_boundary():
+	var tint=Color(ICE if run_map=="Heliopause" else GOLD,.19)
+	draw_rect(Rect2(ARENA_MIN,ARENA_MAX-ARENA_MIN),tint,false,2)
+	for x in range(0,int(ARENA_SIZE.x),128):
+		for y in range(128,int(ARENA_SIZE.y),128):
+			var point := Vector2(x,y)
+			draw_line(point-Vector2(3,0),point+Vector2(3,0),Color(tint,.4))
+			draw_line(point-Vector2(0,3),point+Vector2(0,3),Color(tint,.4))
+	for x in [12,ARENA_SIZE.x-12]:
+		for y in [73,ARENA_SIZE.y-13]:
+			var corner=Vector2(x,y)
+			var horizontal=Vector2(28 if x==12 else -28,0)
+			var vertical=Vector2(0,22 if y==73 else -22)
+			draw_polyline(PackedVector2Array([corner+horizontal,corner,corner+vertical]),tint,1.5,true)
+
+func draw_navigation():
+	if state != "flight": return
+	var map_bounds := Rect2(16,combat_screen().position.y+17,126,71)
+	var scale_factor := map_bounds.size / ARENA_SIZE
+	draw_rect(map_bounds,Color(HUD_PANEL,.83))
+	draw_rect(map_bounds,Color(MUTED,.45),false)
+	var visible := Rect2(map_bounds.position+camera_origin*scale_factor,combat_screen().size/camera_zoom*scale_factor)
+	visible = visible.intersection(map_bounds)
+	draw_rect(visible,Color(WHITE,.22),false)
+	for pilot in pilots:
+		draw_circle(map_bounds.position+Vector2(pilot.p)*scale_factor,2.6,pilot.color)
+	for enemy in swarm:
+		if enemy.kind in ["warden","elite","courier","black_box"] or enemy.kind in Encounters.ELITES:
+			draw_circle(map_bounds.position+Vector2(enemy.p).clamp(Vector2.ZERO,ARENA_SIZE)*scale_factor,2,ROSE)
+	if contract.has("site") and contract.progress < contract.goal:
+		draw_circle(map_bounds.position+Vector2(contract.site)*scale_factor,2,GOLD)
+
+func draw_ghost():
+	if ghost_route.size()<2 or age<ghost_route[0].z or age>ghost_route[-1].z: return
+	var lower := 0
+	var upper := ghost_route.size()-1
+	while upper-lower>1:
+		var middle := (upper+lower)/2
+		if ghost_route[middle].z>age: upper=middle
+		else: lower=middle
+	var before := ghost_route[lower]
+	var after := ghost_route[upper]
+	var start := Vector2(before.x,before.y)
+	var end := Vector2(after.x,after.y)
+	var point := start.lerp(end,clampf(inverse_lerp(before.z,after.z,age),0.0,1.0))
+	var tint := Color(ICE,.34)
+	ring(point,15,tint,1.5)
+	draw_dashed_line(point,start-Vector2.from_angle(start.angle_to_point(end))*16.0,tint,2,6)
+	label_at(point+Vector2(-11,-21),"PB",11,tint)
+
+func draw_quiet_dock(location: String, tint: Color):
+	var gradient := PackedVector2Array([Vector2(0,510),Vector2(397,484),Vector2(717,523),Vector2(1152,471),SIZE,Vector2(0,648)])
+	draw_colored_polygon(gradient,Color(tint.darkened(.89),.58))
+	draw_polyline(gradient.slice(0,4),Color(tint,.58),2,true)
+	for index in 11:
+		var base := Vector2(index*112.0,498.0+sin(index*.7)*26.0)
+		draw_line(base,base+Vector2(0,80),Color(tint,.22),2,true)
+		if index%2==0:
+			draw_circle(base,2.8,tint)
+			draw_circle(base,10.0,Color(tint,.13))
+	var view := Rect2(782,25,314,73)
+	draw_rect(view,Color(INK,.57))
+	draw_rect(view,Color(tint,.41),false)
+	for object in StageLayout.layout(location,ARENA_SIZE,active_round+1):
+		var point := view.position+Vector2(object.p)/ARENA_SIZE*view.size
+		var radius: float = minf(5.0,float(object.r)*.08)
+		if object.kind in ["tide","aurora"]:
+			draw_line(Vector2(view.position.x,point.y),Vector2(view.end.x,point.y),Color(tint,.49),radius)
+		else:
+			draw_circle(point,radius,Color(tint,.47))
+
+func draw_replay_frame():
+	draw_rect(Rect2(Vector2.ZERO,SIZE),Color("#0a1224"))
+	var sky = ember_backdrop if replay_map=="Ember Reach" else backdrop
+	if sky: draw_texture_rect(sky,Rect2(Vector2.ZERO,SIZE),false,Color(.51,.57,.70))
+	if replay_frame.is_empty(): return
+	var center: Vector2 = replay_frame.center
+	camera_zoom=.84
+	if replay_frame.ships.size()==2:
+		var gap: Vector2 = (replay_frame.ships[0][0]-replay_frame.ships[1][0]).abs()
+		camera_zoom=clampf(minf(960.0/maxf(1.0,gap.x),480.0/maxf(1.0,gap.y)),.37,.84)
+	world_offset=Vector2(576,347)-center*camera_zoom
+	draw_world_transform()
+	draw_rect(Rect2(ARENA_MIN,ARENA_MAX-ARENA_MIN),Color(ICE,.33),false,2)
+	for bullet in replay_frame.bullets:
+		var position: Vector2 = bullet[0]
+		var tint := GOLD if bullet[2] else ROSE
+		draw_line(position,position-Vector2(bullet[1])*.034,Color(tint,.5),3,true)
+		draw_circle(position,3.6,tint)
+	for shot in replay_frame.rails:
+		var position: Vector2 = shot[0]
+		draw_line(position,position-Vector2(shot[1])*.025,shot[2],3,true)
+	for enemy in replay_frame.enemies:
+		draw_world_transform(enemy[0],enemy[1])
+		var tint: Color = Encounters.ENEMIES.get(enemy[3],["",0,0,0,ROSE])[4]
+		if enemy[3]=="warden": draw_warden_hull(enemy[2],WARDEN_TINT,false)
+		else: draw_enemy_hull(enemy[3],enemy[2],tint,false)
+	for ship in replay_frame.ships:
+		if ship[4]>0: hull(ship[0],ship[1],ship[2],1.0,.82,ship[3])
+	draw_set_transform(Vector2.ZERO)
+	draw_rect(Rect2(0,0,1152,62),HUD_PANEL)
+	label_at(Vector2(257,38),replay_caption,16,MUTED)
+
+func draw_pilot_ping(point: Vector2, ping: Dictionary):
+	var tint := Color(ping.color,clampf(ping.life,0.0,1.0))
+	ring(point,23.0,tint,2.3)
+	draw_line(point-Vector2(0,26),point-Vector2(0,43),tint,2)
+	draw_string(ThemeDB.fallback_font,point-Vector2(42,48),localized(ping.label),HORIZONTAL_ALIGNMENT_CENTER,84,13,tint)
+
+func draw_relay(p: Vector2, progress: float):
+	draw_circle(p,RELAY_RADIUS,Color(ICE,.09))
+	ring(p,RELAY_RADIUS,Color(ICE,.40),1.4)
+	for i in 4:
+		var bearing=i*PI/2
+		draw_arc(p,RELAY_RADIUS,bearing-.08,bearing+.08,6,ICE,2.5,true)
+	if progress>0:
+		draw_arc(p,RELAY_RADIUS-5,-PI/2,-PI/2+TAU*progress,40,ICE,3,true)
+	var antenna=p+Vector2(0,-5)
+	for radius in [8,13]:
+		draw_arc(antenna,radius,PI*1.15,PI*1.85,12,ICE,1.6,true)
+	draw_circle(antenna,2.5,ICE)
+	draw_line(antenna,p+Vector2(0,6),ICE,1.6,true)
+	var label=localized("RELAY")
+	draw_string(ThemeDB.fallback_font,p+Vector2(-44,22),label,HORIZONTAL_ALIGNMENT_CENTER,88,11,ICE)
+
+func draw_contract():
+	var complete=contract.progress>=contract.goal
+	var failed: bool = contract.get("failed",false)
+	var tint=ROSE if failed else ICE if complete else GOLD
+	var title: String=localized("CONTRACT FAILED") if failed else localized("CONTRACT COMPLETE") if complete else localized(FlightContracts.TITLES.get(contract.kind,"FLIGHT CONTRACT"))
+	var detail: String
+	match contract.kind:
+		"ore": detail=localized("Recover both gold ore pickups")
+		"chain": detail=localized("Build a %d-kill chain")%int(contract.goal)
+		"relay": detail=localized("Hold inside the relay for %ds")%int(contract.goal)
+		"crystals": detail=localized("Collect %d crystals")%int(contract.goal)
+		"bounty": detail=localized(FlightContracts.DETAILS.bounty)%localized(contract.weapon)
+		_: detail=localized(FlightContracts.DETAILS.get(contract.kind,""))
+	var reward := localized("+%d SCRAP EACH AT DOCK")%CONTRACT_SCRAP
+	if contract.get("reward")=="reroll": reward="MODULE REROLL EACH"
+	elif contract.kind=="clean": reward="SCRAP + DISCOUNT"
+	elif contract.kind=="last_call": reward="SCRAP + RARE OFFER"
+	draw_rect(Rect2(822,576,314,56),Color(HUD_PANEL,.96))
+	draw_rect(Rect2(822,576,2,56),tint)
+	label_at(Vector2(834,593),title,11,tint)
+	draw_string(ThemeDB.fallback_font,Vector2(985,593),reward,HORIZONTAL_ALIGNMENT_RIGHT,139,10,MUTED)
+	label_at(Vector2(834,614),detail,14,WHITE)
+	var progress: String="%.1f / %d"%[contract.progress,contract.goal] if contract.kind in ["relay","split_relays"] else "%d / %d"%[contract.progress,contract.goal]
+	if polish_nightmare: progress=progress.replace(".",",")
+	draw_string(ThemeDB.fallback_font,Vector2(1054,614),progress,HORIZONTAL_ALIGNMENT_RIGHT,70,12,tint)
+	draw_meter(Rect2(834,621,290,3),contract.progress/contract.goal,tint)
+
+func draw_contract_objects(offset: Vector2):
+	if contract.get("failed",false): return
+	for objective in contract.get("objects",[]):
+		var p: Vector2 = objective.p+offset
+		var r: float = objective.r
+		var dim := Color(ICE,.30)
+		if objective.used: continue
+		match objective.objective:
+			"tug":
+				draw_dashed_line(p,objective.destination+offset,dim,2,15)
+				hull(p,p.angle_to_point(objective.destination+offset),REPAIR_TINT,.82,.9,"Anvil")
+				draw_meter(Rect2(p+Vector2(-18,-25),Vector2(36,3)),objective.hp/8.0,REPAIR_TINT)
+			"node":
+				var next: bool = objective.order==int(contract.progress)+1
+				draw_circle(p,r,Color(ICE,.14))
+				ring(p,r,ICE if next else dim,2)
+				label_at(p+Vector2(-5,5),str(objective.order),16,ICE)
+			"cargo":
+				draw_rect(Rect2(p-Vector2.ONE*11,Vector2.ONE*22),INK)
+				draw_rect(Rect2(p-Vector2.ONE*11,Vector2.ONE*22),GOLD,false,2)
+			"drop":
+				draw_circle(p,r,Color(GOLD,.10))
+				ring(p,r,GOLD,2)
+				label_at(p+Vector2(-15,5),"DROP",12,GOLD)
+			"cache":
+				if pilots.any(func(pilot): return pilot.hp>0 and pilot.p.distance_squared_to(objective.p)<84.0*84.0):
+					ring(p,r,GOLD,2)
+					draw_circle(p,6,GOLD)
+			"pod":
+				poly([p+Vector2(0,-r),p+Vector2(10,0),p+Vector2(0,r),p+Vector2(-10,0)],REPAIR_TINT)
+				ring(p,r+4,dim,2)
+			"antenna":
+				draw_relay(p,objective.hp/9.0)
+			"relay":
+				draw_relay(p,contract.progress/contract.goal)
+
+func draw_hangar_backdrop():
+	var shade=Color("#070d1e")
+	if polish_nightmare:
+		PolishNightmare.draw_flag(self,Rect2(Vector2.ZERO,SIZE),.22)
+		var flag=Rect2(638,166,450,281.25)
+		draw_rect(flag.grow(8),Color("#260d19"))
+		PolishNightmare.draw_flag(self,flag,.92)
+	draw_rect(Rect2(0,0,516,SIZE.y),shade)
+	draw_polygon(
+		PackedVector2Array([Vector2(516,0),Vector2(755,0),Vector2(755,SIZE.y),Vector2(516,SIZE.y)]),
+		PackedColorArray([shade,Color(shade,0),Color(shade,0),shade])
+	)
+	var motion=0.0 if reduced_motion else clock
+	var hero=Vector2(846,396+4*sin(motion*.9))
+	var heading=Vector2.from_angle(-.39)
+	var tint=PolishNightmare.FLAG_RED if polish_nightmare else ICE
+	if not polish_nightmare:
+		var center=Vector2(854,380)
+		var faint=Color(tint,.15)
+		ring(center,151,faint)
+		ring(center,157,Color(tint,.08))
+		for i in 32:
+			var direction=Vector2.from_angle(i*TAU/32)
+			draw_line(center+direction*158,center+direction*(166 if i%4==0 else 162),faint,1,true)
+		for i in 4:
+			var radial=i*PI/2+motion*.10
+			draw_arc(center,151,radial-.14,radial+.14,10,Color(tint,.30),1.8,true)
+	for i in 34:
+		var t=fmod(i/34.0+motion*.18,1.0)
+		var spread=sin(i*9)*t*22
+		var spark=hero-heading*(84+248*t)+heading.orthogonal()*spread
+		draw_circle(spark,1.5+(1-t)*2,Color(tint,(1-t)*.68))
+	hull(hero,-.39,tint,4.5)
+	if state=="hangar":
+		if polish_nightmare: PolishNightmare.draw_flag(self,Rect2(56,40,48,30))
+		else: draw_line(Vector2(56,66),Vector2(102,66),ICE,3)
+		draw_line(Vector2(56,239),Vector2(486,239),METER_TRACK)
+		draw_line(Vector2(56,574),Vector2(486,574),METER_TRACK)
+
+func draw_revive_marker(p,q,pilot):
+	draw_circle(p,21,Color(.04,.07,.13,.88))
+	ring(p,22,Color(q.color,.45),2)
+	if q.revive>0:
+		draw_arc(p,22,-PI/2,-PI/2+TAU*clampf(q.revive/2,0,1),40,q.color,3,true)
+	label_at(p+Vector2(-8,4),"P%d"%(pilot+1),11,q.color)
+	var status="REVIVING" if q.revive>0 else "PILOT DOWN"
+	var badge=p+Vector2(-49,27)
+	draw_rect(Rect2(badge,Vector2(98,21)),HUD_PANEL)
+	draw_string(ThemeDB.fallback_font,badge+Vector2(0,15),localized(status),HORIZONTAL_ALIGNMENT_CENTER,98,10 if polish_nightmare else 11,WHITE)
+
+func draw_meter(bounds: Rect2, fraction: float, tint: Color):
+	draw_rect(bounds,METER_TRACK)
+	if fraction>0:
+		draw_rect(Rect2(bounds.position,Vector2(bounds.size.x*minf(fraction,1),bounds.size.y)),tint)
+
+func draw_hud():
+	var shifted := hud_layout==2
+	var centered := hud_layout==1
+	if shifted: draw_set_transform(Vector2(0,SIZE.y-52))
+	draw_rect(Rect2(0,0,SIZE.x,52),Color("#080f1d"))
+	draw_line(Vector2(0,51.5),Vector2(SIZE.x,51.5),METER_TRACK)
+	if polish_nightmare:
+		PolishNightmare.draw_flag(self,Rect2(984,11,46,28.75))
+	for i in pilots.size():
+		var q=pilots[i]
+		var x=(471 if centered else 16)+(i%2)*164
+		var y=(52 if not shifted else -46)*int(i/2)
+		draw_set_transform(Vector2(0,y+(SIZE.y-52 if shifted else 0)))
+		draw_rect(Rect2(x,6,157,40),HUD_PANEL)
+		draw_rect(Rect2(x,6,2,40),q.color)
+		var critical=q.hp>0 and q.hp<=1
+		var hull_tint=ROSE if critical else q.color
+		if critical: draw_rect(Rect2(x+2,26,155,20),Color(ROSE,.075))
+		label_at(Vector2(x+9,21),"P%d%s"%[i+1,localized(" · YOU") if i==online_pilot else ""],12,q.color)
+		label_at(Vector2(x+84,21),localized("%d SCRAP")%q.wallet,12,WHITE)
+		var segments=mini(6,q.maxhp)
+		var segment_width=43.0/segments
+		var filled=float(q.hp)/q.maxhp*segments
+		for j in segments:
+			draw_meter(Rect2(x+9+j*segment_width,31,segment_width-2,6),filled-j,hull_tint)
+		var hull_text="%d/%d"%[q.hp,q.maxhp] if is_equal_approx(q.hp,roundf(q.hp)) else "%.1f/%d"%[q.hp,q.maxhp]
+		if polish_nightmare: hull_text=hull_text.replace(".",",")
+		label_at(Vector2(x+53,37),hull_text,10,ROSE if critical else WHITE)
+		var status="DASH READY"
+		var status_color=q.color
+		if q.hp<=0:
+			status="DOWN"
+			status_color=ROSE
+		elif q.cool>0:
+			status=localized("DASH %.1fs")%(ceilf(q.cool*10)/10)
+			if polish_nightmare: status=status.replace(".",",")
+			status_color=MUTED
+		draw_string(ThemeDB.fallback_font,Vector2(x+83,37),localized(status),HORIZONTAL_ALIGNMENT_RIGHT,68,10,status_color)
+	draw_set_transform(Vector2(0,SIZE.y-52 if shifted else 0))
+	var round_x := 16 if centered else 352
+	label_at(Vector2(round_x,20),"ROUND",11,MUTED)
+	label_at(Vector2(round_x+52,20),"NIGHTMARE" if run_danger==6 else localized("DANGER %d")%run_danger,11,ROSE)
+	var round_label := "%02d / %02d" % [maxi(1,active_round),survival_waves()+1]
+	if endless_started: round_label="%02d / ∞" % active_round
+	elif run_mode=="Bounty Board": round_label="BOUNTY"
+	elif run_mode=="Boss Circuit": round_label="%02d / %02d" % [circuit_step+1,FlightModes.CIRCUIT.size()]
+	elif run_mode=="Test Range": round_label="PRACTICE"
+	label_at(Vector2(round_x,40),round_label,18)
+	var level_x=143 if centered else 496 if polish_nightmare else 480
+	label_at(Vector2(level_x,20),localized("LEVEL %02d")%level,12,ICE)
+	var cost=xp_cost()
+	var meter_width=107 if polish_nightmare else 116
+	draw_meter(Rect2(level_x,28,meter_width,5),float(xp)/cost,ICE)
+	label_at(Vector2(level_x,45),"%d / %d XP"%[xp,cost],10,MUTED)
+	var meter_x := 273 if centered else 617
+	if boss_arrived and not endless_started:
+		draw_warden_health(meter_x,centered)
+	elif run_mode!="Test Range":
+		var seconds_left := maxf(0.0,next_dock-age)
+		label_at(Vector2(meter_x,20),"NEXT DOCK",11,MUTED)
+		label_at(Vector2(meter_x,40),localized("%02ds")%ceili(seconds_left),18,GOLD)
+		draw_meter(Rect2(meter_x+59,31,82,4),seconds_left/wave_length(),GOLD)
+	if chain>=2 and chain_left>0:
+		label_at(Vector2(884,20),localized("%d CHAIN")%chain,12,GOLD)
+		draw_meter(Rect2(884,29,83,7),chain_left/CHAIN_WINDOW,GOLD)
+	draw_string(ThemeDB.fallback_font,Vector2(990,20),localized("SCORE"),HORIZONTAL_ALIGNMENT_RIGHT,146,11,MUTED)
+	draw_string(ThemeDB.fallback_font,Vector2(990,41),"%07d"%score,HORIZONTAL_ALIGNMENT_RIGHT,146,21,WHITE)
+	draw_set_transform(Vector2.ZERO)
+	if announcement_left>0:
+		var message=PolishNightmare.translate_notification(announcement) if polish_nightmare else announcement
+		var width=ThemeDB.fallback_font.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+26
+		var y := 542 if shifted else 598
+		draw_rect(Rect2(16,y,width,34),Color(HUD_PANEL,.96))
+		draw_rect(Rect2(16,y,2,34),GOLD)
+		label_at(Vector2(29,y+23),message,17,GOLD)
+	if radio_enabled and radio_left>0 and state=="flight":
+		var line := localized(radio_line)
+		var width := minf(708,ThemeDB.fallback_font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+23)
+		var y := 507 if shifted else 563
+		draw_rect(Rect2(16,y,width,28),Color(HUD_PANEL,.91))
+		draw_rect(Rect2(16,y,2,28),ICE)
+		label_at(Vector2(27,y+19),line,14,ICE)
+
+func draw_warden_health(x := 617, compact := false):
+	var wardens=swarm.filter(func(enemy): return enemy.kind=="warden")
+	if wardens.is_empty():
+		var elite_bosses=swarm.filter(func(enemy): return enemy.kind=="black_box" or (run_mode=="Boss Circuit" and (enemy.kind in Encounters.ELITES or enemy.kind=="split_half")))
+		if not elite_bosses.is_empty():
+			var encounter: Dictionary = elite_bosses[0]
+			var title: String = Encounters.ENEMIES[encounter.kind][0]
+			label_at(Vector2(x,20),title,11,RIFT_TINT)
+			draw_meter(Rect2(x,30,130,7),float(encounter.hp)/encounter.maxhp,RIFT_TINT)
+	for i in wardens.size():
+		var e=wardens[i]
+		var y=26 if wardens.size()==1 else 16+i*20
+		var tint=WARDEN_PHASE_TINTS[e.phase]
+		var width := 115 if compact else 125
+		label_at(Vector2(x,y+4),"WARDEN",11,tint)
+		draw_meter(Rect2(x+58,y-4,width,8),float(e.hp)/e.maxhp,tint)
+		for threshold in WARDEN_THRESHOLDS:
+			var marker=x+58+width*threshold
+			draw_line(Vector2(marker,y-4),Vector2(marker,y+4),HUD_PANEL)
+		if not compact: label_at(Vector2(x+191,y+4),localized("PHASE %d / 3")%(e.phase+1),11,tint)
+

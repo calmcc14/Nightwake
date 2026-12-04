@@ -1,0 +1,322 @@
+extends RefCounted
+## Connects the existing combat, dock, and results screens to the lobby.
+
+const FRAME_INTERVAL = 1.0 / 30.0
+const HUD_FIELDS = ["age", "score", "xp", "level", "chain", "chain_left", "boss_arrived",
+	"shake", "announcement", "announcement_left", "contract", "contracts_cleared",
+	"active_round", "active_lamps", "wave_delay", "contract_pick", "last_call", "crew_stash",
+	"run_map", "run_mode", "endless_started", "circuit_step", "run_bounty", "queued_route",
+	"run_transmissions", "couriers_caught", "clean_contracts", "radio_line", "radio_left"]
+const StageLayout = preload("res://scripts/stage_layout.gd")
+const DRAW_FIELDS = {
+	"pilots": ["p", "a", "hp", "maxhp", "wallet", "cool", "boost", "shield", "revive", "reach", "blade", "rig", "color",
+		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail"],
+	"swarm": ["p", "face", "kind", "r", "flash", "warn", "phase", "pattern", "aim", "hp", "maxhp", "shift", "charge_to", "bounty",
+		"remix", "birth", "encounter", "jumps", "open_after", "sweep", "sweep_angle", "sweep_active", "vents", "hot", "turn_soon", "ping"],
+	"rounds": ["p", "v", "color"],
+	"threats": ["p", "v", "gold", "ice"],
+	"salvage": ["p", "scrap", "repair", "key", "transmission"],
+	"dust": ["p", "v", "life", "maxlife", "color"],
+	"missiles": ["p", "dir", "color"],
+	"rift_mines": ["p", "arm"],
+	"return_blades": ["p", "color"],
+	"pilot_pings": ["p", "color", "life", "label", "pilot"],
+	"weapon_traces": ["p", "path", "life", "radius", "color", "width"],
+	"environment_warnings": ["x", "y", "end"],
+	"ore_deposits": ["p", "hp", "maxhp", "flash"]
+}
+
+var game
+var session
+var revision = 0
+var _last_phase = []
+var _frame_clock = 0.0
+var _sounds = []
+var _dash_pending = false
+var _dock_pending = false
+var _guest_dock_revision = 0
+var _last_guest_dock = {}
+var _dock_revisions = {}
+var _won = false
+
+func _init(flight, online):
+	game = flight
+	session = online
+	session.phase_received.connect(_receive_phase)
+	session.frame_received.connect(_receive_frame)
+	session.pause_requested.connect(_remote_pause)
+	session.dock_requested.connect(_remote_dock)
+	session.dock_received.connect(_dock_receipt)
+
+func start(crew: Array):
+	session.start_flight(crew)
+	reset()
+
+func reset():
+	_last_phase.clear()
+	_frame_clock = 0
+	_sounds.clear()
+	_dash_pending = false
+	_dock_pending = false
+	_guest_dock_revision = 0
+	_last_guest_dock.clear()
+	_dock_revisions.clear()
+	_won = false
+	session.reset_controls()
+
+func to_lobby():
+	session.end_flight()
+	reset()
+	game.online_pilot = -1
+	if session.mode == session.HOST:
+		revision += 1
+		session.send_phase(revision, {"state": "online_lobby"})
+		session.refresh_roster()
+	game.online_menu.show()
+	if session.mode == session.GUEST:
+		game.online_refresh_loadout(false)
+
+func record_cue(key: String, volume: float, pitch: float):
+	if session.mode == session.HOST and session.running and _sounds.size() < 48:
+		_sounds.append([key, volume, pitch])
+
+func queue_dash():
+	_dash_pending = true
+
+func send_flight_action(action_name: String):
+	session.send_flight_action(revision,action_name)
+
+func tick(dt: float):
+	if not session.running:
+		return
+	if session.mode == session.HOST:
+		sync_phase()
+	_frame_clock += dt
+	if _frame_clock < FRAME_INTERVAL or game.state != "flight":
+		return
+	_frame_clock = fmod(_frame_clock, FRAME_INTERVAL)
+	if session.mode == session.GUEST:
+		var focused = DisplayServer.window_is_focused() or DisplayServer.get_name() == "headless"
+		var movement = game.local_direction(0) if focused else Vector2.ZERO
+		var aim = game.local_aim(0) if focused else Vector2.ZERO
+		session.send_input(revision, movement, aim, game.auto_aim, _dash_pending and focused)
+		_dash_pending = false
+	else:
+		session.send_frame(revision, _capture_frame())
+		_sounds.clear()
+
+func remote_input_fresh(pilot := 1) -> bool:
+	return Time.get_ticks_msec() - session.controls(pilot).get("at", -1000) < 350
+
+func capture_result(won: bool):
+	_won = won
+
+func sync_phase():
+	if session.mode != session.HOST or not session.running:
+		return
+	var phase = "pause" if game.state in ["pause", "pause_help", "manifest"] else str(game.state)
+	if game.result_recorded and phase in ["damage_report","replay"]: phase="results"
+	var signature = [phase]
+	var dock_pilots = []
+	if phase=="flight":
+		var warned_wardens: Array = []
+		for enemy in game.swarm:
+			if enemy.kind=="warden":
+				warned_wardens.append([enemy.phase,enemy.get("shift",0.0)>0,enemy.warn>0,enemy.has("charge_to"),enemy.pattern])
+		signature.append_array([game.run_map,game.run_mode,game.active_round,warned_wardens])
+	if phase in ["shop", "upgrade"]:
+		dock_pilots = game.pilots.map(func(pilot): return [pilot.wallet, pilot.hp, pilot.get("locked_items", []).duplicate()])
+		signature.append_array([game.level, game.next_dock, game.dock.duplicate(true), dock_pilots, game.contract_pick, game.last_call, game.queued_route])
+	if signature == _last_phase:
+		return
+	_last_phase = signature
+	revision += 1
+	if phase in ["shop", "upgrade"]:
+		for peer in session.guests:
+			var slot: int = session.pilot_slot(peer)
+			var guest_dock = [phase, game.level, game.next_dock, game.dock[slot].duplicate(true), dock_pilots[slot]]
+			if guest_dock != _last_guest_dock.get(peer, []):
+				_last_guest_dock[peer] = guest_dock
+				_dock_revisions[peer] = revision
+	else:
+		_last_guest_dock.clear()
+		_dock_revisions.clear()
+	if phase != "flight":
+		session.reset_controls()
+	session.send_phase(revision, {
+		"state": phase, "map": game.run_map, "danger": game.run_danger,
+		"pilots": game.pilots, "frame": _capture_frame(),
+		"seed": game.run_seed, "loadouts": game.launch_loadouts, "remix": game.run_remix,
+		"boss_started_at": game.boss_started_at, "boss_clear_seconds": game.boss_clear_seconds,
+		"dock": game.dock,
+		"next_dock": game.next_dock, "won": _won, "kills": game.kills, "best_chain": game.best_chain
+	}, _dock_revisions)
+	_sounds.clear()
+
+func dock_action(action: String, item := "", pilot := 0):
+	if session.running:
+		if pilot != game.online_pilot:
+			return
+		if session.mode == session.GUEST:
+			if not _dock_pending:
+				_dock_pending = true
+				session.send_dock(_guest_dock_revision, action, item)
+			return
+	_apply_dock(pilot, action, item)
+
+func _remote_dock(peer: int, at_revision: int, action: String, item: String):
+	if at_revision > 0 and at_revision == _dock_revisions.get(peer, 0):
+		_apply_dock(session.pilot_slot(peer), action, item)
+	session.acknowledge_dock(peer, at_revision)
+
+func _dock_receipt(at_revision: int):
+	if at_revision==_guest_dock_revision: _dock_pending=false
+
+func _apply_dock(pilot: int, action: String, item: String):
+	if game.state not in ["upgrade", "shop"] or pilot < 0 or pilot >= game.dock.size() or game.dock[pilot].ready:
+		return
+	match action:
+		"module":
+			game.install_module(item, pilot)
+		"skip":
+			if game.state == "upgrade" and game.dock[pilot].choices.is_empty():
+				game.next_reward(pilot)
+		"buy":
+			game.buy(item, pilot)
+		"lock":
+			game.toggle_item_lock(item, pilot)
+		"reroll":
+			game.reroll(pilot)
+		"repair":
+			game.patch_hull(pilot)
+		"contract":
+			if pilot==0: game.dock_contract_choice()
+		"route":
+			if pilot==0: game.switch_route()
+		"cash":
+			if pilot==0 and game.endless_started: game.finish(true)
+		"service","page","pledge","loan","gift","trade","order","wish":
+			game.exchange_services.update(pilot,action,item)
+		"leave":
+			if game.state == "shop":
+				game.leave_exchange(pilot)
+	game.save_flight()
+	sync_phase()
+
+func _remote_pause():
+	if game.state in ["flight", "pause", "pause_help", "manifest"]:
+		if game.state == "flight":
+			game.pause_run()
+		else:
+			game.resume()
+		sync_phase()
+
+func _capture_frame() -> Array:
+	var data = []
+	for field in HUD_FIELDS:
+		data.append(game.get(field))
+	for field in DRAW_FIELDS:
+		var rows = []
+		for entity in game.get(field):
+			var row = []
+			for key in DRAW_FIELDS[field]:
+				row.append(entity.get(key))
+			rows.append(row)
+		data.append(rows)
+	data.append(_sounds.duplicate())
+	return data
+
+func _apply_frame(data: Array):
+	if data.size() != HUD_FIELDS.size() + DRAW_FIELDS.size() + 1:
+		return
+	var prior_round: int = game.active_round
+	var prior_map: String = game.run_map
+	var cursor = 0
+	for field in HUD_FIELDS:
+		game.set(field, data[cursor])
+		cursor += 1
+	if game.active_round!=prior_round or game.run_map!=prior_map or game.stage_sites.is_empty():
+		game.stage_sites=StageLayout.layout(game.run_map,game.ARENA_SIZE,game.active_round)
+	for field in DRAW_FIELDS:
+		var keys = DRAW_FIELDS[field]
+		var entities = []
+		for row in data[cursor]:
+			if not row is Array or row.size() != keys.size():
+				continue
+			var entity = {}
+			for index in keys.size():
+				if row[index] != null:
+					entity[keys[index]] = row[index]
+			entities.append(entity)
+		if field == "pilots" and entities.size() == game.pilots.size():
+			for index in entities.size():
+				game.pilots[index].merge(entities[index], true)
+		else:
+			game.set(field, entities)
+		cursor += 1
+	for effect in data[cursor]:
+		game.cue(effect[0], effect[1], effect[2])
+	if session.mode==session.GUEST:
+		for number in game.run_transmissions: game.archive.collect_transmission(number)
+
+func _receive_frame(at_revision: int, data: Array):
+	if revision == at_revision and game.state == "flight":
+		_apply_frame(data)
+
+func _receive_phase(at_revision: int, data: Dictionary):
+	if at_revision <= revision:
+		return
+	revision = at_revision
+	var phase = data.get("state", "")
+	if phase == "online_lobby":
+		to_lobby()
+		return
+	if phase not in ["flight", "pause", "upgrade", "shop", "results"]:
+		return
+	if not data.get("pilots") is Array or not data.get("pilot") is int:
+		return
+	var count: int = data.pilots.size()
+	var slot: int = data.pilot
+	if count < 2 or count > session.MAX_PILOTS or slot < 1 or slot >= count:
+		return
+	game.squad = count
+	var new_flight: bool = not session.running or (game.result_recorded and phase!="results")
+	if new_flight:
+		session.running = true
+		game.assign_online_pad(slot)
+		game.result_recorded = false
+		game.beat = 0
+		game.beat_timer = 0
+	if _guest_dock_revision != data.guest_dock_revision:
+		_dock_pending = false
+	_guest_dock_revision = data.guest_dock_revision
+	_dash_pending = false
+	if game.run_map != data.map: game.stage_sites.clear()
+	game.run_map = data.map
+	game.run_danger = data.danger
+	game.run_seed = data.get("seed",0)
+	game.launch_loadouts = data.get("loadouts",[])
+	game.run_remix = data.get("remix",0)
+	game.boss_started_at = data.get("boss_started_at",-1.0)
+	game.boss_clear_seconds = data.get("boss_clear_seconds",-1.0)
+	game.pilots = data.pilots
+	game.dock = data.dock
+	game.next_dock = data.next_dock
+	game.kills = data.kills
+	game.best_chain = data.best_chain
+	_apply_frame(data.frame)
+	if new_flight: game.archive.start_flight(game.age>.75)
+	if phase=="shop": game.remember_wishlist(slot,game.pilots[slot].get("wishlist",[]))
+	match phase:
+		"flight":
+			game.state = "flight"
+			game.clear_ui()
+		"pause":
+			game.active_pilot = slot
+			game.show_pause()
+		"upgrade":
+			game.show_upgrade()
+		"shop":
+			game.show_shop()
+		"results":
+			game.finish(data.won, slot)

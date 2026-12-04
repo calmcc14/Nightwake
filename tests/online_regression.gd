@@ -1,0 +1,262 @@
+extends SceneTree
+## Runs two independent multiplayer APIs over real loopback UDP sockets.
+
+const Deck = preload("res://FlightDeck.tscn")
+var failures = 0
+var test_files = []
+
+func _initialize():
+	call_deferred("_run_checks")
+
+func check(condition: bool, message: String):
+	if not condition:
+		failures += 1
+		push_error(message)
+
+func wait_for(condition: Callable, seconds := 3.0) -> bool:
+	var deadline = Time.get_ticks_msec() + int(seconds * 1000)
+	while not condition.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	return condition.call()
+
+func make_deck(name: String):
+	var branch = Node.new()
+	branch.name = name
+	root.add_child(branch)
+	set_multiplayer(SceneMultiplayer.new(), branch.get_path())
+	var deck = Deck.instantiate()
+	deck.polish_nightmare = name == "Guest"
+	deck.settings_path = "user://online-test-%d-%s-flight.cfg" % [OS.get_process_id(), name]
+	deck.online.profile_path = "user://online-test-%d-%s-profile.cfg" % [OS.get_process_id(), name]
+	for file in [deck.settings_path, deck.online.profile_path, deck.FlightSave.path_for(deck.settings_path, true)]:
+		if file not in test_files:
+			test_files.append(file)
+	branch.add_child(deck)
+	deck.sound = false
+	deck.music = false
+	deck.open_online()
+	return deck
+
+func _run_checks():
+	var host = make_deck("Host")
+	var guest = make_deck("Guest")
+	host.online_menu.display_name = "Lead"
+	host.online_menu.host_address = "127.0.0.1"
+	guest.online_menu.display_name = "Wing"
+	host.online_menu.host_port = str(37000 + OS.get_process_id() % 12000)
+	host.online_menu._host()
+	check(host.state == "online_lobby", "Host opens a lobby from the online screen")
+	if host.state != "online_lobby":
+		_done()
+		return
+	var invite = host.online.invite_code()
+	var invalid = invite.substr(0, invite.length() - 32) + "00000000000000000000000000000000"
+	guest.online_menu.invite = invalid
+	guest.online_menu._join()
+	check(await wait_for(func(): return guest.online.mode == guest.online.OFFLINE), "Incorrect invites are rejected")
+	check(not host.online.has_partner(), "A rejected invite never enters the lobby")
+	check(await wait_for(func(): return host.online.partner_id == 0), "A rejected connection releases the guest slot")
+	guest.online_menu.invite = invite
+	guest.online_menu._join()
+	var connected = await wait_for(func(): return host.online.has_partner() and guest.online.has_partner())
+	check(connected, "A valid invite connects both peers")
+	if not connected:
+		_done()
+		return
+	check(guest.state == "online_lobby" and host.online.partner_name == "Wing", "Lobby receives the guest's display name")
+	check(guest.buttons[3].text == "Gotowość do startu" and host.buttons[3].text == "Choose map and danger", "Each pilot sees their own language in the same lobby")
+
+	host.online.request_friend()
+	check(await wait_for(func(): return guest.online.friend_request == "incoming"), "Guest receives a friend request")
+	guest.online.answer_friend(false)
+	check(await wait_for(func(): return host.online.friend_request.is_empty()), "Declining clears the request")
+	guest.online.request_friend()
+	check(await wait_for(func(): return host.online.friend_request == "incoming"), "Friend requests work in either direction")
+	host.online.answer_friend(true)
+	check(await wait_for(func(): return guest.online.is_friend()), "Accepting saves the friendship on both ends")
+	check(host.online.is_friend() and guest.online.friends[host.online.profile_id].address == "127.0.0.1", "Saved friend includes the working host endpoint")
+
+	guest.rig = "Moth"
+	guest.tracks[0] = "Skirmisher"
+	guest.hardpoints[0] = "Rift mine"
+	guest.auto_aim = false
+	guest.buttons[3].pressed.emit()
+	check(await wait_for(host.online_can_launch), "Host can launch once the guest has a valid ready loadout")
+	host.buttons[3].pressed.emit()
+	check(host.state == "difficulty", "Host can select a map and danger from the lobby")
+	host.buttons[8].pressed.emit()
+	check(await wait_for(func(): return guest.state == "flight"), "Guest enters the host's run")
+	check(guest.pilots.size() == 2 and guest.pilots[1].rig == "Moth" and guest.pilots[1].hardpoint == "Rift mine", "Guest loadout is used in the shared arena")
+	check(guest.stage_sites == host.stage_sites, "The guest renders the host's stage layout")
+	guest.request_flight_action(1,"recall")
+	check(await wait_for(func(): return guest.pilots[1].get("beacon_left",0.0)>0), "Guest flight actions run on the host and appear in snapshots")
+	check(guest.ore_deposits.size() == 1 and host.ore_deposits.size() == 1 and guest.ore_deposits[0].p == host.ore_deposits[0].p, "The guest sees the same ore deposit")
+	if host.ore_deposits.size() == 1:
+		host.radial_hit(host.ore_deposits[0].p, 1, 3, host.GOLD)
+		host.resolve_hits()
+	check(await wait_for(func(): return guest.ore_deposits.is_empty() and guest.salvage.filter(func(g): return g.get("scrap", false)).size() == 2), "The guest sees broken ore turn into scrap pickups")
+	var mine_origin = host.pilots[1].p
+	host.spawn_enemy("sentinel")
+	var sentinel = host.swarm.back()
+	sentinel.p = mine_origin + Vector2(0, 90)
+	sentinel.speed = 0
+	check(await wait_for(func(): return host.flight_network.remote_input_fresh() and host.rounds.any(func(shot): return shot.color == host.pilots[0].color)), "The host can auto-aim while receiving guest controls")
+	check(not host.rounds.any(func(shot): return shot.color == host.pilots[1].color), "The guest's Auto Aim Off applies even when the host's setting is on")
+	guest.auto_aim = true
+	check(await wait_for(func(): return host.rounds.any(func(shot): return shot.color == host.pilots[1].color)), "The guest's Auto Aim On reaches the host simulation")
+	host.pilots[1].secondary_clock = 0
+	check(await wait_for(func(): return guest.rift_mines.any(func(mine): return mine.p == mine_origin and mine.arm <= 0)), "The guest sees their mine deploy and arm")
+	var start = host.pilots[1].p
+	guest.pilot_pads = [-1, 9]
+	var move = InputEventJoypadMotion.new()
+	move.device = 9
+	move.axis = JOY_AXIS_LEFT_X
+	move.axis_value = 0.85
+	Input.parse_input_event(move)
+	Input.flush_buffered_events()
+	check(await wait_for(func(): return guest.pilots[1].p.x > start.x + 12), "Guest stick movement updates the authoritative pilot and remote snapshot")
+	var dash = InputEventKey.new()
+	dash.keycode = KEY_SPACE
+	dash.pressed = true
+	guest._input(dash)
+	check(await wait_for(func(): return guest.pilots[1].cool > 0), "Guest dash is simulated and replicated")
+	move.axis_value = 0
+	Input.parse_input_event(move)
+	Input.flush_buffered_events()
+	guest.pause_run()
+	check(await wait_for(func(): return host.state == "pause" and guest.state == "pause"), "Guest can pause both pilots")
+	guest.manifest()
+	check(guest.state == "manifest", "Guest can open a synced cargo manifest")
+	host.resume()
+	check(await wait_for(func(): return guest.state == "flight"), "Host resume closes the guest's pause subview")
+
+	host.xp = host.xp_cost()
+	host.settle_rewards()
+	check(await wait_for(func(): return guest.state == "upgrade" and guest.dock.size() == 2), "Both peers see both pilots' reward offers")
+	var initial_modules = guest.dock[1].choices.duplicate()
+	guest.buttons.filter(func(b): return b.get_meta("dock_action", []) == [1, "reroll", ""])[0].pressed.emit()
+	check(await wait_for(func(): return guest.dock[1].get("module_rerolled", false)), "The guest can use their free module reroll")
+	check(guest.dock[1].choices.any(func(key): return key not in initial_modules), "A guest reroll shows a fresh module choice")
+	host.dock[1].choices = ["Split rail"]
+	host.show_upgrade()
+	check(await wait_for(func(): return guest.dock[1].choices == ["Split rail"]), "Updated module offers sync to the guest")
+	var wing_reward = guest.buttons.filter(func(b): return b.position.x > 580)[0]
+	var lead_reward = host.buttons[0]
+	check(guest.buttons[0].disabled and host.buttons.filter(func(b): return b.position.x > 580)[0].disabled, "Each peer can only choose in their own column")
+	var module = guest.dock[1].choices[0]
+	check(wing_reward.text == guest.localized(module), "The guest's reward button displays the Polish name for the shared module ID")
+	var rank = guest.pilots[1].modules.get(module, 0)
+	lead_reward.pressed.emit()
+	wing_reward.pressed.emit()
+	check(await wait_for(func(): return guest.state == "shop"), "Concurrent choices both resolve and open the exchange")
+	check(host.pilots[1].modules.get(module, 0) == rank + 1, "Guest reward updates the authoritative guest loadout")
+	var reservation = guest.dock[1].stock[1]
+	var wing_lock = guest.buttons.filter(func(b): return b.get_meta("shop_lock", []) == [1, reservation])[0]
+	var lead_lock = guest.buttons.filter(func(b): return b.get_meta("shop_lock", []).size() > 0)[0]
+	var scrap = guest.pilots[1].wallet
+	check(not wing_lock.disabled and lead_lock.disabled, "The guest can reserve offers only in their own column")
+	wing_lock.pressed.emit()
+	check(await wait_for(func(): return guest.pilots[1].locked_items == [reservation]), "The guest can lock an unaffordable offer through the exchange UI")
+	check(host.pilots[1].locked_items == [reservation] and guest.pilots[1].wallet == scrap and host.pilots[0].locked_items.is_empty(), "The host applies the guest's reservation to the guest only and at no cost")
+	host.pilots[1].wallet = 100
+	host.pilots[1].hp = 1
+	check(guest.dock[0].stock == host.dock[0].stock and guest.dock[1].stock == host.dock[1].stock, "Both exchange inventories are visible to both pilots")
+	host.flight_network.dock_action("leave")
+	check(await wait_for(func(): return guest.state == "shop" and guest.dock[0].ready and not guest.dock[1].ready), "The exchange waits for both pilots")
+	for hull in [3, 5]:
+		var patch = guest.buttons.filter(func(b): return b.get_meta("dock_action", []) == [1, "repair", ""])[0]
+		check(not patch.disabled, "The injured guest can repair at the Exchange")
+		patch.pressed.emit()
+		check(await wait_for(func(): return guest.pilots[1].hp == hull), "Each guest repair updates the guest's hull")
+	check(guest.pilots[1].wallet == 94, "Two guest repairs sync their full scrap cost")
+	var item = guest.dock[1].stock[0]
+	var wallet = guest.pilots[1].wallet
+	var price = guest.price_for(item, 1)
+	guest.buttons.filter(func(b): return b.position.x > 580)[0].pressed.emit()
+	check(await wait_for(func(): return guest.pilots[1].cargo.has(item)), "Guest can purchase equipment through the exchange UI")
+	check(guest.pilots[1].wallet == wallet - price and not host.pilots[0].cargo.has(item), "The purchase updates only the guest's wallet and hold")
+	guest.flight_network.dock_action("reroll", "", 1)
+	check(await wait_for(func(): return guest.dock[1].cost == 6), "Guest can reroll synchronized stock")
+	check(guest.dock[1].stock.count(reservation) == 1, "The guest's reservation survives an online reroll")
+	host.suspend_flight()
+	check(await wait_for(func(): return guest.state == "online_lobby"), "Suspending returns both pilots to the lobby")
+	guest.online_refresh_loadout(true)
+	check(await wait_for(func(): return host.online.partner_ready), "The guest can ready up for the saved flight")
+	var resume_button = host.buttons.filter(func(b): return b.text.begins_with("Resume flight"))
+	check(resume_button.size() == 1 and not resume_button[0].disabled, "The matching wingmate can resume from the lobby")
+	host.restore_flight(host.online_checkpoint())
+	check(await wait_for(func(): return guest.state == "shop" and guest.dock[0].ready and guest.dock[1].cost == 6), "Online resume restores both exchange states")
+	check(guest.pilots[1].locked_items == [reservation], "Online resume restores the guest's reservation")
+	guest.flight_network.dock_action("leave", "", 1)
+	check(await wait_for(func(): return guest.state == "flight"), "Leaving the exchange resumes flight on both peers")
+	host.rift_mines.clear()
+	host.swarm.clear()
+	host.spawn_enemy("sentinel")
+	host.swarm.back().p = host.pilots[1].p + Vector2(0, 90)
+	host.swarm.back().speed = 0
+	host.pilots[1].secondary_clock = 0
+	check(await wait_for(func(): return guest.rift_mines.size() == 2 and guest.rift_mines[0].p != guest.rift_mines[1].p), "The guest sees Split Rail deploy two separate mines after resuming")
+	host.rift_mines.clear()
+
+	host.run_danger = 5
+	host.boss_arrived = true
+	host.swarm.clear()
+	host.spawn_enemy("warden")
+	var warden = host.swarm.back()
+	host.hit_target(warden, warden.maxhp, 0)
+	check(await wait_for(func(): return guest.swarm.any(func(e): return e.kind == "warden" and e.phase == 1 and e.get("shift", 0.0) > 0)), "Guest sees the Warden's phase transition and shield")
+	check(await wait_for(func(): return guest.swarm.any(func(e): return e.kind == "warden" and e.phase == 1 and e.warn > 0 and guest.warden_attack(e) == guest.WardenAttack.CHARGE)), "Guest sees the charge warning")
+	check(await wait_for(func(): return guest.swarm.any(func(e): return e.kind == "warden" and e.has("charge_to"))), "Guest sees the charge in progress")
+	host.swarm.clear()
+	host.score = 1000
+	host.finish(true)
+	check(await wait_for(func(): return guest.state == "results"), "Flight results are shared")
+	check(guest.best == 1000 and guest.danger5_clears.has("Moth|Heliopause"), "Guest saves its own progress and hull clear")
+	check(host.danger5_clears.has("Scout|Heliopause"), "Host saves its own hull clear")
+	host.flight_network.to_lobby()
+	check(await wait_for(func(): return guest.state == "online_lobby"), "Both pilots can return to the online lobby")
+
+	var guest_id = guest.online.profile_id
+	var host_id = host.online.profile_id
+	host.online.close()
+	check(await wait_for(func(): return guest.online.mode == guest.online.OFFLINE), "Host disconnect returns the guest to the online screen")
+	for deck in [host, guest]:
+		var branch = deck.get_parent()
+		set_multiplayer(null, branch.get_path())
+		branch.queue_free()
+	await process_frame
+	await process_frame
+	host = make_deck("Host")
+	guest = make_deck("Guest")
+	check(host.online.profile_id == host_id and guest.online.profile_id == guest_id, "Pilot identities survive a reload")
+	check(host.online.friends.has(guest_id) and guest.online.friends.has(host_id), "Friends survive a reload")
+	host.online_menu._host()
+	guest.online_menu.selected_friend = host_id
+	guest.online_menu._join_saved()
+	check(await wait_for(func(): return host.online.is_friend() and guest.online.is_friend()), "Saved friend can join a new lobby without a fresh invite")
+	guest.online_menu._remove_saved()
+	check(await wait_for(func(): return host.online.friends.is_empty() and guest.online.friends.is_empty()), "Removing a connected friend revokes both saved entries")
+	guest.online_refresh_loadout(true)
+	check(await wait_for(host.online_can_launch), "The rejoined wingmate can ready up")
+	host.launch(2)
+	check(await wait_for(func(): return guest.state == "flight"), "The new lobby can launch a separate run")
+	host.score = 4321
+	guest.online.close()
+	check(await wait_for(func(): return host.state == "online_lobby" and not host.online.has_partner()), "Guest departure during flight releases the lobby for a new wingmate")
+	check(host.online_checkpoint().is_empty(), "A checkpoint requires the same wingmate")
+	guest.online_menu.invite = host.online.invite_code()
+	guest.online_menu._join()
+	check(await wait_for(func(): return host.online.has_partner() and guest.online.has_partner()), "The wingmate can reconnect to the lobby")
+	guest.online_refresh_loadout(true)
+	check(await wait_for(func(): return host.online.partner_ready and not host.online_checkpoint().is_empty()), "The returning wingmate can resume the saved flight")
+	host.restore_flight(host.online_checkpoint())
+	check(await wait_for(func(): return guest.state == "flight" and guest.score == 4321), "Resume restores the run after a network disconnect")
+	host.finish(false)
+	host.online.close()
+	_done()
+
+func _done():
+	for file in test_files:
+		DirAccess.remove_absolute(file)
+	print("Online regression checks: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	quit(0 if failures == 0 else 1)
