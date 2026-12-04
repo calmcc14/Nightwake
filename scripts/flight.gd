@@ -15,6 +15,9 @@ const REPAIR_DROP_TIME = 15.0
 const FLIGHT_ACTIONS = ["brake","recall","cannon","ping"]
 const PILOT_KEYS = [[KEY_Q,KEY_E,KEY_F,KEY_G],[KEY_COMMA,KEY_PERIOD,KEY_SLASH,KEY_KP_0]]
 const PILOT_BUTTONS = [JOY_BUTTON_B,JOY_BUTTON_X,JOY_BUTTON_RIGHT_SHOULDER,JOY_BUTTON_Y]
+const MENU_ARROWS = {KEY_UP: Vector2.UP, KEY_DOWN: Vector2.DOWN, KEY_LEFT: Vector2.LEFT, KEY_RIGHT: Vector2.RIGHT}
+const MENU_DPAD = {JOY_BUTTON_DPAD_UP: Vector2.UP, JOY_BUTTON_DPAD_DOWN: Vector2.DOWN,
+	JOY_BUTTON_DPAD_LEFT: Vector2.LEFT, JOY_BUTTON_DPAD_RIGHT: Vector2.RIGHT}
 const STAGE_CELL = 160.0
 const RAIL_AIM_DEADZONE = .19
 const RAIL_SPEED = 585.0
@@ -65,13 +68,13 @@ const MODULES = {
 }
 # Each entry lists its price and the effect of one copy.
 var GOODS = {
-	"Ballast plate": [10, "+2 hull and repair 2. Move 6% slower."],
-	"Glass lens": [12, "+1 rail damage. Fire 10% slower."],
-	"Slip fins": [8, "Move 12% faster. Lose 8 pickup range."],
-	"Static spool": [11, "+15% chance per shot to deal double damage."],
-	"Wake battery": [9, "Dash recharges 18% faster."],
-	"Scrap prism": [12, "+25% scrap income per copy. Maximum 2 copies."],
-	"Patch drone": [12, "Repair 1 hull per copy every 14 seconds."],
+	"Ballast plate": [12, "+2 hull and repair 2"],
+	"Glass lens": [16, "+1 rail damage"],
+	"Slip fins": [11, "Move 12% faster"],
+	"Static spool": [10, "+15% chance per shot to deal double damage."],
+	"Wake battery": [10, "Dash recharges 18% faster."],
+	"Scrap prism": [8, "+25% scrap income per copy. Maximum 2 copies."],
+	"Patch drone": [15, "Repair 1 hull per copy every 14 seconds."],
 	"Salvage tether": [7, "+45 crystal pickup range."]
 }
 const Catalog = preload("res://scripts/item_catalog.gd")
@@ -143,7 +146,7 @@ var rng = RandomNumberGenerator.new()
 var settings = ConfigFile.new()
 # Name, description, regular spawn multiplier, hull, speed, damage, boss count.
 const DANGERS = [
-	["Outer orbit", "No modifiers. One boss on round 20.", 1.0, 1.0, 1.0, 1.0, 1],
+	["Outer orbit", "No difficulty modifiers.", 1.0, 1.0, 1.0, 1.0, 1],
 	["First contact", "New enemies appear.", 1.0, 1.0, 1.0, 1.0, 1],
 	["Hostile skies", "New enemies. Elite or horde on round 11 or 12.", 1.0, 1.0, 1.0, 1.0, 1],
 	["Rising threat", "New enemies. 1 elite/horde round (11–12). +12% damage and hull.", 1.0, 1.12, 1.0, 1.12, 1],
@@ -161,6 +164,9 @@ var round_event = ""
 var hazard_clock = 4.0
 var result_recorded = false
 var settings_path = "user://flight.cfg"
+const LOCAL_PILOT_NAME_LIMIT = 24
+var local_pilot_names: Array[String] = ["", ""]
+var spatial_menu: Array[Control] = []
 var fullscreen = false
 var online = OnlineSession.new()
 var online_menu
@@ -233,8 +239,7 @@ func begin_round():
 	if active_round==number: return
 	active_round=number
 	if run_mode=="Route Map" and number>1:
-		var route := route_options(number)
-		run_map=route[queued_route]
+		run_map=stage_for_round(number)
 		active_lamps.clear()
 		announce("ROUTE   /   "+run_map.to_upper())
 	if number==14 and last_call and run_mode!="Route Map":
@@ -268,7 +273,7 @@ func begin_round():
 		announce("PAYDAY PURSUIT   /   Catch the courier before it escapes")
 	if number==15 and not secret_key and not endless_started:
 		var center := crew_center()
-		var site := (center+Vector2.from_angle(rng.randf_range(0,TAU))*277.0).clamp(ARENA_MIN+Vector2.ONE*32,ARENA_MAX-Vector2.ONE*32)
+		var site := safe_flight_site(center,Vector2.from_angle(rng.randf_range(0,TAU))*277.0,32.0)
 		salvage.append({"p":site,"used":false,"key":true})
 	if number in [3,7,11,15,19] and not endless_started and number<=survival_waves():
 		place_transmission(number)
@@ -277,7 +282,7 @@ func place_transmission(number: int):
 	var center := crew_center()
 	var code := posmod(hash("%s/%d/%d" % [run_map,run_seed,number]),PilotArchive.TRANSMISSIONS.size())
 	var direction := Vector2.from_angle(float(code)*TAU/PilotArchive.TRANSMISSIONS.size())
-	var site := (center+direction*255.0).clamp(ARENA_MIN+Vector2.ONE*52,ARENA_MAX-Vector2.ONE*52)
+	var site := safe_flight_site(center,direction*255.0,52.0)
 	if run_map=="Graveyard Grid":
 		var distance := INF
 		var wreck_site := site
@@ -286,7 +291,7 @@ func place_transmission(number: int):
 			if separation<distance:
 				wreck_site=Vector2(wreck.p)+direction*48.0
 				distance=separation
-		site=wreck_site.clamp(ARENA_MIN,ARENA_MAX)
+		site=safe_flight_site(center,wreck_site-center,24.0)
 	salvage.append({"p":site,"used":false,"transmission":code})
 
 func start_contract(number: int):
@@ -311,9 +316,9 @@ func start_contract(number: int):
 		var bearing=number*2.399963
 		var offset=Vector2.from_angle(bearing)*Vector2(320,185)
 		var center := crew_center()
-		contract.site=(center+offset).clamp(ARENA_MIN+Vector2.ONE*70,ARENA_MAX-Vector2.ONE*70)
+		contract.site=safe_flight_site(center,offset,RELAY_RADIUS)
 		if not ore_deposits.is_empty() and contract.site.distance_to(ore_deposits[0].p)<RELAY_RADIUS+ORE_RADIUS+14:
-			contract.site=(center-offset).clamp(ARENA_MIN+Vector2.ONE*70,ARENA_MAX-Vector2.ONE*70)
+			contract.site=safe_flight_site(center,-offset,RELAY_RADIUS)
 	elif kind in FlightContracts.GOALS:
 		contract_director.configure(kind,crew_center())
 
@@ -357,8 +362,11 @@ func route_options(number: int) -> Array:
 	var salvage_map: String = MAPS[posmod(location+5+number%4,MAPS.size())]
 	return [relay_map,salvage_map]
 
+func stage_for_round(number: int) -> String:
+	return route_options(number)[queued_route] if run_mode=="Route Map" and number>1 else run_map
+
 func switch_route():
-	if state!="shop" or run_mode!="Route Map" or dock[0].ready: return
+	if state!="shop" or run_mode!="Route Map" or planned_round()<=1 or dock[0].ready: return
 	queued_route=1-queued_route
 	cue("select",-15)
 	show_shop()
@@ -390,7 +398,7 @@ func advance_environment(dt):
 		hazard_clock=6.0
 		var center := crew_center()
 		var x := maxf(0, center.x-530)
-		environment_warnings.append({"x":x,"end":ARENA_SIZE.x,"y":clampf(center.y+rng.randf_range(-155,155),105,ARENA_SIZE.y-40),"left":1.4})
+		environment_warnings.append({"x":x,"end":minf(ARENA_SIZE.x,x+260.0*8.0),"y":clampf(center.y+rng.randf_range(-155,155),105,ARENA_SIZE.y-40),"left":1.4})
 		if run_mode=="Blackout Run": cue("warning",-17,1.23)
 	for warning in environment_warnings:
 		warning.left-=dt
@@ -413,6 +421,11 @@ func _ready():
 	Input.joy_connection_changed.connect(pad_connection_changed)
 	load_sky()
 	settings.load(settings_path)
+	var saved_names = settings.get_value("flight","pilot_names",[])
+	if saved_names is Array:
+		for i in mini(saved_names.size(),local_pilot_names.size()):
+			if saved_names[i] is String:
+				local_pilot_names[i]=clean_local_pilot_name(saved_names[i])
 	load_progress()
 	archive=PilotArchive.new(self)
 	best = int(settings.get_value("flight","best",0))
@@ -453,6 +466,7 @@ func save_settings():
 	settings.set_value("flight","danger",selected_danger)
 	settings.set_value("flight","rig",rig)
 	settings.set_value("flight","wing_rig",wing_rig)
+	settings.set_value("flight","pilot_names",local_pilot_names)
 	settings.set_value("flight","best",best)
 	settings.set_value("flight","reduce_motion",reduced_motion)
 	settings.set_value("flight","auto_aim",auto_aim)
@@ -471,6 +485,7 @@ func cue(key, volume=-9.0, pitch=1.0):
 
 func clear_ui():
 	cancel_confirmation=Callable()
+	spatial_menu.clear()
 	queue_redraw()
 	for node in ui.get_children():
 		ui.remove_child(node)
@@ -560,7 +575,9 @@ func hangar():
 	title_font.base_font=ThemeDB.fallback_font
 	title_font.variation_embolden=.65
 	title.add_theme_font_override("font",title_font)
-	caption("Arcade survival for one or two pilots",Vector2(56,179),21,MUTED)
+	var web_build := OS.has_feature("web")
+	caption("Arcade survival for one or two pilots" if web_build else "Arcade survival for up to four pilots",
+		Vector2(56,179),21,MUTED)
 	var y=266
 	var checkpoint=FlightSave.read(settings_path,false)
 	if not checkpoint.is_empty():
@@ -575,14 +592,15 @@ func hangar():
 		y+=48
 	button("Launch solo",Vector2(56,y),430,crew_screen.bind(1),checkpoint.is_empty())
 	button("Launch local co-op",Vector2(56,y+48),430,crew_screen.bind(2))
-	if OS.has_feature("web"):
+	if web_build:
 		caption("Online co-op is available in the Windows build.",Vector2(56,y+104),17,MUTED)
 	else:
-		button("Online co-op & friends",Vector2(56,y+96),430,open_online)
+		button("Wi-Fi & online co-op",Vector2(56,y+96),430,open_online)
 	button("Flight controls",Vector2(56,y+144),430,guide)
 	button("Settings",Vector2(56,y+192),430,options)
 	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
 	button("Pilot archive",Vector2(775,593),315,archive.show)
+	setup_spatial_menu()
 	var best_label=caption("PERSONAL BEST",Vector2(56,594),13,MUTED)
 	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,590) if polish_nightmare else Vector2(179,590),19,ICE)
 
@@ -596,6 +614,16 @@ func online_refresh_loadout(ready):
 
 func online_changed():
 	if state in ["online","online_lobby"]: online_menu.show()
+	elif state=="difficulty" and online.mode==online.HOST:
+		for control in buttons:
+			if control.has_meta("online_launch"):
+				set_host_launch_status(control)
+				setup_spatial_menu()
+				break
+
+func set_host_launch_status(control: Button):
+	control.disabled=not online_can_launch()
+	control.tooltip_text=localized("Waiting for all guests to ready up.") if control.disabled else ""
 
 func online_partner_lost():
 	if online.mode==online.HOST:
@@ -632,25 +660,56 @@ func crew_screen(count,reset_selection=true):
 		var width=650 if count==1 else 438
 		var hull_name=rig if i==0 else wing_rig
 		var stats=CREW[hull_name]
-		menu_card(Rect2(x-13,247,width+26,254),ICE if i==0 else GOLD)
-		caption("PILOT %02d"%(i+1),Vector2(x,253),14,ICE if i==0 else GOLD)
+		menu_card(Rect2(x-13,247,width+26,268),ICE if i==0 else GOLD)
+		caption(localized("PILOT %02d")%(i+1),Vector2(x,253),14,ICE if i==0 else GOLD)
 		if coop:
 			var keys="W / S + Space" if i==0 else "Up / Down + Enter"
-			caption(localized(keys)+localized(" or controller"),Vector2(x+100,253),14,MUTED)
+			caption(localized(keys)+localized(" or controller"),Vector2(x+120,253),14,MUTED)
+		crew_name_field(i,Vector2(x,278),width)
 		var first=buttons.size()
-		button(localized("%s    /    %d hull    /    %d rail range")%[localized(hull_name),stats[0],stats[1]],Vector2(x,283),width,cycle_crew.bind(i,count))
-		caption(stats[8],Vector2(x+12,326),15,MUTED)
-		button(localized(tracks[i])+"    /    "+localized(PATHS[tracks[i]][0]),Vector2(x,366),width,cycle_track.bind(i,count))
-		button(hardpoints[i],Vector2(x,421),width,cycle_hardpoint.bind(i,count))
+		button(localized("%s    /    %d hull    /    %d rail range")%[localized(hull_name),stats[0],stats[1]],Vector2(x,320),width,cycle_crew.bind(i,count))
+		caption(stats[8],Vector2(x+12,363),15,MUTED)
+		button(localized(tracks[i])+"    /    "+localized(PATHS[tracks[i]][0]),Vector2(x,392),width,cycle_track.bind(i,count))
+		button(hardpoints[i],Vector2(x,444),width,cycle_hardpoint.bind(i,count))
 		buttons.back().icon=icons[hardpoints[i]]
-		caption(HARDPOINTS[hardpoints[i]],Vector2(x+12,465),15,MUTED)
+		caption(HARDPOINTS[hardpoints[i]],Vector2(x+12,487),15,MUTED)
 		if coop: pilot_menu_buttons.append(buttons.slice(first))
-	panel_y=516
+	panel_y=526
 	action("Choose difficulty  /  Pilot 01" if coop else "Choose difficulty",difficulty_screen.bind(count))
 	action("Back to hangar  /  Pilot 01" if coop else "Back to hangar",hangar)
 	if not coop: return
 	pilot_menu_buttons[0].append_array(buttons.slice(-2))
 	activate_pilot_menu(crew_cursor)
+
+func crew_name_field(pilot: int, position: Vector2, width: int):
+	var field := LineEdit.new()
+	field.text=local_pilot_names[pilot]
+	field.placeholder_text=localized("Pilot name (optional)")
+	field.max_length=LOCAL_PILOT_NAME_LIMIT
+	field.position=position
+	field.size=Vector2(width,32)
+	field.add_theme_stylebox_override("normal",box(INK,MUTED))
+	field.add_theme_font_size_override("font_size",16)
+	field.text_changed.connect(change_local_pilot_name.bind(pilot))
+	field.focus_exited.connect(func():
+		change_local_pilot_name(field.text,pilot)
+		field.text=local_pilot_names[pilot])
+	field.text_submitted.connect(func(_value): finish_crew_name(field))
+	ui.add_child(field)
+	if polish_nightmare: PolishNightmare.translate_popup(field.get_menu())
+
+func change_local_pilot_name(value: String, pilot: int):
+	var cleaned := clean_local_pilot_name(value)
+	if cleaned == local_pilot_names[pilot]: return
+	local_pilot_names[pilot]=cleaned
+	save_settings()
+
+func clean_local_pilot_name(value: String) -> String:
+	return value.replace("\n"," ").replace("\r"," ").replace("\t"," ").strip_edges().left(LOCAL_PILOT_NAME_LIMIT)
+
+func finish_crew_name(field: LineEdit):
+	field.release_focus()
+	if pilot_menu_buttons.is_empty(): buttons[0].grab_focus()
 
 func activate_pilot_menu(cursor):
 	pilot_menu_cursor=cursor
@@ -684,48 +743,90 @@ func select_pilot_row(pilot,step):
 func difficulty_screen(count):
 	state="difficulty"
 	difficulty_crew=count
-	panel("Choose your danger","Win each danger to unlock the next. Nightmare: 10 unique Danger 5 clears.")
-	menu_card(Rect2(13,250,229,273),GOLD)
+	var destination := selected_destination()
+	if online.mode==online.HOST: online.set_destination(destination)
+	var map_name: String = destination.map
+	var danger: int = destination.danger
+	var fixed_map := selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]
+	var fixed_danger := selected_mode in ["Daily Flight","Seeded Flight"]
+	var stage_tint: Color = StageLayout.STAGES[map_name][1]
+	draw_menu_background(.88)
+	caption("Flight setup",Vector2(53,48),54)
+	caption("Choose a stage and danger for your crew.",Vector2(56,120),18,MUTED)
+	menu_card(Rect2(56,168,470,384),stage_tint)
+	menu_card(Rect2(546,168,550,384),GOLD)
 	for i in DANGERS.size():
-		button(localized("Danger %d  /  %s")%[i,localized(DANGERS[i][0])],Vector2(250,250+i*35),650,select_danger.bind(i),i==selected_danger)
+		var danger_name := localized("Danger %d  /  %s")%[i,localized(DANGERS[i][0])] if i<6 else localized("Nightmare")
+		var control: Button = button(danger_name,Vector2(562,185+i*37),518,select_danger.bind(i),i==danger)
 		var unlock_hint=localized("\nUnlocked from the start.")
 		if i==6: unlock_hint=localized("\nWin 10 unique Danger 5 hull/map combinations.")
 		elif i>0: unlock_hint=localized("\nWin Danger %d to unlock.")%(i-1)
-		buttons.back().tooltip_text=localized(DANGERS[i][1])+unlock_hint
-		buttons.back().disabled=not danger_unlocked(i)
-		if not danger_unlocked(i): buttons.back().text+=localized("  /  LOCKED")
-		buttons.back().size.y=33
-	caption(DANGERS[selected_danger][1],Vector2(250,509),15,GOLD)
-	button(localized("Map: ")+localized(selected_map),Vector2(20,280),215,cycle_map)
-	buttons.back().tooltip_text=localized(StageLayout.STAGES[selected_map][0])
-	var preview_texture=ember_backdrop if selected_map=="Ember Reach" else backdrop
+		control.tooltip_text=localized(DANGERS[i][1])+unlock_hint
+		control.disabled=not danger_unlocked(i) or fixed_danger
+		if not danger_unlocked(i): control.text+=localized("  /  LOCKED")
+		control.size.y=32
+	var danger_control: Button = buttons[danger]
+	wrapped_caption("Matched to this flight format." if fixed_danger else DANGERS[danger][1],
+		Vector2(563,448),515,15,GOLD)
+	var preview_texture := map_backdrop(map_name)
 	if preview_texture:
-		menu_card(Rect2(914,245,225,158),ICE)
 		var preview=TextureRect.new()
 		preview.texture=preview_texture
 		preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 		preview.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		preview.position=Vector2(921,251)
-		preview.size=Vector2(211,119)
+		preview.position=Vector2(70,183)
+		preview.size=Vector2(442,190)
 		preview.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		ui.add_child(preview)
-		caption(selected_map,Vector2(922,378),16,ICE)
-		wrapped_caption(localized(StageLayout.STAGES[selected_map][0]),Vector2(922,410),210,14,MUTED)
-	caption(localized("Nightmare: %d / 10")%mini(10,nightmare_progress()),Vector2(25,330),16,GOLD)
-	caption("Unique hull/map wins",Vector2(25,356),15,MUTED)
-	var row=0
+	var previous: Button
+	var following: Button
+	if fixed_map:
+		caption(map_name,Vector2(72,387),23,stage_tint)
+		caption("Matched to this flight format.",Vector2(72,468),14,stage_tint)
+	else:
+		previous=button("‹",Vector2(72,388),48,cycle_map.bind(-1))
+		following=button("›",Vector2(462,388),48,cycle_map.bind(1))
+		previous.tooltip_text=localized("Previous stage")
+		following.tooltip_text=localized("Next stage")
+		for control in [previous,following]:
+			control.alignment=HORIZONTAL_ALIGNMENT_CENTER
+			control.add_theme_font_size_override("font_size",23)
+		caption(map_name,Vector2(133,385),23,stage_tint)
+		var stage_index: Label = caption("%02d / %02d"%[MAPS.find(map_name)+1,MAPS.size()],Vector2(374,400),14,MUTED)
+		stage_index.size.x=74
+		stage_index.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	wrapped_caption(StageLayout.STAGES[map_name][0],Vector2(72,433 if not fixed_map else 423),430,15,MUTED)
+	caption(localized("Nightmare: %d / 10")%mini(10,nightmare_progress()),Vector2(72,479),15,GOLD)
+	caption("Unique hull/map wins",Vector2(244,479),14,MUTED)
+	var cleared_hulls: PackedStringArray = []
 	for character in CREW:
-		var cleared=danger5_clears.get(character+"|"+selected_map,false)
-		caption(("[+] " if cleared else "[ ] ")+localized(character),Vector2(25,390+row*24),15,ICE if cleared else MUTED)
-		row+=1
-	panel_y=544
-	action("Launch Nightmare" if selected_danger==6 else localized("Launch Danger %d")%selected_danger,request_launch.bind(count))
-	action("Back to lobby" if online.mode==online.HOST else "Back to crew",back_from_difficulty)
-	button(REMIX_OPTIONS[selected_remix],Vector2(913,465),225,cycle_remix)
-	buttons.back().tooltip_text="Choose the attack pattern the Warden opens with."
-	button(selected_mode,Vector2(913,510),225,mode_screen.bind(count,true))
-	buttons.back().tooltip_text="Choose the flight format."
-	buttons[selected_danger].grab_focus()
+		if danger5_clears.get(character+"|"+map_name,false): cleared_hulls.append(localized(character))
+	var clears := localized("Danger 5 clears here  /  %s") % (
+		localized("None yet") if cleared_hulls.is_empty() else ", ".join(cleared_hulls))
+	caption(clears,Vector2(72,506),14,stage_tint,false,425)
+	var remix: Button = button(REMIX_OPTIONS[selected_remix],Vector2(562,499),250,cycle_remix)
+	remix.disabled=fixed_map
+	remix.tooltip_text=localized("Choose the attack pattern the Warden opens with.")
+	var format: Button = button(selected_mode,Vector2(830,499),250,mode_screen.bind(count,true))
+	format.tooltip_text=localized("Choose the flight format.")
+	button("Back to lobby" if online.mode==online.HOST else "Back to crew",
+		Vector2(56,572),240,back_from_difficulty)
+	var launch_button: Button = button("Launch Nightmare" if danger==6 else localized("Launch Danger %d")%danger,
+		Vector2(546,572),504 if polish_nightmare else 550,request_launch.bind(count),true)
+	launch_button.set_meta("launch_flight",true)
+	if online.mode==online.HOST:
+		launch_button.set_meta("online_launch",true)
+		set_host_launch_status(launch_button)
+	setup_spatial_menu()
+	if fixed_danger:
+		if launch_button.disabled: format.grab_focus()
+		else: launch_button.grab_focus()
+	else: danger_control.grab_focus()
+	if previous:
+		previous.set_meta("stage_step",-1)
+		following.set_meta("stage_step",1)
+	remix.set_meta("setup_remix",true)
+	format.set_meta("setup_format",true)
 
 func mode_screen(count: int, from_difficulty: bool):
 	state="modes"
@@ -735,43 +836,63 @@ func mode_screen(count: int, from_difficulty: bool):
 	caption("Flight modes",Vector2(53,40),50)
 	caption("Choose a run format or enter a shared flight code.",Vector2(56,110),18,MUTED)
 	var row := 0
+	var selected_format_button: Button
 	for format in FlightModes.FORMATS:
 		if format=="Seeded Flight": continue
 		var position := Vector2(56+(row%2)*531,151+floorf(row*.5)*66)
-		var label: String = format
-		if format=="Bounty Board": label+=" · "+FlightModes.BOUNTIES[selected_bounty][0]
-		button(label,position,512,pick_mode.bind(format),selected_mode==format)
-		buttons.back().disabled=online.mode==online.HOST and format=="Test Range"
-		buttons.back().tooltip_text=FlightModes.FORMATS[format][2]
-		caption(FlightModes.FORMATS[format][2],position+Vector2(2,39),14,MUTED)
+		var label := localized(format)
+		if format=="Bounty Board": label+=" · "+localized(FlightModes.BOUNTIES[selected_bounty][0])
+		var control: Button = button(label,position,512,pick_mode.bind(format),selected_mode==format)
+		control.disabled=online.mode==online.HOST and format=="Test Range"
+		var description: String = "Practice is available in local play." if control.disabled else FlightModes.FORMATS[format][2]
+		control.tooltip_text=localized(description)
+		wrapped_caption(description,position+Vector2(2,39),508,14,MUTED)
+		if selected_mode==format: selected_format_button=control
 		row+=1
 	var code := LineEdit.new()
-	code.placeholder_text="Paste a Nightwake flight code"
+	code.placeholder_text=localized("Paste a Nightwake flight code")
 	code.position=Vector2(56,494)
 	code.size=Vector2(512,39)
 	code.max_length=512
+	code.add_theme_stylebox_override("normal",box(INK,Color("#405069")))
+	code.add_theme_font_size_override("font_size",16)
 	ui.add_child(code)
-	button("Load shared flight",Vector2(585,494),245,use_seed_code.bind(code))
-	button("Next bounty",Vector2(845,494),251,cycle_bounty)
-	button("Back",Vector2(56,557),270,leave_modes)
+	if polish_nightmare: PolishNightmare.translate_popup(code.get_menu())
+	var feedback: Label = caption("",Vector2(58,538),15,ROSE)
+	code.text_submitted.connect(func(_value): use_seed_code(code,feedback))
+	code.text_changed.connect(func(_value): feedback.text="")
+	button("Load shared flight",Vector2(585,494),245,use_seed_code.bind(code,feedback))
+	var bounty: Button = button("Next bounty",Vector2(845,494),251,cycle_bounty)
+	bounty.set_meta("next_bounty",true)
+	button("Back",Vector2(56,580),270,leave_modes)
+	setup_spatial_menu([code])
+	if selected_format_button and not selected_format_button.disabled: selected_format_button.grab_focus()
 
 func leave_modes():
-	if mode_back_to_difficulty: difficulty_screen(difficulty_crew)
+	if mode_back_to_difficulty:
+		difficulty_screen(difficulty_crew)
+		focus_menu_control("setup_format",true)
 	else: hangar()
 
 func cycle_bounty():
 	selected_bounty=(selected_bounty+1)%FlightModes.BOUNTIES.size()
 	mode_screen(difficulty_crew,mode_back_to_difficulty)
+	focus_menu_control("next_bounty",true)
 
-func use_seed_code(input: LineEdit):
+func use_seed_code(input: LineEdit, feedback: Label):
 	var parsed := FlightModes.parse_code(input.text,MAPS,CREW,PATHS,HARDPOINTS)
-	if parsed.is_empty() or not danger_unlocked(parsed.get("danger",-1)):
-		input.text=""
-		input.placeholder_text="Invalid code or locked danger"
-		return
-	if (online.mode==online.HOST and parsed.loadouts.size()!=online.guests.size()+1) or (online.mode!=online.HOST and parsed.loadouts.size()>2):
-		input.text=""
-		input.placeholder_text=localized("Choose a flight code that matches your crew size.")
+	var error := ""
+	if parsed.is_empty():
+		error="Enter a valid Nightwake flight code."
+	elif not danger_unlocked(parsed.danger):
+		error="Unlock the danger in this flight code first."
+	elif (online.mode==online.HOST and parsed.loadouts.size()!=online.guests.size()+1) or (online.mode!=online.HOST and parsed.loadouts.size()>2):
+		error="Choose a flight code that matches your crew size."
+	if not error.is_empty():
+		feedback.text=localized(error)
+		input.grab_focus()
+		input.edit()
+		input.select_all()
 		return
 	seed_source=parsed
 	selected_map=parsed.map
@@ -810,6 +931,19 @@ func pick_mode(format: String):
 func daily_config() -> Dictionary:
 	return FlightModes.daily(Time.get_date_string_from_system(true),MAPS,["Scout","Anvil","Needle","Moth"],PATHS.keys(),HARDPOINTS.keys())
 
+func selected_destination() -> Dictionary:
+	var destination := {"map": selected_map, "danger": selected_danger, "mode": selected_mode}
+	match selected_mode:
+		"Daily Flight":
+			var daily := daily_config()
+			destination.map=daily.map
+			destination.danger=daily.danger
+		"Seeded Flight":
+			destination.map=seed_source.get("map",selected_map)
+			destination.danger=seed_source.get("danger",selected_danger)
+		"Bounty Board": destination.map=FlightModes.BOUNTIES[selected_bounty][4]
+	return destination
+
 func uses_draft() -> bool:
 	return selected_mode in ["Draft Flight","Daily Flight"] and not draft_pool.is_empty()
 
@@ -823,16 +957,12 @@ func lock_launch_configuration():
 	if run_mode=="Daily Flight":
 		var daily := daily_config()
 		run_seed=daily.seed
-		run_map=daily.map
-		run_danger=daily.danger
 		run_remix=daily.remix
 		draft_pool=daily.loadout
 	elif run_mode=="Draft Flight":
 		run_seed=draft_seed
 	elif run_mode=="Seeded Flight":
 		run_seed=seed_source.seed
-		run_map=seed_source.map
-		run_danger=seed_source.danger
 		run_remix=seed_source.remix
 	rng.seed=run_seed
 
@@ -847,22 +977,22 @@ func share_flight():
 func supported_share() -> bool:
 	return run_mode in ["Standard","Seeded Flight","Daily Flight","Draft Flight"] and not launch_loadouts.is_empty()
 
-func cycle_map():
+func cycle_map(step := 1):
 	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
-	selected_map=MAPS[(MAPS.find(selected_map)+1)%MAPS.size()]
+	selected_map=MAPS[posmod(MAPS.find(selected_map)+step,MAPS.size())]
 	save_settings()
 	difficulty_screen(difficulty_crew)
-	buttons[7].grab_focus()
+	focus_menu_control("stage_step",step)
 
 func cycle_remix():
 	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
 	selected_remix=(selected_remix+1)%REMIX_OPTIONS.size()
 	save_settings()
 	difficulty_screen(difficulty_crew)
-	buttons.back().grab_focus()
+	focus_menu_control("setup_remix",true)
 
 func select_danger(value):
-	if not danger_unlocked(value): return
+	if selected_mode in ["Daily Flight","Seeded Flight"] or not danger_unlocked(value): return
 	selected_danger=clampi(value,0,DANGERS.size()-1)
 	save_settings()
 	difficulty_screen(difficulty_crew)
@@ -931,10 +1061,13 @@ func options():
 	button("Return to hangar",Vector2(56,578),345,hangar,true)
 	menu_card(Rect2(513,141,568,299),GOLD)
 	var keys := ["hazard_shapes","hud_layout","ghost","radio"]
-	var labels := ["Hazard shapes     "+("On" if hazard_shapes else "Off"),"HUD layout     "+HUD_LAYOUTS[hud_layout],
-		"Personal best ghost     "+("On" if ghost_enabled else "Off"),"Pilot radio     "+("On" if radio_enabled else "Off")]
+	var labels := ["Hazard shapes","HUD layout","Personal best ghost","Pilot radio"]
+	var values := ["On" if hazard_shapes else "Off",HUD_LAYOUTS[hud_layout],"On" if ghost_enabled else "Off",
+		"On" if radio_enabled else "Off"]
 	for i in keys.size():
-		button(labels[i],Vector2(535,161+52*i),524,toggle_presentation.bind(keys[i],i))
+		button(localized(labels[i])+"     "+localized(values[i]),
+			Vector2(535,161+52*i),524,toggle_presentation.bind(keys[i],i))
+	setup_spatial_menu()
 
 func toggle_presentation(key: String, index: int):
 	match key:
@@ -994,12 +1127,13 @@ func draw_menu_background(opacity=.91):
 			PolishNightmare.draw_flag(scrim,Rect2(1068,596,48,30))
 		)
 
-func panel(title,subtitle):
+func panel(title,subtitle,translate_title := true) -> Label:
 	draw_menu_background()
 	caption("NIGHTWAKE   /   FLIGHT DECK",Vector2(250,93),14,ICE)
-	caption(title,Vector2(247,131),52)
+	var heading: Label = caption(title,Vector2(247,131),52,WHITE,translate_title)
 	caption(subtitle,Vector2(250,215),18,MUTED)
 	panel_y=272
+	return heading
 
 func action(s,callback):
 	button(s,Vector2(250,panel_y),650,callback,buttons.is_empty())
@@ -1034,7 +1168,8 @@ func launch_again():
 	launch(squad)
 
 func launch(count):
-	if not danger_unlocked(selected_danger): return
+	var destination := selected_destination()
+	if not danger_unlocked(destination.danger): return
 	var online_run=online.mode==online.HOST
 	if online_run and not online_can_launch():
 		online_menu.show()
@@ -1047,8 +1182,8 @@ func launch(count):
 			online_menu.show()
 			return
 		flight_network.start(run_crew)
-	run_danger=selected_danger
-	run_map=selected_map
+	run_danger=destination.danger
+	run_map=destination.map
 	run_remix=selected_remix
 	run_mode=selected_mode
 	run_bounty=selected_bounty
@@ -1058,8 +1193,6 @@ func launch(count):
 	boss_clear_seconds=-1.0
 	queued_route=0
 	lock_launch_configuration()
-	if run_mode=="Bounty Board":
-		run_map=FlightModes.BOUNTIES[run_bounty][4]
 	launch_loadouts=[]
 	encountered.clear()
 	secret_key=false
@@ -1152,6 +1285,7 @@ func launch(count):
 		q.hardpoint=weapon
 		q.modules[q.hardpoint]=1
 		q.secondary_clock=1.0+i*.3
+	assign_flight_names()
 	begin_round()
 	state="flight"
 	clear_ui()
@@ -1161,6 +1295,15 @@ func launch(count):
 	cue("select")
 	save_flight()
 	flight_network.sync_phase()
+
+func assign_flight_names():
+	if online.running:
+		pilots[0].display_name=online.pilot_name
+		for i in range(1,pilots.size()):
+			pilots[i].display_name=online.member(online.flight_peers[i]).get("name","")
+	else:
+		for i in pilots.size():
+			pilots[i].display_name=pilots[i].get("display_name",local_pilot_names[i])
 
 func online_checkpoint():
 	if online.mode!=online.HOST or not online.has_partner(): return {}
@@ -1195,6 +1338,7 @@ func restore_flight(checkpoint):
 		assign_local_pads(checkpoint.squad)
 	FlightSave.restore(self,checkpoint)
 	if not crew.is_empty(): assign_online_pad(0)
+	assign_flight_names()
 	dock_view=-1
 	archive.start_flight(true)
 	for number in run_transmissions: archive.collect_transmission(number)
@@ -1265,9 +1409,7 @@ func show_pause():
 		action("Reset practice targets",reset_training_targets.bind(true))
 		action("Return to hangar",hangar)
 		return
-	if online.mode==online.GUEST:
-		action("Leave online session",online_menu.back)
-	else:
+	if online.mode!=online.GUEST:
 		action("End this run",confirm_end_run.bind(show_pause))
 		if endless_started: action("Cash out",finish.bind(true))
 
@@ -1302,12 +1444,24 @@ func _input(event):
 	if event is InputEventJoypadMotion:
 		if event.axis==JOY_AXIS_LEFT_Y or event.axis==JOY_AXIS_LEFT_X: navigate_menu_stick(event)
 		return
+	if state=="crew" and event is InputEventKey and event.keycode!=KEY_F11:
+		var field := get_viewport().gui_get_focus_owner() as LineEdit
+		if field != null:
+			if event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+				finish_crew_name(field)
+				get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and at_dock() and handle_dock_key(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and not pilot_menu_buttons.is_empty() and handle_pilot_menu_key(event):
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventKey and not spatial_menu.is_empty() and MENU_ARROWS.has(event.keycode):
+		if not (get_viewport().gui_get_focus_owner() is LineEdit):
+			if event.pressed: navigate_spatial_menu(MENU_ARROWS[event.keycode])
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_F11:
 			toggle_fullscreen()
@@ -1383,6 +1537,7 @@ func _input(event):
 		else:
 			var focused=get_viewport().gui_get_focus_owner()
 			if focused in buttons and not focused.disabled: focused.pressed.emit()
+			elif focused is LineEdit and focused in spatial_menu: focused.text_submitted.emit(focused.text)
 	elif at_dock() and control in [JOY_BUTTON_X,JOY_BUTTON_Y,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
 		get_viewport().set_input_as_handled()
 		if not event.pressed: return
@@ -1392,10 +1547,11 @@ func _input(event):
 			JOY_BUTTON_Y: dock_shortcut(pilot,"reroll")
 			JOY_BUTTON_DPAD_LEFT: navigate_dock(pilot,Vector2.LEFT)
 			JOY_BUTTON_DPAD_RIGHT: navigate_dock(pilot,Vector2.RIGHT)
-	elif state!="flight" and control in [JOY_BUTTON_DPAD_UP,JOY_BUTTON_DPAD_DOWN]:
+	elif state!="flight" and MENU_DPAD.has(control) and (
+		not spatial_menu.is_empty() or control in [JOY_BUTTON_DPAD_UP,JOY_BUTTON_DPAD_DOWN]):
 		get_viewport().set_input_as_handled()
 		if event.pressed:
-			move_menu(1 if control==JOY_BUTTON_DPAD_DOWN else -1,event.device)
+			move_menu(MENU_DPAD[control],event.device)
 
 func at_dock() -> bool:
 	return state in ["shop","upgrade"]
@@ -1642,7 +1798,7 @@ func dash(i):
 		break
 	var decoy_rank: int = q.modules.get("Afterimage Decoy",0)
 	if decoy_rank>0: q.decoy={"p":q.p,"a":q.a,"left":1.25+.38*decoy_rank}
-	q.shield=maxf(q.shield,maxf(.12,.38+q.get("dash_shield",0.0)+gear_modifier(q,"dash_shield")))
+	q.shield=maxf(q.shield,.38+q.get("dash_shield",0.0))
 	q.cool=dash_interval(q)
 	record_tandem_dash(q,i)
 	burst(q.p,q.color,8)
@@ -1723,16 +1879,55 @@ func navigate_menu_stick(event):
 		menu_stick_held[event.device]=held|axis
 		if state!="flight" and menu_pad_allowed(event.device):
 			var step=signf(event.axis_value)
-			if vertical: move_menu(int(step),event.device)
-			elif at_dock(): navigate_dock(dock_input_pilot(event.device),Vector2(step,0))
+			move_menu(Vector2(0,step) if vertical else Vector2(step,0),event.device)
 
-func move_menu(step,device):
+func move_menu(direction_key: Vector2, device: int):
 	if at_dock():
-		navigate_dock(dock_input_pilot(device),Vector2(0,step))
-	elif pilot_menu_buttons.is_empty():
-		focus_menu(step)
-	else:
-		select_pilot_row(pilot_pads.find(device),step)
+		navigate_dock(dock_input_pilot(device),direction_key)
+	elif not spatial_menu.is_empty():
+		navigate_spatial_menu(direction_key)
+	elif direction_key.y!=0:
+		var step := int(direction_key.y)
+		if pilot_menu_buttons.is_empty(): focus_menu(step)
+		else: select_pilot_row(pilot_pads.find(device),step)
+
+func setup_spatial_menu(extra_controls: Array[Control] = []):
+	spatial_menu.assign(buttons)
+	spatial_menu.append_array(extra_controls)
+	spatial_menu.sort_custom(func(a: Control,b: Control):
+		return a.position.x<b.position.x if absf(a.position.y-b.position.y)<1.0 else a.position.y<b.position.y)
+	var enabled := spatial_menu.filter(menu_control_available)
+	for i in enabled.size():
+		enabled[i].focus_previous=enabled[posmod(i-1,enabled.size())].get_path()
+		enabled[i].focus_next=enabled[(i+1)%enabled.size()].get_path()
+
+func menu_control_available(control: Control) -> bool:
+	return control.focus_mode!=Control.FOCUS_NONE and (not control is Button or not control.disabled)
+
+func navigate_spatial_menu(direction_key: Vector2):
+	var enabled := spatial_menu.filter(menu_control_available)
+	if enabled.is_empty(): return
+	var selected := get_viewport().gui_get_focus_owner()
+	if selected not in enabled:
+		enabled[0].grab_focus()
+		return
+	var best_control: Control = selected
+	var best_distance := INF
+	for control in enabled:
+		var delta: Vector2 = control.position-selected.position
+		var step := delta.dot(direction_key)
+		if step<12.0: continue
+		var distance := step+absf(delta.cross(direction_key))*2.0
+		if distance<best_distance:
+			best_distance=distance
+			best_control=control
+	best_control.grab_focus()
+
+func focus_menu_control(key: String, value):
+	for control in buttons:
+		if control.has_meta(key) and control.get_meta(key)==value:
+			control.grab_focus()
+			return
 
 func focus_menu(axis):
 	var current=buttons.find(get_viewport().gui_get_focus_owner())
@@ -1781,7 +1976,7 @@ func advance(dt):
 	var repair_drop_at=round_started_at+REPAIR_DROP_TIME
 	if age-dt<repair_drop_at and age>=repair_drop_at and (active_round<=survival_waves() or endless_started):
 		var repair_offset := Vector2(-236 if active_round%2==1 else 236,-98 if (active_round-1)%4<2 else 128)
-		var site := (crew_center()+repair_offset).clamp(ARENA_MIN+Vector2.ONE*24,ARENA_MAX-Vector2.ONE*24)
+		var site := safe_flight_site(crew_center(),repair_offset,24.0)
 		salvage.append({"p":site,"repair":true,"used":false})
 	chain_left=maxf(0,chain_left-dt)
 	if chain_left<=0: chain=0
@@ -1874,9 +2069,12 @@ func advance(dt):
 		f.v*=maxf(0,1-dt*2)
 		f.life-=dt
 	dust=dust.filter(func(f):return f.life>0)
-	if won and run_mode=="Endless Wake" and not endless_started and nearest(Vector2.ZERO,pilots)!=null:
+	var crew_down := not pilots.any(func(pilot): return pilot.hp>0)
+	if crew_down and not won and weapon_traces.any(func(trace): return trace.get("fog_blast",false)):
+		return
+	if won and run_mode=="Endless Wake" and not endless_started and not crew_down:
 		start_endless()
-	elif won or nearest(Vector2.ZERO,pilots)==null:
+	elif won or crew_down:
 		finish(won)
 	elif run_mode=="Boss Circuit" and swarm.is_empty():
 		circuit_step+=1
@@ -2029,7 +2227,7 @@ func move_pilot(i,dt):
 			q.drift_turning=absf(turn)>.56
 			q.a=lerp_angle(q.a,v.angle(),minf(1,dt*(7 if has_latch else 10 if flying_with_cargo else 20)))
 	var drift := StageLayout.wind(stage_sites,q.p,age)
-	var speed: float = q.speed*pow(.94,q.cargo.get("Ballast plate",0))*pow(1.12,q.cargo.get("Slip fins",0))*gear_modifier(q,"move_speed",1.0)
+	var speed: float = q.speed*pow(1.12,q.cargo.get("Slip fins",0))
 	var intended: Vector2 = q.p+(v*speed+drift)*dt
 	if flying_with_cargo:
 		intended=q.p+(intended-q.p)*.66
@@ -2038,6 +2236,7 @@ func move_pilot(i,dt):
 	q.p=stage_slide(q.p,intended,11.0).clamp(ARENA_MIN,ARENA_MAX)
 	q.shield-=dt
 	apply_stage_contact(q,dt,true)
+	if q.hp>0: update_edge_fog(q,dt)
 	if q.hp<=0: return
 	q.boost-=dt
 	q.cool=maxf(0,q.cool-dt)
@@ -2075,7 +2274,7 @@ func move_pilot(i,dt):
 			aim=aim.rotated(sin(age*6+i)*.26)
 	var base=aim.angle()
 	var drift_rank: int = q.modules.get("Drift Shot",0) if q.get("drift_left",0.0)>0 else 0
-	var power: float = q.power*gear_modifier(q,"rail_damage",1.0)
+	var power: float = q.power
 	if q.hp<=q.maxhp*.5: power*=1.0+gear_modifier(q,"low_hull_damage")
 	for j in q.spread:
 		var angle=base+(j-(q.spread-1)*.5)*.11
@@ -2091,10 +2290,10 @@ func move_pilot(i,dt):
 	cue("laser",-20,1.0+i*.13)
 
 func rail_interval(q: Dictionary) -> float:
-	return maxf(.1,q.rate*pow(1.10,q.cargo.get("Glass lens",0))*gear_modifier(q,"rail_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q)))
+	return maxf(.1,q.rate*gear_modifier(q,"rail_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q)))
 
 func secondary_interval(q: Dictionary, base: float) -> float:
-	return base*gear_modifier(q,"secondary_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q))
+	return base*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q))
 
 func fire_secondary(q,dt):
 	q.secondary_clock-=dt
@@ -2326,7 +2525,7 @@ func spawn_ore_deposit():
 	if pilot==null: return
 	var offset=Vector2.from_angle(rng.randf_range(-PI/3,PI/3))*rng.randf_range(180,230)
 	if pilot.p.x>ARENA_SIZE.x*.5: offset.x=-offset.x
-	var p=(pilot.p+offset).clamp(Vector2(48,100),ARENA_SIZE-Vector2(48,48))
+	var p := safe_flight_site(pilot.p,offset,ORE_RADIUS+16)
 	ore_deposits.append({"p":p,"r":ORE_RADIUS,"hp":ORE_HULL,"maxhp":ORE_HULL,"flash":0.0,"cut":[0.0,0.0,0.0,0.0]})
 
 func update_ore_deposits(dt):
@@ -2375,7 +2574,7 @@ func warden_hull():
 	for q in pilots:
 		var rate := rail_interval(q)
 		var critical=1+minf(1,.15*q.cargo.get("Static spool",0))
-		output+=q.power*gear_modifier(q,"rail_damage",1.0)/rate*critical*(1+maxi(0,q.spread-1)*.6)+q.blade/.4
+		output+=q.power/rate*critical*(1+maxi(0,q.spread-1)*.6)+q.blade/.4
 	return int(465*squad+minf(1335*squad,output*18))
 
 func warden_max_hull():
@@ -2600,10 +2799,25 @@ func bolt(e,angle,speed,gold):
 func enemy_source(enemy: Dictionary) -> String:
 	return Encounters.ENEMIES.get(enemy.kind,[str(enemy.kind).capitalize()])[0]
 
-func damage(q,impact=1.0,source := "Impact",icon := "•"):
-	if q.shield>0 or q.hp<=0 or run_mode=="Test Range": return
+func update_edge_fog(pilot: Dictionary, dt: float):
+	if BATTLEFIELD.has_point(pilot.p):
+		pilot.fog_left=0.0
+		return
+	var time_left: float = pilot.get("fog_left",0.0)
+	pilot.fog_left=maxf(0.0,(time_left if time_left>0.0 else EDGE_FOG_GRACE)-dt)
+	if pilot.fog_left>.000001: return
+	pilot.fog_left=0.0
+	damage(pilot,1.0,"Boundary fog","!",true)
+	weapon_traces.append({"p":pilot.p,"life":EDGE_FOG_BLAST_TIME,"color":GOLD,"fog_blast":true})
+	burst(pilot.p,GOLD,28)
+	shake=8.0
+	cue("break",-8,.64)
+
+func damage(q,impact=1.0,source := "Impact",icon := "•",fatal := false):
+	if q.hp<=0 or (not fatal and (q.shield>0 or run_mode=="Test Range")): return
 	var previous: float = q.hp
-	q.hp=maxf(0.0,q.hp-DANGERS[run_danger][5]*impact)
+	q.hp=0.0 if fatal else maxf(0.0,q.hp-DANGERS[run_danger][5]*impact)
+	if q.hp<=0: q.fog_left=0.0
 	if q.rig=="Anvil": q.mastery=q.get("mastery",0)+1
 	var causes: Dictionary = q.get("damage_sources",{})
 	causes[source]=causes.get(source,0)+1
@@ -2755,6 +2969,12 @@ func spray_shards(origin: Vector2, heading: Vector2, power: float, destination: 
 	for spread in [-.42,-.19,0.0,.19,.42]:
 		var velocity := heading.rotated(spread)*430
 		destination.append({"p":origin,"v":velocity,"left":.33,"color":ICE,"power":power,"pierce":0,"hit":[]})
+
+func safe_flight_site(center: Vector2, offset: Vector2, margin: float) -> Vector2:
+	var bounds := BATTLEFIELD.grow(-margin)
+	var origin := center.clamp(bounds.position,bounds.end)
+	var destination := (origin+offset).clamp(bounds.position,bounds.end)
+	return stage_slide(origin,destination,margin).clamp(bounds.position,bounds.end)
 
 func stage_slide(origin: Vector2, destination: Vector2, padding: float) -> Vector2:
 	var point := destination
@@ -2971,7 +3191,7 @@ func collect(dt) -> bool:
 				pilot.fraction%=divisor
 			g.used=true
 			cue("gem",-19)
-		elif d<maxf(16,q.pull-8*q.cargo.get("Slip fins",0)+gear_modifier(q,"pickup_range")):
+		elif d<maxf(16,q.pull):
 			g.p=g.p.move_toward(q.p,300*dt)
 	salvage=salvage.filter(func(g):return not g.used)
 	return pulsed
@@ -3112,8 +3332,9 @@ func start_exchange():
 func leave_exchange(pilot=0):
 	dock[pilot].ready=true
 	if dock.all(func(entry): return entry.ready):
-		resume()
 		if next_dock<=boss_start_time(): announce("WAVE %02d   /   Weapons online"%planned_round())
+		begin_round()
+		resume()
 	else: show_shop()
 
 func has_future_exchange() -> bool:
@@ -3205,8 +3426,8 @@ func dock_button(label,p,width,action_name,pilot,item="",primary=false) -> Butto
 
 func draw_dock():
 	var shopping=state=="shop"
-	dock_map=run_map
-	if shopping and run_mode=="Route Map" and planned_round()<=survival_waves(): dock_map=route_options(planned_round())[queued_route]
+	var next_round := planned_round()
+	dock_map=stage_for_round(next_round) if shopping else run_map
 	var title="Salvage exchange" if shopping else localized("Level %02d")%level
 	var subtitle=localized("Wave %d cleared  /  +%d scrap each")%[maxi(1,planned_round()-1),WAVE_SCRAP] if shopping else "Choose one free module. You can reroll once per level."
 	if shopping and contract.get("awarded",false):
@@ -3223,7 +3444,15 @@ func draw_dock():
 	draw_menu_background(.68)
 	caption(title,Vector2(left,40),46)
 	caption(subtitle,Vector2(left,109),18,MUTED)
-	if shopping: caption("NEXT STAGE  ·  "+localized(dock_map),Vector2(820,117),13,ICE)
+	if shopping:
+		var destination := localized("Next: Wave %d  /  %s")%[next_round,localized(dock_map)]
+		if not endless_started and next_round>survival_waves():
+			destination=localized("Next: Warden  /  %s")%localized(dock_map)
+		if run_mode=="Route Map" and next_round>1 and next_round<=survival_waves():
+			destination+="  /  "+localized("Salvage route" if queued_route==1 else "Relay route")
+		var preview: Label = caption(destination,Vector2(left,133),13,ICE,false)
+		preview.size.x=1040 if squad>1 else 650
+		preview.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	var visible_pilots: Array = range(squad)
 	if squad>2:
 		var wingmates: Array = visible_pilots.filter(func(slot): return slot!=online_pilot)
@@ -3231,7 +3460,8 @@ func draw_dock():
 		for j in wingmates.size():
 			var slot: int = wingmates[j]
 			var status := " ✓" if dock[slot].ready else ""
-			button("P%d%s"%[slot+1,status],Vector2(838+j*86,56),78,view_dock_pilot.bind(slot),slot==dock_view)
+			var tab: Button = button("P%d%s"%[slot+1,status],Vector2(838+j*86,56),78,view_dock_pilot.bind(slot),slot==dock_view)
+			tab.tooltip_text=pilot_display_name(slot)
 		visible_pilots=[online_pilot,dock_view]
 	for column in visible_pilots.size():
 		var i: int = visible_pilots[column]
@@ -3248,24 +3478,30 @@ func draw_dock():
 		card.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		card.add_theme_stylebox_override("panel",box(INK,tint.darkened(.6)))
 		ui.add_child(card)
-		var pilot_name="Pilot %d  /  %s"%[i+1,localized(q.rig)]
+		var contract_action: bool = shopping and i==0 and planned_round() in [13,14] and run_mode!="Route Map"
+		var route_action: bool = shopping and i==0 and run_mode=="Route Map" and next_round>1
+		var cash_action: bool = shopping and i==0 and endless_started
+		var pilot_name="%s  /  %s"%[pilot_display_name(i),localized(q.rig)]
 		if online.running and i==online_pilot: pilot_name+=localized("  /  You")
-		caption(pilot_name,Vector2(x+16,168),23,tint)
-		if shopping and i==0 and planned_round() in [13,14] and run_mode!="Route Map":
+		var heading: Label = caption(pilot_name,Vector2(x+16,168),23,tint,false)
+		heading.clip_text=true
+		heading.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		heading.size.x=width-(236 if contract_action or route_action or cash_action else 32)
+		heading.tooltip_text=pilot_name
+		if contract_action:
 			var offer_text := "Contract: Rescue pods" if contract_pick=="evac" else "Contract: Escort tug"
 			if planned_round()==14: offer_text="Last Call accepted" if last_call else "Last Call available"
 			var choice := dock_button(offer_text,Vector2(x+width-214,163),198,"contract",i)
 			choice.disabled=inactive
 			choice.add_theme_font_size_override("font_size",14)
 			choice.tooltip_text="Toggle the next flight contract. The tug pays scrap and the pods earn a module reroll." if planned_round()==13 else "Agree to 10 more seconds next wave to earn a rare Exchange offer."
-		if shopping and i==0 and run_mode=="Route Map" and planned_round()<=survival_waves():
-			var routes := route_options(planned_round())
-			var route_label := ("Salvage / " if queued_route==1 else "Relay / ")+str(routes[queued_route])
+		if route_action:
+			var route_label := localized("Change route")
 			var change_route := dock_button(route_label,Vector2(x+width-214,163),198,"route",i)
 			change_route.disabled=inactive
 			change_route.add_theme_font_size_override("font_size",14)
-			change_route.tooltip_text="Toggle between an extra ore deposit and a relay contract in the next stage."
-		if shopping and i==0 and endless_started:
+			change_route.tooltip_text=localized("Toggle between an extra ore deposit and a relay contract in the next stage." if next_round<=survival_waves() else "Change the stage for the Warden fight.")
+		if cash_action:
 			var bank := dock_button("Cash out",Vector2(x+width-214,163),198,"cash",i)
 			bank.disabled=inactive
 		var service: String = entry.get("service","")
@@ -3286,6 +3522,8 @@ func draw_dock():
 			status.size.x=width-(144 if shopping else 32)
 			status.tooltip_text=message
 		var items=[] if not service.is_empty() else (entry.stock if shopping else entry.choices)
+		if shopping and service.is_empty() and items.is_empty():
+			caption("No offers on this shelf.",Vector2(x+17,278),17,MUTED)
 		for row in items.size():
 			var key=items[row]
 			var price=price_for(key,i) if shopping else 0
@@ -3301,20 +3539,25 @@ func draw_dock():
 			var description: String
 			var tooltip: String
 			if shopping:
-				var item: Array = GOODS[key]
-				var tradeoff := Catalog.tradeoff(key,item)
-				description=item_benefits(key,tradeoff,true)
+				var extras := Catalog.extras(key)
+				description=item_benefits(key,extras,true)
 				tooltip=item_description(key,i)
 				offer.size.y=32
-				var drawback := localized(tradeoff[1]) if not tradeoff.is_empty() else ""
+				var notes: Array[String] = []
+				if not extras.is_empty() and not extras[1].is_empty(): notes.append(localized(extras[1]))
 				if key==entry.get("discount_item",""):
-					drawback=localized("Last Hull Discount")+"  /  "+drawback
+					notes.push_front(localized("Last Hull Discount"))
 					tooltip=localized("Last Hull Discount")+"\n"+tooltip
-				var cost=caption(drawback,Vector2(x+17,y+48),13,ROSE,false)
-				cost.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-				cost.size.x=width-34
-				cost.tooltip_text=tooltip
-				cost.mouse_filter=Control.MOUSE_FILTER_PASS
+				if not inactive and q.wallet<price:
+					var shortfall := localized("Need %d more scrap")%(price-int(q.wallet))
+					notes.push_front(shortfall)
+					tooltip+="\n"+shortfall
+				if not notes.is_empty():
+					var cost=caption("  /  ".join(notes),Vector2(x+17,y+48),13,ROSE,false)
+					cost.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+					cost.size.x=width-34
+					cost.tooltip_text=tooltip
+					cost.mouse_filter=Control.MOUSE_FILTER_PASS
 			else:
 				description=localized("Rank %d/3  /  %s")%[q.modules.get(key,0)+1,localized(MODULES[key])]
 				tooltip=description
@@ -3337,10 +3580,18 @@ func draw_dock():
 			var footer_width=(width-48)/3.0
 			var roll=dock_button(localized("Reroll · %d scrap")%entry.cost,Vector2(x+16,527),footer_width,"reroll",i)
 			roll.disabled=inactive or not can_reroll(i)
+			if locked_items.size()>=DOCK_OFFER_LIMIT: roll.tooltip_text=localized("Unlock an offer to reroll stock.")
+			elif q.wallet<entry.cost: roll.tooltip_text=localized("Need %d more scrap")%(int(entry.cost)-int(q.wallet))
 			var patch=dock_button(localized("Patch · %d scrap")%DOCK_REPAIR_COST,Vector2(x+24+footer_width,527),footer_width,"repair",i)
 			patch.disabled=inactive or not can_patch_hull(i)
-			patch.tooltip_text=localized("Restore up to %s hull.") % String.num(repair_strength(q,DOCK_REPAIR_HULL),2)
-			var ready_text="Ready up" if squad>1 else ("Face the Warden" if next_dock>boss_start_time() else "Launch next wave")
+			if q.hp<=0: patch.tooltip_text=localized("A wingmate can revive this pilot in flight.")
+			elif q.hp>=q.maxhp: patch.tooltip_text=localized("Hull already full.")
+			elif q.wallet<DOCK_REPAIR_COST: patch.tooltip_text=localized("Need %d more scrap")%(DOCK_REPAIR_COST-int(q.wallet))
+			else:
+				var repair := String.num(minf(q.maxhp-q.hp,repair_strength(q,DOCK_REPAIR_HULL)),2)
+				patch.tooltip_text=localized("Restore %s hull.")%(repair.replace(".",",") if polish_nightmare else repair)
+			var ready_text := "Ready up" if squad>1 else "Launch next wave"
+			if squad==1 and not endless_started and next_round>survival_waves(): ready_text="Face the Warden"
 			var launch_button=dock_button("Ready" if entry.ready else ready_text,Vector2(x+32+2*footer_width,527),footer_width,"leave",i,"",true)
 			launch_button.disabled=inactive
 			for control in [roll,patch,launch_button]: control.add_theme_font_size_override("font_size",15)
@@ -3362,18 +3613,18 @@ func draw_dock():
 	if local_coop:
 		controls="P1 F / R   ·   P2 , / .   ·   Pad X / Y   —   Lock / Reroll" if shopping else "P1 R   ·   P2 .   ·   Pad Y   —   Reroll"
 	caption(controls,Vector2(left,596),14,MUTED)
-	if online.running:
-		if online.mode==online.GUEST:
-			button("Leave online session",Vector2(766,588),280,online_menu.back)
-		else:
-			button("End this run",Vector2(766,588),280,confirm_end_run.bind(draw_dock))
+	if online.running and online.mode!=online.GUEST:
+		button("End this run",Vector2(766,588),280,confirm_end_run.bind(draw_dock))
 	if local_coop:
 		activate_pilot_menu(dock_cursor)
 		for i in squad:
 			for b in pilot_menu_buttons[i]:
 				b.button_down.connect(select_dock_button.bind(i,b))
 		return
+	for b in buttons:
+		if b.disabled: b.focus_mode=Control.FOCUS_NONE
 	var enabled=buttons.filter(func(b): return not b.disabled)
+	if enabled.is_empty(): return
 	enabled.sort_custom(func(a,b): return a.position.x<b.position.x if a.position.y==b.position.y else a.position.y<b.position.y)
 	var restore_focus=enabled[0]
 	for control in enabled:
@@ -3381,10 +3632,7 @@ func draw_dock():
 		if dock_action_meta.size()==3 and dock_action_meta[1] in ["buy","lock","module"]:
 			restore_focus=control
 			break
-	for b in buttons:
-		if b.disabled:
-			b.focus_mode=Control.FOCUS_NONE
-			continue
+	for b in enabled:
 		if b.position==focused_position: restore_focus=b
 	for b in enabled:
 		if not focused_action.is_empty() and b.get_meta("dock_action",[])==focused_action:
@@ -3492,7 +3740,7 @@ func buy(key,pilot=0):
 	if key==entry.get("delivery",""): entry.erase("delivery")
 	q.get("locked_items",[]).erase(key)
 	q.cargo[key]=q.cargo.get(key,0)+1
-	q.gear_modifiers=Catalog.modifiers(q.cargo,GOODS)
+	q.gear_modifiers=Catalog.modifiers(q.cargo)
 	apply_base_gear(key,pilot,1)
 	if GOODS[key].size()>2:
 		apply_item_effect(GOODS[key][2],pilot,1,"gear/"+key)
@@ -3513,7 +3761,7 @@ func trade_in(key: String, pilot: int):
 	q.wallet+=refund
 	q.cargo[key]-=1
 	if q.cargo[key]<=0: q.cargo.erase(key)
-	q.gear_modifiers=Catalog.modifiers(q.cargo,GOODS)
+	q.gear_modifiers=Catalog.modifiers(q.cargo)
 	apply_base_gear(key,pilot,-1)
 	if GOODS[key].size()>2: apply_item_effect(GOODS[key][2],pilot,-1,"gear/"+key)
 	for family in Catalog.SETS:
@@ -3622,18 +3870,18 @@ func resolve_evolutions(pilot=0):
 			dock[pilot].note+="  /  "+name_key+" fusion"
 			cue("streak",-13,1.2)
 
-func item_benefits(key: String, tradeoff: Array, compact := false) -> String:
+func item_benefits(key: String, extras: Array, compact := false) -> String:
 	var item: Array = GOODS[key]
 	var benefit := localized("+25% crystal income" if compact and item.size()>4 and item[4]=="income" else item[1])
-	if not tradeoff.is_empty() and not tradeoff[0].is_empty():
-		benefit=localized(tradeoff[0])+"  /  "+benefit
+	if not extras.is_empty() and not extras[0].is_empty():
+		benefit=localized(extras[0])+"  /  "+benefit
 	return benefit
 
 func item_description(key: String,pilot: int) -> String:
 	var item: Array = GOODS[key]
-	var tradeoff := Catalog.tradeoff(key,item)
-	var description := item_benefits(key,tradeoff)
-	if not tradeoff.is_empty(): description+="\n"+localized(tradeoff[1])
+	var extras := Catalog.extras(key)
+	var description := item_benefits(key,extras)
+	if not extras.is_empty() and not extras[1].is_empty(): description+="\n"+localized(extras[1])
 	if item.size()>3:
 		var family: String = item[3]
 		description+="\n%s %d/5"%[localized(family),set_count(family,pilot)]
@@ -3671,7 +3919,11 @@ func manifest(page=0):
 		lines.append("%dx %s  /  %s"%[cargo[key],localized(key),item_description(key,active_pilot).replace("\n","  /  ")])
 	var pages=maxi(1,int(ceil(lines.size()/6.0)))
 	page=clampi(page,0,pages-1)
-	panel(localized("P%d   /   Manifest")%(active_pilot+1),localized("%s   /   %d scrap   /   Page %d of %d")%[localized(q.track),q.wallet,page+1,pages])
+	var heading := panel(localized("%s   /   Manifest")%pilot_display_name(active_pilot,true),localized("%s   /   %d scrap   /   Page %d of %d")%[localized(q.track),q.wallet,page+1,pages],false)
+	heading.clip_text=true
+	heading.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.size.x=SIZE.x-heading.position.x-56
+	heading.tooltip_text=heading.text
 	if squad>1: action("View other pilot",switch_manifest)
 	action("Back to pause menu",back_to_pause)
 	action("Previous page",manifest.bind((page-1+pages)%pages))
@@ -3728,8 +3980,8 @@ func show_results():
 	var new_best: bool = result_view.get("new_best",false)
 	draw_menu_background(.88)
 	caption("Sector cleared" if won else "Signal lost",Vector2(53,48),58,ICE if won else WHITE)
-	var difficulty=localized("DANGER %d  /  %s")%[run_danger,localized(DANGERS[run_danger][0])]
-	caption(localized(run_map)+"     /     "+difficulty,Vector2(56,133),17,MUTED,false)
+	var difficulty := localized("NIGHTMARE") if run_danger==6 else localized("DANGER %d")%run_danger
+	caption("  /  ".join([localized(run_map),localized(run_mode),difficulty]),Vector2(56,133),17,MUTED,false)
 	menu_card(Rect2(56,184,438,220),ICE)
 	menu_card(Rect2(514,184,582,220),GOLD)
 	caption("NEW PERSONAL BEST" if new_best else "SCORE",Vector2(80,210),16,ICE)
@@ -3760,12 +4012,12 @@ func show_results():
 		button("Return to lobby",Vector2(352,544),280,flight_network.to_lobby)
 	else:
 		caption("The host can launch again or return to the lobby.",Vector2(56,504),16,MUTED)
-		button("Leave online session",Vector2(56,544),280,online_menu.back)
 	if supported_share(): button("Copy flight code",Vector2(647,544),215,share_flight)
 	if not won and not archive.result_record.is_empty():
 		button("Damage report",Vector2(647,595),215,archive.damage_report.bind(archive.result_record,show_results))
 	if archive.recent.size()>1:
 		button("Save and watch replay",Vector2(875,544),221,save_result_replay)
+	setup_spatial_menu()
 
 func save_result_replay():
 	if archive.save_clip(): archive.open_replay(0,true)

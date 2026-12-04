@@ -8,11 +8,12 @@ var host_port = ""
 var invite = ""
 var selected_friend = ""
 var selected_pilot = 0
-var connect_tab = "public"
+var connect_tab = "wifi"
 var selected_server = 0
 var join_endpoint = ""
 var join_port = str(30741)
 var directory_url = ""
+var _copying_invite = false
 
 func _init(flight, online):
 	game = flight
@@ -35,36 +36,60 @@ func _show_connect():
 	game.menu_card(Rect2(599,156,512,382),game.GOLD)
 	var connecting = session.mode == session.GUEST or session.is_searching()
 	_field("Pilot name", display_name, Vector2(56, 172), 470, 24, func(value): display_name = value, connecting)
-	_field("Host address to share", host_address, Vector2(56, 248), 338, 253, func(value): host_address = value, connecting)
-	_field("UDP port", host_port, Vector2(414, 248), 112, 5, func(value): host_port = value, connecting)
-	game.button("Host private", Vector2(56, 324), 228, _host, true).disabled = connecting
-	game.button("Host public", Vector2(296, 324), 230, _host.bind(true)).disabled = connecting
-	game.caption("Internet hosts may need to forward the UDP port.", Vector2(56, 369), 15, game.MUTED)
-	var invite_input = _field("Invite code", invite, Vector2(56, 395), 470, 340, func(value): invite = value, connecting)
+	if connect_tab == "wifi":
+		game.button("Host Wi-Fi game", Vector2(56, 266), 470, _host_wifi, true).disabled = connecting
+		game.wrapped_caption("Players on your local network can find and join this lobby.", Vector2(56, 322), 450, 16, game.MUTED)
+		_wifi_games(connecting)
+	else:
+		_field("Host address to share", host_address, Vector2(56, 248), 338, 253, func(value): host_address = value, connecting)
+		_field("UDP port", host_port, Vector2(414, 248), 112, 5, func(value): host_port = value, connecting)
+		game.button("Host private", Vector2(56, 324), 228, _host, true).disabled = connecting
+		game.button("Host public", Vector2(296, 324), 230, _host.bind(true)).disabled = connecting
+		game.caption("Internet hosts may need to forward the UDP port.", Vector2(56, 369), 15, game.MUTED)
+	var invite_input = _field("Invite code", invite, Vector2(56, 395), 470, session.MAX_INVITE_LENGTH, func(value): invite = value, connecting)
 	if not connecting:
 		invite_input.text_submitted.connect(func(_value): _join())
 	game.button("Join by invite", Vector2(56, 476), 470, _join, true).disabled = connecting
-	var tabs := [["Public servers","public"],["Join by address","address"],["Friends","friends"]]
-	for i in tabs.size():
-		var tab: Array = tabs[i]
-		var tab_button: Button = game.button(tab[0], Vector2(615+i*160,170), 154, _open_tab.bind(tab[1]), connect_tab == tab[1])
+	var tabs := [["Wi-Fi", "wifi", 82], ["Public servers", "public", 164], ["By address", "address", 124], ["Friends", "friends", 92]]
+	var tab_x := 615
+	for tab in tabs:
+		var tab_button: Button = game.button(tab[0], Vector2(tab_x, 170), tab[2], _open_tab.bind(tab[1]), connect_tab == tab[1])
 		tab_button.add_theme_font_size_override("font_size", 15)
 		tab_button.disabled = connecting
+		tab_x += int(tab[2]) + 6
 	match connect_tab:
 		"public": _public_servers(connecting)
 		"address": _join_by_address(connecting)
 		"friends": _friends(connecting)
-	game.button("Cancel connection" if connecting else "Return to hangar", Vector2(56, 580), 280, back)
+	var back_button: Button = game.button("Cancel connection" if connecting else "Return to hangar", Vector2(56, 580), 280, back)
+	if connecting:
+		back_button.grab_focus()
 	_status()
 
 func _open_tab(tab: String):
 	connect_tab = tab
+	selected_server = 0
 	show()
+
+func _wifi_games(connecting: bool):
+	game.caption("Connect both PCs to the same Wi-Fi network.", Vector2(615, 230), 16, game.MUTED)
+	_server_list(session.wifi_rooms, Vector2(615, 269), Vector2(480, 149), connecting, true)
+	game.button("Find Wi-Fi games", Vector2(615, 454), 230, _search.bind(false, true), true).disabled = connecting
+	var join_button: Button = game.button("Join selected game", Vector2(863, 454), 232, _join_public.bind(true), true)
+	join_button.disabled = connecting or session.wifi_rooms.is_empty()
+	if not join_button.disabled:
+		join_button.grab_focus()
 
 func _public_servers(connecting: bool):
 	_field("Public directory URL (blank for LAN)", directory_url, Vector2(615,222), 480, 253, func(value): directory_url = value, connecting)
-	var list := _list(Vector2(615,293), Vector2(480,126), connecting)
-	for room in session.directory.rooms:
+	_server_list(session.directory.rooms, Vector2(615,293), Vector2(480,126), connecting)
+	game.button("Refresh servers", Vector2(615, 430), 230, _search.bind(false)).disabled = connecting
+	game.button("Quick join", Vector2(863, 430), 232, _search.bind(true), true).disabled = connecting
+	game.button("Join selected server", Vector2(615, 481), 480, _join_public).disabled = connecting or session.directory.rooms.is_empty()
+
+func _server_list(rooms: Array, position: Vector2, size: Vector2, connecting: bool, wifi := false):
+	var list := _list(position, size, connecting)
+	for room in rooms:
 		list.add_item("%s   /   %d/%d" % [room.name, room.pilots, session.MAX_PILOTS])
 		list.set_item_tooltip(list.item_count-1, _endpoint_label(room.address,room.port))
 	if list.item_count > 0:
@@ -73,13 +98,10 @@ func _public_servers(connecting: bool):
 		list.item_selected.connect(func(index): selected_server = index)
 		list.item_activated.connect(func(index):
 			selected_server = index
-			if not connecting: _join_public())
+			if not connecting: _join_public(wifi))
 	else:
-		list.add_item(game.localized("Refresh to find open lobbies."))
+		list.add_item(game.localized("Wi-Fi games will appear here." if wifi else "Refresh to find open lobbies."))
 		list.set_item_disabled(0,true)
-	game.button("Refresh servers", Vector2(615, 430), 230, _search.bind(false)).disabled = connecting
-	game.button("Quick join", Vector2(863, 430), 232, _search.bind(true), true).disabled = connecting
-	game.button("Join selected server", Vector2(615, 481), 480, _join_public).disabled = connecting or session.directory.rooms.is_empty()
 
 func _join_by_address(connecting: bool):
 	_field("Server IP or hostname", join_endpoint, Vector2(615,235), 345, 253, func(value): join_endpoint = value, connecting)
@@ -143,8 +165,8 @@ func _show_lobby():
 	game.caption(game.HARDPOINTS[game.hardpoints[0]], Vector2(68, 390), 15, game.MUTED)
 	if hosting:
 		game.button("Choose map and danger", Vector2(56, 449), 476, game.difficulty_screen.bind(session.guests.size()+1), true)
-		game.buttons.back().disabled = not game.online_can_launch()
 		var checkpoint = game.online_checkpoint()
+		session.set_destination(game.selected_destination(), checkpoint)
 		if not checkpoint.is_empty():
 			game.button(game.localized("Resume flight  /  %s") % game.localized(checkpoint.run_map), Vector2(56, 496), 476, game.restore_flight.bind(checkpoint), true)
 			game.buttons.back().disabled = not game.online_can_launch()
@@ -189,13 +211,24 @@ func _partner(hosting: bool):
 		else:
 			game.button("Send friend request",Vector2(615,379),280,session.request_friend.bind(selected_pilot))
 	if hosting:
-		game.button("Copy invite code",Vector2(615,427),280,_copy_invite)
-		_single_line(game.localized("Sharing %s  /  UDP %d") % [session.address,session.port],Vector2(615,472),480,15,game.MUTED)
+		game.button("Copy invite code",Vector2(615,427),228,_copy_invite).disabled = _copying_invite
+		game.button("Copy direct invite",Vector2(855,427),240,_copy_direct_invite)
+		_single_line(game.localized("Sharing %s  /  UDP %d") % [session.host_endpoint,session.host_game_port],Vector2(615,472),480,15,game.MUTED)
 		var visibility := "Private lobby"
-		if session.public_lobby:
+		if session.wifi_lobby:
+			visibility = "Visible to Wi-Fi players" if session.lan_available else "Wi-Fi discovery unavailable"
+		elif session.public_lobby:
 			visibility = "Public on the local network" if session.lan_available else "Public by address"
 			if not session.directory.status.is_empty(): visibility = session.directory.status
 		_single_line(visibility,Vector2(615,500),480,15,game.GOLD)
+	elif not session.roster.is_empty():
+		var plan: Dictionary = session.roster[0].get("destination", {})
+		if not plan.is_empty():
+			_single_line(game.localized("Planned stage  /  %s") % game.localized(plan.map), Vector2(615,427),480,18,game.ICE,false)
+			_single_line(game.localized("Danger %d  /  %s") % [plan.danger,game.localized(plan.mode)], Vector2(615,456),480,15,game.MUTED,false)
+			if plan.has("resume"):
+				var saved: String = game.localized("Saved flight  /  %s  /  Danger %d") % [game.localized(plan.resume.map), plan.resume.danger]
+				_single_line(saved,Vector2(615,489),480,15,game.GOLD,false)
 
 func _select_pilot(id: int):
 	selected_pilot = id
@@ -253,6 +286,10 @@ func _host(listed := false):
 	_save_draft()
 	session.host(host_address.strip_edges(), host_port.to_int(), listed)
 
+func _host_wifi():
+	_save_draft()
+	session.host_wifi()
+
 func _join():
 	_save_draft()
 	session.join_invite(invite)
@@ -261,15 +298,17 @@ func _join_direct():
 	_save_draft()
 	session.join_address(join_endpoint.strip_edges(),join_port.to_int() if join_port.is_valid_int() else 0)
 
-func _search(random: bool):
+func _search(random: bool, wifi := false):
 	_save_draft()
-	session.find_public(random)
+	selected_server = 0
+	session.find_public(random, wifi)
 
-func _join_public():
-	if selected_server < 0 or selected_server >= session.directory.rooms.size():
+func _join_public(wifi := false):
+	var rooms: Array = session.wifi_rooms if wifi else session.directory.rooms
+	if selected_server < 0 or selected_server >= rooms.size():
 		return
 	_save_draft()
-	var room: Dictionary = session.directory.rooms[selected_server]
+	var room: Dictionary = rooms[selected_server]
 	session.join_address(room.address,room.port)
 
 func _join_saved():
@@ -281,8 +320,26 @@ func _remove_saved():
 	session.remove_friend(selected_friend)
 
 func _copy_invite():
+	if _copying_invite:
+		return
+	_copying_invite = true
+	var direct: String = session.invite_code()
+	session.note = game.localized("Preparing invite code…")
+	show()
+	var code: String = await session.share_short_invite()
+	_copying_invite = false
+	if game.state != "online_lobby" or direct != session.invite_code():
+		return
+	if code.is_empty():
+		_copy_direct_invite()
+		return
+	DisplayServer.clipboard_set(code)
+	session.note = game.localized("Invite code %s copied.") % code
+	show()
+
+func _copy_direct_invite():
 	DisplayServer.clipboard_set(session.invite_code())
-	session.note = "Invite copied. Send it to your wingmate."
+	session.note = game.localized("Direct invite copied. Send it to your wingmate.")
 	show()
 
 func _ready_up():

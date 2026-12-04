@@ -10,7 +10,7 @@ const HUD_FIELDS = ["age", "score", "xp", "level", "chain", "chain_left", "boss_
 const StageLayout = preload("res://scripts/stage_layout.gd")
 const DRAW_FIELDS = {
 	"pilots": ["p", "a", "hp", "maxhp", "wallet", "cool", "boost", "shield", "revive", "reach", "blade", "rig", "color",
-		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail"],
+		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail", "fog_left"],
 	"swarm": ["p", "face", "kind", "r", "flash", "warn", "phase", "pattern", "aim", "hp", "maxhp", "shift", "charge_to", "bounty",
 		"remix", "birth", "encounter", "jumps", "open_after", "sweep", "sweep_angle", "sweep_active", "vents", "hot", "turn_soon", "ping"],
 	"rounds": ["p", "v", "color"],
@@ -21,7 +21,7 @@ const DRAW_FIELDS = {
 	"rift_mines": ["p", "arm"],
 	"return_blades": ["p", "color"],
 	"pilot_pings": ["p", "color", "life", "label", "pilot"],
-	"weapon_traces": ["p", "path", "life", "radius", "color", "width"],
+	"weapon_traces": ["p", "path", "life", "radius", "color", "width", "fog_blast"],
 	"environment_warnings": ["x", "y", "end"],
 	"ore_deposits": ["p", "hp", "maxhp", "flash"]
 }
@@ -123,7 +123,9 @@ func sync_phase():
 		for enemy in game.swarm:
 			if enemy.kind=="warden":
 				warned_wardens.append([enemy.phase,enemy.get("shift",0.0)>0,enemy.warn>0,enemy.has("charge_to"),enemy.pattern])
-		signature.append_array([game.run_map,game.run_mode,game.active_round,warned_wardens])
+		# Deliver the displayed countdown and its outcome even when combat frames drop.
+		var fog_countdowns: Array = game.pilots.map(func(pilot): return ceili(pilot.get("fog_left",0.0)))
+		signature.append_array([game.run_map,game.run_mode,game.active_round,warned_wardens,fog_countdowns])
 	if phase in ["shop", "upgrade"]:
 		dock_pilots = game.pilots.map(func(pilot): return [pilot.wallet, pilot.hp, pilot.get("locked_items", []).duplicate()])
 		signature.append_array([game.level, game.next_dock, game.dock.duplicate(true), dock_pilots, game.contract_pick, game.last_call, game.queued_route])

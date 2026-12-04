@@ -45,7 +45,13 @@ static func share_code(run_seed: int, map_name: String, danger: int, remix: int,
 static func parse_code(source: String, maps: Array, hulls: Dictionary, builds: Dictionary, weapons: Dictionary) -> Dictionary:
 	var code := source.strip_edges()
 	if not code.begins_with("NW1.") or code.length()>512: return {}
-	var values = JSON.parse_string(Marshalls.base64_to_utf8(code.substr(4)))
+	var encoded := code.substr(4)
+	if encoded.is_empty() or encoded.length()%4!=0: return {}
+	for character in encoded:
+		if character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=": return {}
+	var document := JSON.new()
+	if document.parse(Marshalls.base64_to_utf8(encoded))!=OK: return {}
+	var values = document.data
 	if not values is Array or values.size()!=5 or not values[0] is String or not values[0].is_valid_int(): return {}
 	if values[1] not in maps or not whole_number(values[2],6) or not whole_number(values[3],2): return {}
 	var loadouts = values[4]

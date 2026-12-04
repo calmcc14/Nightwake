@@ -30,6 +30,8 @@ Solo also accepts arrow keys and Enter. Controllers are assigned by connection o
 
 On the shared local co-op crew screen, each pilot has a separate selector for their hull, build, and secondary weapon. Use the assigned controller, or use W/S and Space for Pilot 1 and the arrow keys and Enter for Pilot 2. Pilot 1 can continue to difficulty or return to the hangar. The mouse can select any option.
 
+Enter an optional pilot name on the crew screen for solo or local co-op. Nightwake remembers each local pilot's name and shows it on the flight HUD, at the Exchange, and in the cargo manifest. Online flights use the names from the lobby.
+
 Flights autosave during play and when you close the game window. To pick up where you left off, reopen Nightwake and select **Resume flight** in the hangar. Starting a new flight asks before replacing the saved flight for its mode. Solo and local co-op share a slot, and hosted online co-op has a separate slot. Confirming **End this run** clears the active flight's save.
 
 ## Polish Nightmare
@@ -38,10 +40,23 @@ Launch Nightwake on April 1 in your computer’s local time to play **Polski Kos
 
 ## Online co-op and friends
 
-1. Open **Online co-op & friends** and enter your pilot name. The host chooses **Host private** for friends or **Host public** to accept anyone with the address or a public directory listing. Enter the LAN address for players on the same network. For internet play, use a reachable public address and allow inbound UDP on the game port in your firewall and router. The default is **30741**.
-2. The host can use **Copy invite code** and share the code with guests, who paste it into **Join by invite**. For a public lobby, guests can also enter its IP or hostname and port under **Join by address**, or find it under **Public servers**. All pilots need matching game versions.
-3. Each guest chooses a loadout and selects **Ready for launch**. The host chooses the map and danger when everyone is ready. On each PC, either keyboard layout works. Any pilot can pause. Each pilot makes their own choices at the Exchange.
-4. To save a friend, select a wingmate in the host's lobby and send a friend request, or send one to the host as a guest. **Join selected friend** uses the last address where you joined that pilot as host. Use a fresh invite the first time they host or after their address or port changes.
+### Same Wi-Fi network
+
+1. On each PC, open **Wi-Fi & online co-op** and stay on the **Wi-Fi** tab.
+2. One player selects **Host Wi-Fi game**. Everyone else selects **Find Wi-Fi games**, picks the host's lobby, and selects **Join selected game**.
+3. The host chooses the map, danger, and flight mode while guests outfit their ships. The lobby shows guests the host's current choices. Each guest selects **Ready for launch** when they're ready to depart.
+
+The game picks the host address and port automatically. The host can also choose **Copy invite code** to share a six-character code. Guests on the same network enter it under **Join by invite**. If discovery is unavailable, use **Copy direct invite** to share the longer code.
+
+### Internet play and saved friends
+
+For internet hosting, open **Public servers** and enter a reachable public address. Choose **Host private** to share an invite code or **Host public** to accept players by address or through the public directory. Allow inbound UDP on the game port in your firewall and router. The default port is **30741**. Guests can join with an invite, use the **By address** tab for a public lobby, or find a listing under **Public servers**. All pilots need matching game versions.
+
+Six-character internet codes require the host and guests to use the same updated lobby directory. **Copy invite code** falls back to a direct invite if the short code is unavailable. A private lobby shared by code stays out of the public list.
+
+To save a friend, select a wingmate in the host's lobby and send a friend request, or send one to the host as a guest. **Join selected friend** uses the last address where you joined that pilot as host. Use a fresh invite after their address or port changes.
+
+On each PC, either keyboard layout works. Any pilot can pause. Each pilot makes their own choices at the Exchange, where the whole crew sees the next stage and any Route Map changes the host makes. The flight HUD shows the current stage.
 
 If a guest disconnects during a flight, the host saves and returns the crew to the lobby. Once the same pilots rejoin and ready up, the host can select **Resume flight**. Pilots keep their original ships and equipment even when they reconnect in a different order.
 
@@ -70,7 +85,7 @@ Nightmare requires **ten unique Danger 5 hull and map victories**. Each hull and
 
 ### Maps
 
-Each arena is **2,304 × 1,296 world units**. The camera follows the pilot in solo and online play, and zooms to keep both pilots in view in local co-op. The minimap tracks pilots, elites, and relay sites. Dash tangentially beside a purple gravity well to sling around it and gain speed.
+Each arena is **4,608 × 2,592 world units**. The camera follows the pilot in solo and online play, and zooms to keep both pilots in view in local co-op. Obscuring fog surrounds the battlefield. Pilots have three seconds to fly back from the fog before their ship explodes. The minimap marks the safe boundary and tracks pilots, elites, and relay sites. Dash tangentially beside a purple gravity well to sling around it and gain speed.
 
 | Map | Rule |
 | --- | --- |
@@ -148,6 +163,8 @@ Run `godot --headless --audio-driver Dummy --path . --script res://tests/regress
 
 Run `godot --headless --audio-driver Dummy --path . --script res://tests/online_regression.gd` with localhost UDP access to test invites, persistent friends, joining a saved friend, guest flight controls, simultaneous dock choices, results, and resume after leaving or disconnecting.
 
+Run `godot --headless --audio-driver Dummy --path . --script res://tests/invite_regression.gd` to test six-character invites. Set `NIGHTWAKE_TEST_DIRECTORY` to a running local directory URL to include the internet lookup path.
+
 Run `godot --headless --audio-driver Dummy --path . --script res://tests/expansion_regression.gd` to check the enlarged arenas, stage rules, new combat and co-op actions, encounter patterns, contracts, Exchange services, alternate modes, and pilot archive.
 
 Run `godot --headless --audio-driver Dummy --path . --script res://tests/four_player_regression.gd` to exercise a host and three guests on loopback. With the bundled directory running, set `NIGHTWAKE_TEST_DIRECTORY=http://127.0.0.1:8080` to test the public list and Quick join in the same run.
@@ -157,7 +174,7 @@ Use **Lock** beside an Exchange offer to reserve it for free, even if you’re s
 
 The Exchange has 148 items across eight standalone items and 28 five-piece sets, including five unlocked through hull mastery. Gear has a two-copy limit per pilot. A second copy costs 4 extra scrap. Owning 2, 3, and 5 distinct pieces from a set unlocks its Link, Overdrive, and Evolution bonuses. Completing compatible signature sets unlocks a fusion. The manifest lists bonuses and missing parts. Gear and module progress reset on launch.
 
-Exchange offers show each item's benefit and drawback. Crimson cell boosts rail damage at half hull and weakens repairs. Salvage claw lets crystal pickups recharge dash and slows movement. Ghost exhaust speeds up rail fire during a dash and lengthens the secondary cooldown. Each copy applies its benefit and drawback, and trading it in removes both.
+The Exchange prices set pieces by their effects, with basic utility upgrades cheaper than extra projectiles and orbit blades. Most equipment gives benefits with no stat penalty. Glass lens adds 1 rail damage and increases rail cooldown by 3%. Crimson cell adds 0.5 rail damage, grants 40% more rail damage at half hull or below, and reduces repair strength by 5%. Salvage claw cuts dash cooldown on crystal pickup, Ghost exhaust speeds up rail fire during a dash, and Recycler drum pays an extra scrap after each survived wave. Trading in a copy removes its effects.
 
 The Exchange's **Services** menu offers loans, trade-ins, custom orders, wishlists, and co-op options for gifting offers and funding crew upgrades. Each loan pays back up to 2 scrap per survived wave. A custom order costs 3 scrap and requests an item from the chosen family. A pilot who reaches the Exchange alive with one hull point or less gets one discounted offer.
 

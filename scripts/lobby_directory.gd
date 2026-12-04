@@ -31,6 +31,35 @@ func valid_url(url: String) -> bool:
 	return url.length() <= 253 and (url.begins_with("https://") or url.begins_with("http://")) and not (
 		url.contains("?") or url.contains("#") or url.contains(" ") or url.contains("@"))
 
+func publish_invite(url: String, listing: Dictionary) -> int:
+	var reply := await _invite_request(url, "/invites", listing)
+	return reply[1] if not reply.is_empty() else 0
+
+func resolve_invite(url: String, protocol: String, code: String) -> Dictionary:
+	var reply := await _invite_request(url, "/invites/lookup", {"protocol": protocol, "code": code})
+	if reply.is_empty() or reply[1] != 200:
+		return {}
+	var lobby = JSON.parse_string(reply[3].get_string_from_utf8())
+	if not lobby is Dictionary:
+		return {}
+	var game_port = lobby.get("port")
+	if not game_port is float or game_port != floorf(game_port) or game_port < 1024 or game_port > 65535:
+		return {}
+	lobby.port = int(game_port)
+	return lobby
+
+func _invite_request(url: String, route: String, payload: Dictionary) -> Array:
+	if not valid_url(url):
+		return []
+	var request := _request_node()
+	var reply: Array = []
+	var result := request.request(url.trim_suffix("/") + route, ["Content-Type: application/json"],
+		HTTPClient.METHOD_POST, JSON.stringify(payload))
+	if result == OK:
+		reply = await request.request_completed
+	request.queue_free()
+	return reply if not reply.is_empty() and reply[0] == HTTPRequest.RESULT_SUCCESS else []
+
 func advertise(url: String, protocol: String, name: String, port: int, pilots: int, open: bool, key: String):
 	if not valid_url(url):
 		return

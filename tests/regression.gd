@@ -72,6 +72,27 @@ func check_crew_navigation(game):
 	tap_pad(22, JOY_BUTTON_B)
 	check(game.state == "crew", "Pilot 2's Circle leaves both pilots in crew selection")
 
+	var name_fields = game.ui.get_children().filter(func(node): return node is LineEdit)
+	check(name_fields.size() == 2, "The local crew screen has a name field for each pilot")
+	if name_fields.size() == 2:
+		name_fields[0].grab_focus()
+		name_fields[0].edit()
+		var letter := InputEventKey.new()
+		letter.physical_keycode = KEY_W
+		letter.keycode = KEY_W
+		letter.unicode = "W".unicode_at(0)
+		letter.pressed = true
+		root.push_input(letter)
+		check(name_fields[0].text == "W" and game.crew_cursor == [1, 2], "Typing in a name field leaves both crew selectors in place")
+		var submit := InputEventKey.new()
+		submit.keycode = KEY_ENTER
+		submit.pressed = true
+		root.push_input(submit)
+		check(root.gui_get_focus_owner() == null and game.crew_cursor == [1, 2], "Submitting a name restores the crew keyboard controls")
+		name_fields[1].grab_focus()
+		name_fields[1].text = "  Łuna  "
+		name_fields[1].release_focus()
+
 	var key = InputEventKey.new()
 	key.physical_keycode = KEY_S
 	key.pressed = true
@@ -94,11 +115,43 @@ func check_crew_navigation(game):
 	game.pad_connection_changed(44, true)
 	game.launch(2)
 	check(game.state == "flight" and game.pilot_pads == [44, 22], "Launch preserves a controller replacement and the other pilot's assignment")
+	check(game.pilot_display_name(0) == "W" and game.pilot_display_name(1) == "Łuna", "Local names follow their own ships into flight")
 	game.hardpoints[1] = wing_weapon
 	game.tracks[0] = lead_build
 	game.tracks[1] = wing_build
 	aim_axis(33, JOY_AXIS_LEFT_Y, 0.0)
 	aim_axis(22, JOY_AXIS_LEFT_Y, 0.0)
+
+func check_flight_setup_navigation(game):
+	game.hangar()
+	var original_map: String=game.selected_map
+	game.selected_map=game.MAPS[0]
+	game.difficulty_screen(1)
+	var previous: Button=game.buttons.filter(func(b): return b.get_meta("stage_step",0)==-1)[0]
+	var following: Button=game.buttons.filter(func(b): return b.get_meta("stage_step",0)==1)[0]
+	following.grab_focus()
+	tap_pad(33,JOY_BUTTON_DPAD_LEFT)
+	check(root.gui_get_focus_owner()==previous,"The D-pad crosses stage controls horizontally")
+	tap_pad(33,JOY_BUTTON_A)
+	check(game.selected_map==game.MAPS.back() and root.gui_get_focus_owner().get_meta("stage_step",0)==-1,
+		"Previous stage wraps and retains focus after changing the preview")
+	game.cycle_map(1)
+	check(game.selected_map==game.MAPS[0],"Next stage wraps back to the first map")
+	game.mode_screen(1,true)
+	tap_pad(33,JOY_BUTTON_DPAD_RIGHT)
+	check(root.gui_get_focus_owner().text=="Quick Flight","The D-pad follows the two-column mode layout")
+	var code: LineEdit=game.ui.get_children().filter(func(node): return node is LineEdit)[0]
+	code.text="NW1.!!!!"
+	code.text_submitted.emit(code.text)
+	check(game.state=="modes" and code.text=="NW1.!!!!" and root.gui_get_focus_owner()==code,
+		"An invalid code stays available for correction")
+	code.text=game.FlightModes.share_code(42,game.MAPS.back(),0,0,[["Scout","Railgunner","Arc coil"]])
+	code.text_submitted.emit(code.text)
+	check(game.state=="difficulty" and game.selected_mode=="Seeded Flight" and game.selected_map==game.MAPS.back()
+		and game.buttons.filter(func(b): return b.has_meta("stage_step")).is_empty(),
+		"Submitting a valid code previews its fixed destination")
+	game.selected_map=original_map
+	game.hangar()
 
 func check_rail_aim(game):
 	game.launch(2)
@@ -457,7 +510,7 @@ func check_projectiles_and_run_controls(game):
 	game.buttons[0].pressed.emit()
 	check(game.state=="flight" and game.run_map==previous_map, "Launch again uses the map from the run that just ended")
 	game.difficulty_screen(2)
-	game.buttons[8].pressed.emit()
+	game.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].pressed.emit()
 	check(game.buttons[0].text=="Back to difficulty" and game.squad==1, "Launching over a saved flight asks before replacing it")
 	game.buttons[0].pressed.emit()
 	var saved=game.FlightSave.read(game.settings_path,false)
@@ -478,15 +531,22 @@ func check_gear_tradeoffs(game):
 	game.dock[0].stock=["Ghost exhaust"]
 	game.buy("Ghost exhaust")
 	var pilot=game.pilots[0]
-	check(is_equal_approx(game.repair_strength(pilot,2),.9), "Two Crimson cells and Recycler drum compound their repair penalty")
+	check(is_equal_approx(game.repair_strength(pilot,2),2.0*.95*.95), "Only the two Crimson cells reduce repair strength")
 	game.trade_in("Crimson cell",0)
-	check(is_equal_approx(game.repair_strength(pilot,2),1.2), "Trading one copy reverses its penalty exactly")
+	check(is_equal_approx(game.repair_strength(pilot,2),2.0*.95), "Trading one copy reverses its penalty exactly")
+	var output_before_lens = pilot.power/game.rail_interval(pilot)
+	game.dock[0].stock=["Ballast plate","Glass lens","Slip fins"]
+	for key in game.dock[0].stock.duplicate():
+		game.buy(key)
 	game.save_flight()
 	var checkpoint=game.FlightSave.read(game.settings_path,false)
-	checkpoint.pilots[0].erase("gear_modifiers")
+	checkpoint.pilots[0].gear_modifiers={"rail_interval":1.05,"repairs":.88*.90,"move_speed":.95*.97}
 	game.restore_flight(checkpoint)
 	pilot=game.pilots[0]
-	check(is_equal_approx(game.repair_strength(pilot,2),1.2), "Restoring an older save derives tradeoffs from the existing cargo")
+	check(is_equal_approx(game.repair_strength(pilot,2),2.0*.95), "Restoring an older save derives the current tradeoffs from the existing cargo")
+	check(not pilot.gear_modifiers.has("move_speed"), "Restoring clears the obsolete movement penalty")
+	check(is_equal_approx(game.rail_interval(pilot),pilot.rate*1.03) and pilot.power/game.rail_interval(pilot)>output_before_lens,
+		"Glass lens improves sustained rail damage despite its small cooldown penalty")
 	game.leave_exchange()
 	game.ore_deposits.clear()
 	game.spawn_enemy("sentinel").p=pilot.p+Vector2(80,0)
@@ -501,7 +561,7 @@ func check_gear_tradeoffs(game):
 	pilot.fire=.25
 	pilot.boost=.25
 	game.move_pilot(0,.065)
-	check(is_equal_approx(pilot.fire,.15) and is_equal_approx(game.secondary_interval(pilot,3.0),3.6), "Ghost exhaust accelerates rail fire during dash and slows secondaries")
+	check(is_equal_approx(pilot.fire,.15) and is_equal_approx(game.secondary_interval(pilot,3.0),3.0), "Ghost exhaust accelerates rail fire during dash without slowing secondaries")
 	pilot.cool=.25
 	game.salvage=[{"p":pilot.p,"used":false,"scrap":true},{"p":pilot.p,"used":false}]
 	game.collect(0.0)
@@ -509,7 +569,7 @@ func check_gear_tradeoffs(game):
 	pilot.cool=0.0
 	pilot.shield=0.0
 	game.dash(0)
-	check(is_equal_approx(pilot.shield,.30) and is_equal_approx(pilot.cool,pilot.recovery*.82), "Wake battery shortens both dash recharge and protection")
+	check(is_equal_approx(pilot.shield,.38) and is_equal_approx(pilot.cool,pilot.recovery*.82), "Wake battery shortens dash recharge and preserves protection")
 	var wallet: int = pilot.wallet
 	game.swarm.clear()
 	game.spawn_timer=3
@@ -531,6 +591,11 @@ func run_checks():
 	check_projectiles_and_run_controls(game)
 	game.launch(2)
 	check(game.GOODS.size()==game.Catalog.SETS.size()*5+8, "Each equipment set has five pieces alongside eight standalone items")
+	var equipment_with_drawbacks := []
+	for key in game.GOODS:
+		var extras: Array = game.Catalog.extras(key)
+		if not extras.is_empty() and not extras[1].is_empty(): equipment_with_drawbacks.append(key)
+	check(equipment_with_drawbacks==["Glass lens","Crimson cell"], "Only the two specialized rail items have downsides")
 	var new_names={}
 	for family in game.Catalog.SETS:
 		game.launch(2)
@@ -581,9 +646,9 @@ func run_checks():
 	game.dock[0].stock = ["Scrap prism"]
 	game.show_shop()
 	game.buy("Scrap prism")
-	check(game.pilots[0].wallet == 88 and game.price_for("Scrap prism") == 16, "First purchase and escalating price")
+	check(game.pilots[0].wallet == 92 and game.price_for("Scrap prism") == 12, "First purchase and escalating price")
 	game.buy("Scrap prism")
-	check(game.pilots[0].wallet == 88, "Sold stock cannot be bought twice")
+	check(game.pilots[0].wallet == 92, "Sold stock cannot be bought twice")
 	game.pilots[0].cargo["Scrap prism"] = 4
 	for i in 20:
 		game.restock()
@@ -646,6 +711,7 @@ func run_checks():
 	game._input(event)
 	check(game.state == "pause", "Start returns from pause help")
 	check_crew_navigation(game)
+	check_flight_setup_navigation(game)
 	check_rail_aim(game)
 	check_ore_deposits(game)
 	check_split_rail(game)
@@ -876,10 +942,12 @@ func run_checks():
 	game.advance_environment(2)
 	check(game.threats.is_empty(), "Environmental projectiles only occur in Nightmare")
 	game.difficulty_screen(2)
-	check(game.buttons.size()==12, "Difficulty menu includes tiers, map, launch, back, Warden opening, and format")
+	check(game.buttons.filter(func(b): return b.has_meta("launch_flight")).size()==1
+		and game.buttons.filter(func(b): return b.has_meta("stage_step")).size()==2,
+		"Flight setup offers one launch action and two stage directions")
 	for i in 6:
 		check(game.buttons[i].position.y+game.buttons[i].size.y<=game.buttons[i+1].position.y, "Difficulty buttons do not overlap")
-	game.buttons[8].pressed.emit()
+	game.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].pressed.emit()
 	if game.state=="difficulty" and game.buttons.back().text=="Start new flight":
 		game.buttons.back().pressed.emit()
 	check(game.state=="flight" and game.squad==2 and game.run_danger==6, "Launch preserves co-op and Nightmare")
@@ -1042,6 +1110,7 @@ func check_flight_resume(game):
 	reopened.buttons[0].pressed.emit()
 	check(reopened.state=="flight" and reopened.age==211.75 and reopened.next_dock==240 and reopened.score==1234, "A fresh scene resumes the saved round, time and score")
 	check(reopened.run_danger==6 and reopened.squad==2 and reopened.pilots[1].wallet==79 and reopened.rng.state==random_state, "The checkpoint preserves difficulty, both pilots and the random stream")
+	check(reopened.local_pilot_names == ["W", "Łuna"] and reopened.pilot_display_name(1) == "Łuna", "Pilot names survive reopening the game and resuming a flight")
 	if reopened.state=="flight" and not reopened.swarm.is_empty():
 		check(is_same(reopened.rounds[0].hit[0],reopened.swarm.back()) and is_same(reopened.missiles[0].target,reopened.swarm.back()), "Restored projectiles reference the live enemy")
 		check(reopened.swarm.back().phase==2 and reopened.swarm.back().get("charge_to")==enemy.charge_to, "Resuming preserves an Overload charge in progress")

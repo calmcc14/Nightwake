@@ -49,10 +49,27 @@ func _run_checks():
 	if host.state != "online_lobby":
 		_done()
 		return
-	var invite = host.online.invite_code()
-	var invalid = invite.substr(0, invite.length() - 32) + "00000000000000000000000000000000"
+	var invite: String = host.online.invite_code()
+	check(invite.length() == 47, "An IPv4 invite with a custom port is 47 characters")
+	var custom_port: int = host.online.host_game_port
+	host.online.host_game_port = host.online.PORT
+	var default_invite: String = host.online.invite_code()
+	check(default_invite.length() == 44, "An IPv4 invite with the default port is 44 characters")
+	var long_hostname := ("a".repeat(63) + ".").repeat(3) + "b".repeat(61)
+	for endpoint in ["localhost", "::1", long_hostname]:
+		host.online.host_endpoint = endpoint
+		var endpoint_code: String = host.online.invite_code()
+		check(endpoint_code.length() <= guest.online.MAX_INVITE_LENGTH, "Text endpoints fit in the invite field")
+		var decoded: Dictionary = guest.online._decode_invite(endpoint_code.substr(host.online.PROTOCOL.length() + 1))
+		check(decoded.get("address") == endpoint and decoded.get("port") == host.online.PORT, "Text endpoints and the default port round-trip")
+	host.online.host_endpoint = "127.0.0.1"
+	host.online.host_game_port = custom_port
+	check(not guest.online.join_invite(invite.left(10)), "Truncated invites are rejected before connecting")
+	var key_character := invite.length() - 4
+	var invalid := invite.left(key_character) + ("B" if invite[key_character] == "A" else "A") + invite.substr(key_character + 1)
 	guest.online_menu.invite = invalid
 	guest.online_menu._join()
+	check(guest.online.mode == guest.online.GUEST, "A well-formed invite with the wrong key reaches the lobby check")
 	check(await wait_for(func(): return guest.online.mode == guest.online.OFFLINE), "Incorrect invites are rejected")
 	check(not host.online.has_partner(), "A rejected invite never enters the lobby")
 	check(await wait_for(func(): return host.online.partner_id == 0), "A rejected connection releases the guest slot")
@@ -80,11 +97,21 @@ func _run_checks():
 	guest.tracks[0] = "Skirmisher"
 	guest.hardpoints[0] = "Rift mine"
 	guest.auto_aim = false
+	host.buttons[3].pressed.emit()
+	check(host.state == "difficulty" and host.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].disabled,
+		"The host can choose a destination before the guest is ready")
+	host.cycle_map()
+	var stage_label: String = guest.localized("Planned stage  /  %s") % guest.localized(host.selected_map)
+	check(await wait_for(func(): return guest.ui.get_children().any(func(control): return control is Label and control.text == stage_label)),
+		"The guest sees the host's live stage selection in their own language")
 	guest.buttons[3].pressed.emit()
 	check(await wait_for(host.online_can_launch), "Host can launch once the guest has a valid ready loadout")
-	host.buttons[3].pressed.emit()
-	check(host.state == "difficulty", "Host can select a map and danger from the lobby")
-	host.buttons[8].pressed.emit()
+	check(not host.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].disabled,
+		"Readiness enables launch while the host is selecting the stage")
+	host.selected_map = "Heliopause"
+	host.difficulty_screen(2)
+	host.auto_aim = false
+	host.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].pressed.emit()
 	check(await wait_for(func(): return guest.state == "flight"), "Guest enters the host's run")
 	check(guest.pilots.size() == 2 and guest.pilots[1].rig == "Moth" and guest.pilots[1].hardpoint == "Rift mine", "Guest loadout is used in the shared arena")
 	check(guest.stage_sites == host.stage_sites, "The guest renders the host's stage layout")
@@ -95,6 +122,7 @@ func _run_checks():
 		host.radial_hit(host.ore_deposits[0].p, 1, 3, host.GOLD)
 		host.resolve_hits()
 	check(await wait_for(func(): return guest.ore_deposits.is_empty() and guest.salvage.filter(func(g): return g.get("scrap", false)).size() == 2), "The guest sees broken ore turn into scrap pickups")
+	host.auto_aim = true
 	var mine_origin = host.pilots[1].p
 	host.spawn_enemy("sentinel")
 	var sentinel = host.swarm.back()
@@ -180,6 +208,8 @@ func _run_checks():
 	check(guest.dock[1].stock.count(reservation) == 1, "The guest's reservation survives an online reroll")
 	host.suspend_flight()
 	check(await wait_for(func(): return guest.state == "online_lobby"), "Suspending returns both pilots to the lobby")
+	check(await wait_for(func(): return guest.online.roster[0].get("destination",{}).get("resume",{}).get("map")==host.run_map),
+		"The guest gets the saved flight's destination while readying to resume")
 	guest.online_refresh_loadout(true)
 	check(await wait_for(func(): return host.online.partner_ready), "The guest can ready up for the saved flight")
 	var resume_button = host.buttons.filter(func(b): return b.text.begins_with("Resume flight"))
@@ -234,6 +264,11 @@ func _run_checks():
 	guest.online_menu.selected_friend = host_id
 	guest.online_menu._join_saved()
 	check(await wait_for(func(): return host.online.is_friend() and guest.online.is_friend()), "Saved friend can join a new lobby without a fresh invite")
+	guest.online.close()
+	check(await wait_for(func(): return not host.online.has_partner()), "A disconnected friend releases the lobby slot")
+	guest.online_menu.invite = host.online.invite_code()
+	guest.online_menu._join()
+	check(await wait_for(func(): return host.online.is_friend() and guest.online.is_friend()), "A short invite still authenticates saved friends")
 	guest.online_menu._remove_saved()
 	check(await wait_for(func(): return host.online.friends.is_empty() and guest.online.friends.is_empty()), "Removing a connected friend revokes both saved entries")
 	guest.online_refresh_loadout(true)
@@ -244,9 +279,9 @@ func _run_checks():
 	guest.online.close()
 	check(await wait_for(func(): return host.state == "online_lobby" and not host.online.has_partner()), "Guest departure during flight releases the lobby for a new wingmate")
 	check(host.online_checkpoint().is_empty(), "A checkpoint requires the same wingmate")
-	guest.online_menu.invite = host.online.invite_code()
+	guest.online_menu.invite = "%s|%s|%d|%s|%s" % [host.online.PROTOCOL, host.online.host_endpoint, host.online.host_game_port, host.online.profile_id, host.online._room_key]
 	guest.online_menu._join()
-	check(await wait_for(func(): return host.online.has_partner() and guest.online.has_partner()), "The wingmate can reconnect to the lobby")
+	check(await wait_for(func(): return host.online.has_partner() and guest.online.has_partner()), "The wingmate can reconnect using an older invite format")
 	guest.online_refresh_loadout(true)
 	check(await wait_for(func(): return host.online.partner_ready and not host.online_checkpoint().is_empty()), "The returning wingmate can resume the saved flight")
 	host.restore_flight(host.online_checkpoint())

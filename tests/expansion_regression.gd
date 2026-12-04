@@ -27,7 +27,7 @@ func target(kind: String, point: Vector2) -> Dictionary:
 	return enemy
 
 func check_stages():
-	check(game.MAPS.size()==10 and game.ARENA_SIZE==game.SIZE*2.0,"Ten maps use a world twice the viewport on both axes")
+	check(game.MAPS.size()==10 and game.ARENA_SIZE==game.SIZE*4.0,"Ten maps use a world four times the viewport on both axes")
 	for map_name in game.MAPS:
 		flight(map_name)
 		check(not game.stage_sites.is_empty(),"Selectable stage has a layout: "+map_name)
@@ -81,6 +81,62 @@ func check_stages():
 	flight("Aurora Veil")
 	position=game.StageLayout.position(game.stage_sites[0],game.age)
 	check(game.StageLayout.in_aurora(game.stage_sites,position,game.age),"The Aurora has active interference bands")
+
+func check_edge_fog():
+	flight("Heliopause",2)
+	game.stage_sites.clear()
+	var lead: Dictionary = game.pilots[0]
+	var wing: Dictionary = game.pilots[1]
+	var center: Vector2 = game.BATTLEFIELD.get_center()
+	var edges := [Vector2(game.ARENA_MIN.x,center.y),Vector2(game.ARENA_MAX.x,center.y),
+		Vector2(center.x,game.ARENA_MIN.y),Vector2(center.x,game.ARENA_MAX.y)]
+	for edge in edges:
+		lead.p=edge
+		game.move_pilot(0,.016)
+		check(ceili(lead.fog_left)==3,"Entering fog on each edge starts the countdown")
+		lead.p=center
+		game.move_pilot(0,.016)
+		check(lead.fog_left==0.0 and lead.hp==lead.maxhp,"Returning to safety cancels the countdown")
+	lead.p=edges[0]
+	wing.p=edges[1]
+	lead.shield=10.0
+	game.move_pilot(0,1.0)
+	game.move_pilot(1,.016)
+	check(ceili(lead.fog_left)==2 and ceili(wing.fog_left)==3,"Each pilot has an independent countdown")
+	game.move_pilot(0,1.0)
+	check(ceili(lead.fog_left)==1 and lead.hp>0,"The final second gives the pilot time to return")
+	game.move_pilot(0,1.0)
+	check(lead.hp==0 and lead.last_hits.back().source=="Boundary fog" and wing.hp>0,
+		"Three seconds in fog destroys a shielded ship and records the cause")
+	game.update_flight_camera()
+	for pilot in game.pilots:
+		check(game.combat_screen().has_point(game.world_to_screen(pilot.p)),
+			"The local co-op camera fits pilots far apart in the expanded arena")
+	var frame: Array = game.flight_network._capture_frame()
+	var guest = Deck.instantiate()
+	guest.settings_path=game.settings_path.get_basename()+"-guest.cfg"
+	guest.online.profile_path=game.online.profile_path.get_basename()+"-guest.cfg"
+	root.add_child(guest)
+	guest.set_physics_process(false)
+	guest.flight_network._apply_frame(frame)
+	check(guest.pilots[0].hp==0 and ceili(guest.pilots[1].fog_left)==3
+		and guest.weapon_traces.any(func(trace): return trace.get("fog_blast",false)),
+		"Guests receive the fog countdown, destroyed hull, and explosion")
+	wing.p=center
+	game.move_pilot(1,.016)
+	guest.flight_network._apply_frame(game.flight_network._capture_frame())
+	check(guest.pilots[1].fog_left==0.0,"Returning to safety clears the guest's countdown")
+	guest.free()
+	flight()
+	game.stage_sites.clear()
+	game.spawn_timer=100.0
+	lead=game.pilots[0]
+	lead.p=edges[0]
+	lead.fog_left=.01
+	game.advance(.016)
+	check(lead.hp==0 and game.state=="flight","The last pilot's explosion plays before the results screen")
+	for step in 45: game.advance(.016)
+	check(game.state=="results" and not game.result_view.won,"Fog can end a solo run")
 
 func check_flight_actions_and_weapons():
 	flight()
@@ -323,7 +379,11 @@ func check_contracts_and_crew():
 	game.contract_director.tick(.016)
 	check(game.contract.progress==1,"Carrying the cargo to the drop point completes Jettison Job")
 	game.start_contract(9)
+	lead.p=game.BATTLEFIELD.end-Vector2.ONE*20
+	wing.p=lead.p
+	check(game.signal_strength()=="Radio signal: Faint","Signal Hunt gives a visual hint at long range")
 	lead.p=game.contract.objects[0].p
+	check(game.signal_strength()=="Radio signal: Very strong","Signal Hunt gives a stronger hint near the cache")
 	game.contract_director.tick(.016)
 	check(game.contract.progress==1,"The signal cache can be recovered")
 	game.start_contract(10)
@@ -432,6 +492,29 @@ func check_contracts_and_crew():
 	game.start_exchange()
 	check(not game.dock[1].get("discount_item","").is_empty(),"A critically damaged pilot gets one discounted offer")
 
+func check_objectives_near_fog():
+	flight("Graveyard Grid")
+	var point: Vector2=game.ARENA_MIN+Vector2.ONE*20
+	game.pilots[0].p=point
+	for number in [3,5,6,8,9,11,12]:
+		game.start_contract(number)
+		if game.contract.has("site"):
+			check(game.BATTLEFIELD.has_point(game.contract.site),"The relay spawns inside the safe battlefield")
+		for objective in game.contract.get("objects",[]):
+			check(game.BATTLEFIELD.has_point(objective.p),"Contract objectives spawn inside the safe battlefield")
+	game.start_contract(11)
+	var pods: Array=game.contract.objects
+	check(pods[0].p.distance_to(pods[1].p)>30.0 and pods[1].p.distance_to(pods[2].p)>30.0,
+		"Escape pods have separate approach paths near the corner")
+	game.contract_director.tick(5.0)
+	check(not game.contract.get("failed",false),"Pods drift inward when the crew starts near the upper fog")
+	game.spawn_ore_deposit()
+	check(game.BATTLEFIELD.grow(-16).has_point(game.ore_deposits.back().p),"Ore starts far enough inside the fog for its drops")
+	game.age=14.99
+	game.advance(.02)
+	check(game.salvage.any(func(pickup): return pickup.get("repair",false) and game.BATTLEFIELD.has_point(pickup.p)),
+		"The repair cache spawns in reach of a pilot near the fog")
+
 func check_modes_and_archive():
 	flight("Heliopause",1,"Quick Flight")
 	check(game.next_dock==22 and game.boss_start_time()==176 and game.warden_max_hull()<game.warden_hull(),"Quick Flight shortens waves and the boss")
@@ -519,10 +602,12 @@ func run_checks():
 	game.sound=false
 	game.music=false
 	check_stages()
+	check_edge_fog()
 	check_flight_actions_and_weapons()
 	check_encounters()
 	check_enemy_counters()
 	check_contracts_and_crew()
+	check_objectives_near_fog()
 	check_modes_and_archive()
 	for file in [game.settings_path,game.online.profile_path,game.archive.clip_path()]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)

@@ -64,10 +64,13 @@ func configure(kind: String, center: Vector2):
 					offered.append(pilot.hardpoint)
 			objective.weapon=offered[game.rng.randi_range(0,offered.size()-1)]
 		"evac":
+			var drift := 1.0 if center.y<game.ARENA_SIZE.y*.5 else -1.0
+			var bounds: Rect2 = game.BATTLEFIELD.grow(-199.0)
+			var formation := Vector2(clampf(center.x,bounds.position.x,bounds.end.x),center.y)
 			for index in 3:
-				var site := nearby(center,Vector2(145.0*(index-1),-172))
+				var site := nearby(formation,Vector2(145.0*(index-1),drift*172))
 				var pod := object_at("pod",site,15.0)
-				pod.velocity=Vector2((index-1)*23.0,-54.0)
+				pod.velocity=Vector2((index-1)*23.0,drift*54.0)
 				objective.objects.append(pod)
 		"antenna":
 			objective.objects.append(object_at("antenna",nearby(center,Vector2(105,-65)),20.0,9.0))
@@ -82,8 +85,7 @@ func path(center: Vector2, span: float) -> Array[Vector2]:
 	return [start,finish]
 
 func nearby(center: Vector2, offset: Vector2) -> Vector2:
-	var point: Vector2 = center+offset
-	return game.stage_slide(center,point,24.0).clamp(game.ARENA_MIN+Vector2.ONE*45,game.ARENA_MAX-Vector2.ONE*45)
+	return game.safe_flight_site(center,offset,54.0)
 
 func object_at(kind: String, p: Vector2, radius: float, hp := 0.0) -> Dictionary:
 	return {"objective":kind,"p":p,"r":radius,"hp":hp,"used":false}
@@ -129,10 +131,12 @@ func tick(dt: float):
 				objective.signal_at=game.age+lerpf(.21,1.04,clampf(distance/300.0,0,1))
 				game.cue("select",-21,lerpf(1.68,.71,clampf(distance/350.0,0,1)))
 		"evac":
+			var safe_zone: Rect2 = game.BATTLEFIELD
 			for pod in objective.objects:
 				if pod.used: continue
 				pod.p+=pod.velocity*dt
-				if pod.p.y<game.ARENA_MIN.y:
+				pod.p.x=clampf(pod.p.x,safe_zone.position.x+pod.r,safe_zone.end.x-pod.r)
+				if pod.p.y<safe_zone.position.y or pod.p.y>safe_zone.end.y:
 					pod.used=true
 					objective.failed=true
 				else:

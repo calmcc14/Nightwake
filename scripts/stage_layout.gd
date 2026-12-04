@@ -60,12 +60,13 @@ static func layout(stage: String, size: Vector2, wave: int) -> Array:
 			for row in 3:
 				sites.append(site("tide",Vector2(size.x*.5,size.y*(row+1)/4.0),76.0,row))
 		"Broken Moon":
+			var segments := maxi(18,roundi((size.y-130.0)/68.0)+1)
 			for column in 2:
-				var gap := 3+posmod(wave*3+column*5,11)
-				for segment in 18:
-					if absi(segment-gap)<=1 or absi(segment-(17-gap))<=1: continue
+				var gap := 3+posmod(wave*3+column*5,segments-7)
+				for segment in segments:
+					if absi(segment-gap)<=1 or absi(segment-(segments-1-gap))<=1: continue
 					var x := size.x*(column+1)/3.0+sin(segment*.66+column)*68
-					var y := 92.0+segment*(size.y-130)/17.0
+					var y := 92.0+segment*(size.y-130)/(segments-1)
 					sites.append(site("moon",Vector2(x,y),42.0,sites.size()))
 		"Aurora Veil":
 			for row in 3:

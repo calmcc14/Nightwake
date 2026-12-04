@@ -1,4 +1,4 @@
-"""Nightwake public lobby directory. Run with Python 3.9 or newer."""
+"""Nightwake lobby directory and invite lookup. Run with Python 3.9 or newer."""
 
 import argparse
 import json
@@ -16,10 +16,15 @@ class LobbyDirectory(ThreadingHTTPServer):
     TTL = 24
     MAX_LOBBIES = 1000
     MAX_PER_IP = 16
+    INVITE_LOOKUPS_PER_MINUTE = 30
+    MAX_LOOKUP_ADDRESSES = 8192
 
     def __init__(self, address):
         super().__init__(address, LobbyHandler)
         self.lobbies = {}
+        self.invites = {}
+        self.lookup_counts = {}
+        self.lookup_minute = -1
         self.lock = threading.Lock()
 
     def prune(self, now):
@@ -79,6 +84,76 @@ class LobbyDirectory(ThreadingHTTPServer):
                 for lobby in matches
             ]
 
+    @staticmethod
+    def invite_id(payload):
+        if not isinstance(payload, dict):
+            return None
+        protocol = payload.get("protocol")
+        code = payload.get("code")
+        if (
+            isinstance(protocol, str) and re.fullmatch(r"NW[0-9]{1,6}", protocol)
+            and isinstance(code, str) and re.fullmatch(r"[A-HJ-NP-Z2-9]{6}", code)
+        ):
+            return protocol, code
+        return None
+
+    def prune_invites(self, now):
+        for invite_id in [code for code, invite in self.invites.items() if invite["expires"] <= now]:
+            del self.invites[invite_id]
+
+    def publish_invite(self, address, payload):
+        invite_id = self.invite_id(payload)
+        if invite_id is None:
+            return 400
+        port, opened = payload.get("port"), payload.get("open")
+        owner, host, key = (payload.get(field) for field in ("owner", "host", "key"))
+        if (
+            type(port) is not int or not 1024 <= port <= 65535 or type(opened) is not bool
+            or not all(isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]{32}", value) for value in (owner, host, key))
+        ):
+            return 400
+        with self.lock:
+            now = time.monotonic()
+            self.prune_invites(now)
+            prior = self.invites.get(invite_id)
+            if prior and (prior["address"] != address or prior["port"] != port or not secrets.compare_digest(prior["owner"], owner)):
+                return 409
+            if not opened:
+                self.invites.pop(invite_id, None)
+                return 204
+            if prior is None and (
+                len(self.invites) >= self.MAX_LOBBIES
+                or sum(invite["address"] == address for invite in self.invites.values()) >= self.MAX_PER_IP
+            ):
+                return 429
+            self.invites[invite_id] = {"expires": now + self.TTL, "owner": owner,
+                                      "address": address, "port": port, "host": host, "key": key}
+        return 204
+
+    def resolve_invite(self, address, payload):
+        invite_id = self.invite_id(payload)
+        if invite_id is None:
+            return 400, None
+        with self.lock:
+            now = time.monotonic()
+            minute = int(now // 60)
+            if minute != self.lookup_minute:
+                self.lookup_minute = minute
+                self.lookup_counts.clear()
+            count = self.lookup_counts.get(address, 0)
+            if count >= self.INVITE_LOOKUPS_PER_MINUTE or (
+                count == 0 and len(self.lookup_counts) >= self.MAX_LOOKUP_ADDRESSES
+            ):
+                return 429, None
+            self.lookup_counts[address] = count + 1
+            invite = self.invites.get(invite_id)
+            if invite is None:
+                return 404, None
+            if invite["expires"] <= now:
+                del self.invites[invite_id]
+                return 404, None
+            return 200, {field: invite[field] for field in ("address", "port", "host", "key")}
+
 
 class LobbyHandler(BaseHTTPRequestHandler):
     def setup(self):
@@ -105,7 +180,7 @@ class LobbyHandler(BaseHTTPRequestHandler):
         self.reply(200, self.server.find(protocol))
 
     def do_POST(self):
-        if self.path != "/lobbies":
+        if self.path not in {"/lobbies", "/invites", "/invites/lookup"}:
             self.reply(404)
             return
         length = self.headers.get("Content-Length", "")
@@ -117,7 +192,13 @@ class LobbyHandler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError, TimeoutError):
             self.reply(400)
             return
-        self.reply(self.server.publish(self.client_address[0], payload))
+        address = self.client_address[0]
+        if self.path == "/invites":
+            self.reply(self.server.publish_invite(address, payload))
+        elif self.path == "/invites/lookup":
+            self.reply(*self.server.resolve_invite(address, payload))
+        else:
+            self.reply(self.server.publish(address, payload))
 
     def log_request(self, code="-", size="-"):
         if str(code) not in {"200", "204"}:

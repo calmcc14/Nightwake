@@ -278,39 +278,27 @@ const MASTERY_HULLS = {
 const SETS = ORIGINAL_SETS + PROTOTYPE_SETS + MASTERY_SETS
 const FEATURED_ITEMS = ["Railway spike", "Hunger core", "Reprisal drum", "Crimson cell", "Salvage claw", "Ghost exhaust", "Recycler drum"]
 
-# Extra benefit, drawback, and modifiers per copy. Set links use EFFECTS alone.
-const PIECE_TRADEOFFS = {
-	"power": ["", "Rail cooldown +10%", {"rail_interval": 1.10}],
-	"rate": ["", "Pickup range −18", {"pickup_range": -18}],
-	"reach": ["", "Move 8% slower", {"move_speed": .92}],
-	"pierce": ["", "Rail damage −18%", {"rail_damage": .82}],
-	"spread": ["", "Rail damage −22%", {"rail_damage": .78}],
-	"hull": ["", "Move 7% slower", {"move_speed": .93}],
-	"pull": ["", "Rail cooldown +9%", {"rail_interval": 1.09}],
-	"speed": ["", "Rail reach −24", {"rail_reach": -24}],
-	"recovery": ["", "Dash shield −0.08s", {"dash_shield": -.08}],
-	"blade": ["", "Secondary cooldown +14%", {"secondary_interval": 1.14}],
-	"shield": ["", "Dash cooldown +12%", {"dash_interval": 1.12}],
-	"income": ["", "Secondary cooldown +12%", {"secondary_interval": 1.12}]
+# Comparable effects cost the same across sets. Staple upgrades cost less than
+# extra attacks, and signature items are priced for their additional effect.
+const EFFECT_PRICES = {
+	"power": 9, "rate": 6, "reach": 6, "pierce": 9, "spread": 15,
+	"hull": 7, "pull": 5, "speed": 6, "recovery": 6, "blade": 12,
+	"shield": 7, "income": 8, "dash_lance": 10, "crystal_burst": 11, "reprisal": 9
 }
-const ITEM_TRADEOFFS = {
-	"Static spool": ["", "Rail cooldown +8%", {"rail_interval": 1.08}],
-	"Wake battery": ["", "Dash shield −0.08s", {"dash_shield": -.08}],
-	"Scrap prism": ["", "Secondary cooldown +12%", {"secondary_interval": 1.12}],
-	"Patch drone": ["", "Move 7% slower", {"move_speed": .93}],
-	"Salvage tether": ["", "Rail reach −24", {"rail_reach": -24}],
-	"Railway spike": ["", "Rail cooldown +14%", {"rail_interval": 1.14}],
-	"Hunger core": ["", "Pickup range −20", {"pickup_range": -20}],
-	"Reprisal drum": ["", "Dash shield −0.12s", {"dash_shield": -.12}],
-	"Crimson cell": ["+40% rail damage at ≤50% hull", "Repairs restore 25% less", {"low_hull_damage": .40, "repairs": .75}],
-	"Salvage claw": ["Crystals cut dash cooldown by 0.18s", "Move 9% slower", {"crystal_dash": .18, "move_speed": .91}],
-	"Ghost exhaust": ["Rail cooldown −35% while dashing", "Secondary cooldown +20%", {"dash_rail_interval": .65, "secondary_interval": 1.20}],
-	"Recycler drum": ["+1 scrap per survived wave", "Repairs restore 20% less", {"dock_scrap": 1, "repairs": .80}],
-	"Grudge shield": ["", "Pickup range −22", {"pickup_range": -22}],
-	"Umbra knife": ["", "Rail reach −35", {"rail_reach": -35}]
+const SIGNATURE_PRICES = {
+	"Crimson cell": 12, "Salvage claw": 10, "Ghost exhaust": 8, "Recycler drum": 9
+}
+
+# Extra benefit, optional drawback, and modifiers per copy. Set links use EFFECTS alone.
+const ITEM_EXTRAS = {
+	"Glass lens": ["", "Rail cooldown +3%", {"rail_interval": 1.03}],
+	"Crimson cell": ["+40% rail damage at ≤50% hull", "Repairs restore 5% less", {"low_hull_damage": .40, "repairs": .95}],
+	"Salvage claw": ["Crystals cut dash cooldown by 0.18s", "", {"crystal_dash": .18}],
+	"Ghost exhaust": ["Rail cooldown −35% while dashing", "", {"dash_rail_interval": .65}],
+	"Recycler drum": ["+1 scrap per survived wave", "", {"dock_scrap": 1}]
 }
 # All other modifiers are additive.
-const FACTORS = ["rail_interval", "rail_damage", "secondary_interval", "move_speed", "dash_interval", "dash_rail_interval", "repairs"]
+const FACTORS = ["rail_interval", "dash_rail_interval", "repairs"]
 
 static func build():
 	var result = {}
@@ -318,20 +306,19 @@ static func build():
 		var names = family[2].split("|")
 		var stats = family[3].split("|")
 		for i in names.size():
-			var effect = EFFECTS[stats[i]]
-			var premium = 3 if stats[i] in ["spread","pierce","blade"] else 0
-			result[names[i]] = [9 + i + premium, effect[0], effect[1], family[0], stats[i]]
+			var stat: String = stats[i]
+			var effect: Array = EFFECTS[stat]
+			var price: int = SIGNATURE_PRICES.get(names[i], EFFECT_PRICES[stat])
+			result[names[i]] = [price, effect[0], effect[1], family[0], stat]
 	return result
 
-static func tradeoff(key: String, item: Array) -> Array:
-	if ITEM_TRADEOFFS.has(key): return ITEM_TRADEOFFS[key]
-	return PIECE_TRADEOFFS.get(item[4], []) if item.size()>4 else []
+static func extras(key: String) -> Array:
+	return ITEM_EXTRAS.get(key, [])
 
-static func modifiers(cargo: Dictionary, goods: Dictionary) -> Dictionary:
+static func modifiers(cargo: Dictionary) -> Dictionary:
 	var result := {}
 	for key in cargo:
-		if not goods.has(key): continue
-		var rule := tradeoff(key, goods[key])
+		var rule := extras(key)
 		if rule.is_empty(): continue
 		for stat in rule[2]:
 			var value = rule[2][stat]

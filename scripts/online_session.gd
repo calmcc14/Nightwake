@@ -16,7 +16,14 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-const PROTOCOL = "NW11"
+const PROTOCOL = "NW12"
+const MAX_INVITE_LENGTH = 380
+const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const SHORT_INVITE_LENGTH = 6
+const INVITE_HOST_BYTES = 8
+const INVITE_KEY_BYTES = 16
+const INVITE_IPV4 = 1
+const INVITE_DEFAULT_PORT = 2
 const MAX_FRAME_BYTES = 524288
 const FRAME_CHUNK_BYTES = 1000
 const FRAME_COMPRESSION = FileAccess.COMPRESSION_ZSTD
@@ -37,11 +44,16 @@ var local_preferences: Dictionary = {}
 var local_ready = false
 var guests = {}
 var roster: Array = []
+var _destination: Dictionary = {}
 var flight_peers: Array = []
 var directory = Directory.new()
 var directory_url = ""
 var public_lobby = false
+var wifi_lobby = false
 var lan_available = false
+var wifi_rooms: Array = []
+var host_endpoint = ""
+var host_game_port = PORT
 var _lan = LanDiscovery.new()
 
 # The first wingmate is the default for the existing friend actions.
@@ -77,6 +89,11 @@ var _partial_frame := PackedByteArray()
 var _match_queue: Array = []
 var _matching = false
 var _search_revision = 0
+var _short_invite = ""
+var _invite_url = ""
+var _invite_listing: Dictionary = {}
+var _invite_renew_at = 0
+var _invite_directory_ready = false
 
 func _ready():
 	if OS.has_feature("web"):
@@ -123,11 +140,17 @@ func _process(_dt):
 		if now >= _pending[id].deadline:
 			_pending.erase(id)
 			_peer.disconnect_peer(id)
-	if mode == HOST and public_lobby:
+	if mode == HOST and (public_lobby or wifi_lobby or not _short_invite.is_empty()):
 		var pilots := 1 + guests.size()
 		var available := not running and pilots < MAX_PILOTS
-		_lan.poll(PROTOCOL,pilot_name,port,pilots,available)
-		directory.advertise(directory_url,PROTOCOL,pilot_name,port,pilots,available,_listing_key)
+		var local_invite := [] if _short_invite.is_empty() else [_short_invite, profile_id, _room_key]
+		_lan.poll(PROTOCOL, pilot_name, host_game_port, pilots, available, not public_lobby,
+			public_lobby or wifi_lobby, local_invite)
+		if public_lobby:
+			directory.advertise(directory_url, PROTOCOL, pilot_name, host_game_port, pilots, available, _listing_key)
+		if not _invite_url.is_empty() and now >= _invite_renew_at:
+			_invite_renew_at = now + Directory.HEARTBEAT_MS
+			_publish_short_invite(_invite_url, _invite_listing)
 
 func local_address() -> String:
 	for candidate in IP.get_local_addresses():
@@ -160,11 +183,129 @@ func is_friend(id := 0) -> bool:
 	var pilot := member(partner_id if id == 0 else id)
 	return pilot.get("authenticated", false) and friends.has(pilot.profile)
 
+func share_short_invite() -> String:
+	if mode != HOST:
+		return ""
+	if not _short_invite.is_empty():
+		return _short_invite if _invite_url.is_empty() or _invite_directory_ready else ""
+	if not wifi_lobby and directory.valid_url(directory_url):
+		var url: String = directory_url
+		var room_key: String = _room_key
+		for attempt in range(3):
+			var code := _new_short_invite()
+			var listing := {"code": code, "protocol": PROTOCOL, "port": host_game_port,
+				"host": profile_id, "key": _room_key, "owner": _listing_key, "open": true}
+			var status := await _publish_short_invite(url, listing)
+			if _room_key != room_key or status not in [204, 409]:
+				return ""
+			if status == 204:
+				_invite_url = url
+				_invite_listing = listing
+				_invite_renew_at = Time.get_ticks_msec() + Directory.HEARTBEAT_MS
+				_invite_directory_ready = true
+				_short_invite = code
+				return code
+		return ""
+	if wifi_lobby or LanDiscovery.is_local_ipv4(host_endpoint) or host_endpoint.to_lower() == "localhost":
+		if not lan_available:
+			lan_available = _lan.listen()
+		if lan_available:
+			_short_invite = _new_short_invite()
+	return _short_invite
+
+func _new_short_invite() -> String:
+	var code := ""
+	for value in Crypto.new().generate_random_bytes(SHORT_INVITE_LENGTH):
+		code += SHORT_INVITE_ALPHABET[value & 31]
+	return code
+
+func _publish_short_invite(url: String, listing: Dictionary) -> int:
+	var status: int = await directory.publish_invite(url, listing)
+	# A publication may finish after the host has already closed this lobby.
+	if status == 204 and listing.key != _room_key:
+		_withdraw_short_invite(url, listing)
+	elif listing.key == _room_key and listing.code == _short_invite:
+		_invite_directory_ready = status == 204
+	return status
+
+func _withdraw_short_invite(url: String, listing: Dictionary):
+	var withdrawal := listing.duplicate()
+	withdrawal.open = false
+	directory.publish_invite(url, withdrawal)
+
 func invite_code() -> String:
-	return "%s|%s|%d|%s|%s" % [PROTOCOL, address, port, profile_id, _room_key]
+	if mode != HOST:
+		return ""
+	var endpoint: PackedByteArray = host_endpoint.to_ascii_buffer()
+	var flags := 0
+	if host_endpoint.is_valid_ip_address() and not host_endpoint.contains(":"):
+		var octets := PackedByteArray()
+		for octet in host_endpoint.split("."):
+			var value: int = octet.to_int()
+			if str(value) != octet:
+				break
+			octets.append(value)
+		if octets.size() == 4:
+			flags |= INVITE_IPV4
+			endpoint = octets
+	if host_game_port == PORT:
+		flags |= INVITE_DEFAULT_PORT
+	# Flags, host ID prefix, optional port, endpoint, and the full room key.
+	var payload := PackedByteArray([flags])
+	payload.append_array(profile_id.left(INVITE_HOST_BYTES * 2).hex_decode())
+	if host_game_port != PORT:
+		payload.append(host_game_port >> 8)
+		payload.append(host_game_port & 0xff)
+	payload.append_array(endpoint)
+	payload.append_array(_room_key.hex_decode())
+	return PROTOCOL + "-" + _invite_base64(payload)
+
+func _invite_base64(payload: PackedByteArray) -> String:
+	return Marshalls.raw_to_base64(payload).replace("+", "-").replace("/", "_").rstrip("=")
+
+func _decode_invite(encoded: String) -> Dictionary:
+	if encoded.is_empty() or encoded.length() % 4 == 1:
+		return {}
+	for character in encoded:
+		if character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_":
+			return {}
+	var base64 := encoded.replace("-", "+").replace("_", "/")
+	base64 += "=".repeat(posmod(-base64.length(), 4))
+	var payload := Marshalls.base64_to_raw(base64)
+	var port_offset := 1 + INVITE_HOST_BYTES
+	var key_offset := payload.size() - INVITE_KEY_BYTES
+	if key_offset <= port_offset or _invite_base64(payload) != encoded:
+		return {}
+	var flags := payload[0]
+	if flags & ~(INVITE_IPV4 | INVITE_DEFAULT_PORT):
+		return {}
+	var endpoint_offset := port_offset
+	var endpoint_port := PORT
+	if not (flags & INVITE_DEFAULT_PORT):
+		endpoint_offset += 2
+		if key_offset <= endpoint_offset:
+			return {}
+		endpoint_port = (payload[port_offset] << 8) | payload[port_offset + 1]
+	var endpoint_bytes := payload.slice(endpoint_offset, key_offset)
+	var endpoint: String
+	if flags & INVITE_IPV4:
+		if endpoint_bytes.size() != 4:
+			return {}
+		endpoint = "%d.%d.%d.%d" % [endpoint_bytes[0], endpoint_bytes[1], endpoint_bytes[2], endpoint_bytes[3]]
+	else:
+		endpoint = endpoint_bytes.get_string_from_ascii()
+		if endpoint.length() != endpoint_bytes.size() or not _is_address(endpoint):
+			return {}
+	var host_prefix := payload.slice(1, port_offset).hex_encode()
+	# Use the full saved ID when available so both pilots can prove their friendship.
+	for id in friends:
+		if id.to_lower().begins_with(host_prefix):
+			host_prefix = id
+			break
+	return {"address": endpoint, "port": endpoint_port, "host": host_prefix, "key": payload.slice(key_offset).hex_encode()}
 
 func host(endpoint: String, endpoint_port: int, listed := false) -> bool:
-	if mode != OFFLINE:
+	if mode != OFFLINE or _matching:
 		return false
 	if not _is_address(endpoint) or endpoint_port < 1024 or endpoint_port > 65535:
 		_set_note("Enter a host IP address or hostname and a UDP port from 1024 to 65535.")
@@ -173,29 +314,96 @@ func host(endpoint: String, endpoint_port: int, listed := false) -> bool:
 	if transport.create_server(endpoint_port, MAX_PILOTS - 1) != OK:
 		_set_note(_localized("Could not host on UDP port %d. Try a different port.") % endpoint_port)
 		return false
+	_open_host(transport, endpoint, endpoint_port, listed, false)
+	return true
+
+func host_wifi() -> bool:
+	if mode != OFFLINE or _matching:
+		return false
+	var transport := ENetMultiplayerPeer.new()
+	var game_port := PORT
+	if transport.create_server(game_port, MAX_PILOTS - 1) != OK:
+		if transport.create_server(0, MAX_PILOTS - 1) != OK:
+			_set_note("Could not open a Wi-Fi lobby.")
+			return false
+		game_port = transport.host.get_local_port()
+	_open_host(transport, local_address(), game_port, false, true)
+	return true
+
+func _open_host(transport: ENetMultiplayerPeer, endpoint: String, game_port: int, listed: bool, wifi: bool):
 	_peer = transport
+	host_endpoint = endpoint
+	host_game_port = game_port
 	_room_key = _new_key()
 	_listing_key = _new_key()
 	mode = HOST
 	public_lobby = listed
-	lan_available = listed and _lan.listen()
+	wifi_lobby = wifi
+	lan_available = (listed or wifi) and _lan.listen()
 	note = _localized("Lobby open. Copy the invite and share it with your wingmate.")
-	save_profile(pilot_name, endpoint, endpoint_port)
+	if wifi:
+		note = _localized("Ask your wingmates to choose Find Wi-Fi games.") if lan_available else _localized("Wi-Fi discovery is unavailable. Share an invite code to connect.")
+	else:
+		save_profile(pilot_name, endpoint, game_port)
 	if multiplayer is SceneMultiplayer:
 		multiplayer.server_relay = false
 	multiplayer.multiplayer_peer = _peer
 	_publish_roster()
-	return true
 
 func join_invite(code: String) -> bool:
-	var parts = code.strip_edges().split("|")
-	if parts.size() != 5 or not _is_key(parts[3]) or not _is_key(parts[4]) or not parts[2].is_valid_int():
+	var value := code.strip_edges()
+	if mode != OFFLINE or _matching:
+		return false
+	if _is_short_invite(value.to_upper()):
+		_resolve_short_invite(value.to_upper())
+		return true
+	var legacy := value.contains("|")
+	var parts := value.split("|" if legacy else "-", true, 5 if legacy else 1)
+	var invite := {}
+	if value.length() <= MAX_INVITE_LENGTH:
+		if legacy and parts.size() == 5 and _is_key(parts[3]) and _is_key(parts[4]) and parts[2].is_valid_int():
+			invite = {"address": parts[1], "port": parts[2].to_int(), "host": parts[3], "key": parts[4]}
+		elif not legacy and parts.size() == 2:
+			invite = _decode_invite(parts[1])
+	if invite.is_empty():
 		_set_note("Paste the full invite code from your wingmate's lobby.")
 		return false
 	if parts[0] != PROTOCOL:
 		_set_note("This invite uses a different version of Nightwake.")
 		return false
-	return _join(parts[1], parts[2].to_int(), parts[3], parts[4])
+	return _join(invite.address, invite.port, invite.host, invite.key)
+
+func _is_short_invite(code: String) -> bool:
+	if code.length() != SHORT_INVITE_LENGTH:
+		return false
+	for character in code:
+		if character not in SHORT_INVITE_ALPHABET:
+			return false
+	return true
+
+func _resolve_short_invite(code: String):
+	_matching = true
+	_search_revision += 1
+	var attempt: int = _search_revision
+	_set_note("Looking up invite code…")
+	var response: Dictionary = await _lan.search(get_tree(), PROTOCOL, code)
+	if attempt != _search_revision:
+		return
+	var rooms: Array = response.get("rooms", [])
+	var invite: Dictionary = rooms[0] if rooms.size() == 1 else {}
+	if rooms.is_empty() and directory.valid_url(directory_url):
+		invite = await directory.resolve_invite(directory_url, PROTOCOL, code)
+	if attempt != _search_revision:
+		return
+	_matching = false
+	var endpoint = invite.get("address")
+	var game_port = invite.get("port")
+	var host_id = invite.get("host")
+	var key = invite.get("key")
+	if endpoint is String and _is_address(endpoint) and game_port is int and host_id is String and _is_key(host_id) and key is String and _is_key(key):
+		_join(endpoint, game_port, host_id, key)
+	else:
+		_set_note("Invite code unavailable. Check the code or ask for a direct invite.")
 
 func join_friend(id: String) -> bool:
 	if not friends.has(id):
@@ -209,16 +417,17 @@ func join_friend(id: String) -> bool:
 func join_address(endpoint: String, endpoint_port: int) -> bool:
 	return _join(endpoint, endpoint_port, "", "", true)
 
-func find_public(random := false):
+func find_public(random := false, wifi := false):
 	if mode != OFFLINE or _matching:
 		return
 	_matching = true
 	_search_revision += 1
 	var attempt: int = _search_revision
-	_set_note("Searching for public servers…")
-	directory.rooms.clear()
+	var results: Array = wifi_rooms if wifi else directory.rooms
+	results.clear()
+	_set_note("Looking for Wi-Fi games…" if wifi else "Searching for public servers…")
 	var response: Dictionary
-	if directory_url.is_empty():
+	if wifi or directory_url.is_empty():
 		response = await _lan.search(get_tree(),PROTOCOL)
 	else:
 		response = await directory.search(directory_url,PROTOCOL)
@@ -230,15 +439,15 @@ func find_public(random := false):
 		return
 	var rooms: Array = response.rooms
 	if rooms.is_empty():
-		_set_note("No public servers have open seats right now.")
+		_set_note("No Wi-Fi games found. Check that everyone is on the same network and try again." if wifi else "No public servers have open seats right now.")
 		return
 	if random:
 		rooms.shuffle()
 		_match_queue = rooms
 		_join_next_public()
 	else:
-		directory.rooms = rooms
-		_set_note("Select a public server to join.")
+		results.append_array(rooms)
+		_set_note("Select a Wi-Fi game to join." if wifi else "Select a public server to join.")
 
 func is_searching() -> bool:
 	return _matching
@@ -281,7 +490,13 @@ func close(message := "", retry := false):
 	var had_partner := has_partner()
 	_closing = true
 	if public_lobby:
-		directory.withdraw(directory_url, PROTOCOL, port, _listing_key)
+		directory.withdraw(directory_url, PROTOCOL, host_game_port, _listing_key)
+	if not _invite_url.is_empty():
+		_withdraw_short_invite(_invite_url, _invite_listing)
+	_short_invite = ""
+	_invite_url = ""
+	_invite_listing = {}
+	_invite_directory_ready = false
 	if not retry:
 		_match_queue.clear()
 		_matching = false
@@ -292,6 +507,7 @@ func close(message := "", retry := false):
 	_peer = null
 	mode = OFFLINE
 	public_lobby = false
+	wifi_lobby = false
 	lan_available = false
 	_lan.close()
 	_departures_pending = false
@@ -305,6 +521,7 @@ func close(message := "", retry := false):
 	_host.clear()
 	guests.clear()
 	roster.clear()
+	_destination.clear()
 	end_flight()
 	_deadline = 0
 	note = _localized(message)
@@ -355,14 +572,25 @@ func refresh_roster():
 	if mode == HOST:
 		_publish_roster()
 
-func _publish_roster():
-	roster = [{"id": SERVER, "name": pilot_name, "loadout": local_loadout, "ready": true}]
+func set_destination(plan: Dictionary, saved: Dictionary = {}):
+	if mode != HOST or running:
+		return
+	var destination := plan.duplicate()
+	if not saved.is_empty():
+		destination.resume = {"map": saved.run_map, "danger": saved.run_danger}
+	if destination != _destination:
+		_destination = destination
+		_publish_roster(false)
+
+func _publish_roster(notify_host := true):
+	roster = [{"id": SERVER, "name": pilot_name, "loadout": local_loadout, "ready": true,
+		"destination": _destination.duplicate(true)}]
 	for id in guests:
 		var pilot: Dictionary = guests[id]
 		roster.append({"id": id, "name": pilot.name, "loadout": pilot.loadout, "ready": pilot.ready})
 	for id in guests:
 		_receive_roster.rpc_id(id, roster)
-	changed.emit()
+	if notify_host: changed.emit()
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_roster(pilots: Array):
@@ -437,15 +665,17 @@ func _hello(version: String, id: String, display_name: String, key: String, proo
 	var challenge: String = _pending[sender].challenge
 	var token: String = friends.get(id, {}).get("token", "") if _is_key(id) else ""
 	var by_friend := not token.is_empty() and proof == _friend_proof(token, challenge, "guest")
-	var admitted := key == _room_key or by_friend or (open and public_lobby)
+	var peer := _peer.get_peer(sender)
+	var open_lobby := public_lobby or (wifi_lobby and LanDiscovery.is_local_ipv4(peer.get_remote_address()))
+	var admitted := key == _room_key or by_friend or (open and open_lobby)
 	_pending.erase(sender)
 	if running or version != PROTOCOL or not _is_key(id) or id == profile_id or id in crew_profiles() or not admitted:
 		_rejected.rpc_id(sender)
-		_peer.get_peer(sender).peer_disconnect_later()
+		peer.peer_disconnect_later()
 		return
 	guests[sender] = {"profile": id, "name": _clean_name(display_name), "ready": false,
 		"loadout": [], "preferences": {}, "authenticated": by_friend, "controls": {}}
-	_welcome.rpc_id(sender, profile_id, pilot_name, _friend_proof(token, challenge, "host") if by_friend else "", public_lobby)
+	_welcome.rpc_id(sender, profile_id, pilot_name, _friend_proof(token, challenge, "host") if by_friend else "", open_lobby)
 	_update_friend(sender)
 	note = _localized("%s joined your lobby.") % guests[sender].name
 	_publish_roster()
@@ -461,7 +691,10 @@ func _welcome(id: String, display_name: String, proof: String, listed: bool):
 		return
 	var token: String = friends.get(_expected_host, {}).get("token", "")
 	var authenticated := not token.is_empty() and proof == _friend_proof(token, _challenge_key, "host")
-	var expected := id == _expected_host and (not _join_key.is_empty() or authenticated)
+	var matches_host: bool = id == _expected_host
+	if _expected_host.length() == INVITE_HOST_BYTES * 2:
+		matches_host = id.to_lower().begins_with(_expected_host)
+	var expected := matches_host and (not _join_key.is_empty() or authenticated)
 	if not _is_key(id) or not (expected or (_allow_public and listed)):
 		_join_failed("This lobby belongs to a different pilot. Ask for a fresh invite code.")
 		return

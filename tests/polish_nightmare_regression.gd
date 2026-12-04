@@ -40,12 +40,12 @@ func run_checks():
 	game.crew_screen(2)
 	check(game.buttons[0].text.begins_with("Zwiadowca") and game.buttons[2].text == "Cewka łukowa", "Loadout names and stats are in Polish")
 	game.difficulty_screen(2)
-	check(game.buttons[7].text == "Mapa: Heliopauza" and game.buttons[6].tooltip_text.contains("10 różnych"), "Difficulty, map and tooltip text are in Polish")
+	check(has_label(game,"Heliopauza") and game.buttons[6].tooltip_text.contains("10 różnych"), "Difficulty, map and tooltip text are in Polish")
 	for key in game.GOODS:
 		check(Edition.translate(key) != key, "Missing Polish equipment name for " + key)
 		check(Edition.translate(game.GOODS[key][1]) != game.GOODS[key][1], "Missing Polish equipment effect for " + key)
-		var tradeoff: Array = game.Catalog.tradeoff(key,game.GOODS[key])
-		for line in tradeoff.slice(0,2):
+		var extras: Array = game.Catalog.extras(key)
+		for line in extras.slice(0,2):
 			if not line.is_empty(): check(Edition.translate(line) != line, "Missing Polish tradeoff for " + key)
 	for key in game.MODULES:
 		check(Edition.translate(key) != key, "Missing Polish module name for " + key)

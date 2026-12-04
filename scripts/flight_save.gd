@@ -85,7 +85,7 @@ static func restore(game, data: Dictionary):
 	for field in FIELDS:
 		game.set(field, restored[field])
 	for pilot in game.pilots:
-		pilot.gear_modifiers=game.Catalog.modifiers(pilot.cargo,game.GOODS)
+		pilot.gear_modifiers=game.Catalog.modifiers(pilot.cargo)
 	for field in EXPANSION_FIELDS:
 		if restored.has(field):
 			game.set(field,restored[field])
