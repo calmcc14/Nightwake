@@ -165,6 +165,7 @@ func check_wifi(host, guest, observer, dir_url: String, custom_port: int):
 		observer.online_menu.directory_url = dir_url
 		await check_unlisted(observer, "A Wi-Fi lobby stays out of the internet directory")
 		observer.online_menu.directory_url = ""
+	var guest_directory_url: String = guest.online_menu.directory_url
 	guest.online_menu.directory_url = "http://127.0.0.1:1"
 	guest.online_menu._search(false, true)
 	check(await wait_for(func(): return not guest.online.is_searching()), "Wi-Fi discovery completes with a directory URL configured")
@@ -184,6 +185,7 @@ func check_wifi(host, guest, observer, dir_url: String, custom_port: int):
 	check(await wait_for(func(): return guest.online.has_partner()), "An invite also works for a Wi-Fi lobby")
 	host.online.close()
 	check(await wait_for(func(): return guest.online.mode == guest.online.OFFLINE), "Closing a Wi-Fi lobby disconnects the guest")
+	guest.online_menu.directory_url = guest_directory_url
 
 func check_unlisted(observer, message: String):
 	var deadline := Time.get_ticks_msec()+6000
