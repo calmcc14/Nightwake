@@ -1441,6 +1441,7 @@ func _notification(what):
 		save_flight()
 
 func _input(event):
+	if is_queued_for_deletion(): return
 	if event is InputEventJoypadMotion:
 		if event.axis==JOY_AXIS_LEFT_Y or event.axis==JOY_AXIS_LEFT_X: navigate_menu_stick(event)
 		return
