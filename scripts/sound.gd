@@ -1,9 +1,11 @@
 extends Node
 ## Short synthesizer voices are built once. No external audio banks.
-const MUSIC_KEYS = ["kick", "bass", "bell", "hat", "pad"]
-const IMPORTANT_KEYS = ["alarm", "clear", "contract", "hit", "revive", "warning"]
+const MUSIC_KEYS = ["kick", "bass", "bell", "hat", "pad", "snare", "pluck"]
+const IMPORTANT_KEYS = ["alarm", "clear", "contract", "dodge", "hit", "revive", "warning"]
 
 var clips = {}
+var tape_clips: Dictionary = {}
+var tape_enabled := true
 var music_voices: Array[AudioStreamPlayer] = []
 var effect_voices: Array[AudioStreamPlayer] = []
 var music_cursor = 0
@@ -12,13 +14,16 @@ var effect_cursor = 0
 func _ready():
 	var noise=RandomNumberGenerator.new()
 	noise.seed=410
+	var tape_noise := RandomNumberGenerator.new()
+	tape_noise.seed = 821
 	var specs=[
 		["laser",840,290,.10],["dash",160,840,.23],["hit",147,37,.31],["break",257,65,.17],
 		["gem",740,1110,.07],["select",520,820,.14],["alarm",330,195,.42],
 		["kick",92,34,.19],["bass",98,98,.33],["bell",392,392,.53],["hat",5400,3800,.085],
 		["clear",520,1040,.52],["arc",1300,370,.11],["seeker",180,490,.22],
 		["pulse",160,35,.26],["streak",660,1320,.32],["contract",523,523,.58],
-		["pad",196,196,.94],["revive",349,698,.46],["warning",412,330,.24]
+		["pad",196,196,2.35],["revive",349,698,.46],["warning",412,330,.24],
+		["snare",195,115,.20],["pluck",392,392,.63],["dodge",680,1240,.24]
 	]
 	for spec in specs:
 		var name_key = spec[0]
@@ -29,6 +34,7 @@ func _ready():
 		var frames = int(wave.mix_rate*spec[3])
 		data.resize(frames*2)
 		var phase = 0.0
+		var previous_noise := 0.0
 		for n in frames:
 			var t = float(n)/frames
 			phase += TAU*lerpf(spec[1],spec[2],t)/wave.mix_rate
@@ -37,11 +43,21 @@ func _ready():
 			match name_key:
 				"hat": sample=(noise.randf_range(-.72,.72)+.25*sin(phase))*env
 				"hit","break","dash": sample+=noise.randf_range(-.44,.44)*env*pow(1-t,2)
+				"kick": sample=(1.15*sin(phase)+0.18*sin(phase*2.0)*exp(-t*14.0))*env
+				"bass": sample=(0.83*sin(phase)+0.24*sin(phase*2.0)+0.15*sin(phase*3.0))*env
+				"snare":
+					var burst_noise := noise.randf_range(-1.0,1.0)
+					sample=(0.70*(burst_noise-0.65*previous_noise)+0.38*sin(phase)*exp(-t*5.0))*env
+					previous_noise=burst_noise
+				"pluck":
+					var attack := (0.31*sin(phase*2.0)+0.21*sin(phase*3.0))*exp(-t*7.0)
+					sample=(0.72*sin(phase)+attack+0.09*sin(phase*2.007))*env
 				"bell": sample=(sin(phase)+.26*sin(phase*2.01)+.14*sin(phase*3.99))*env
 				"pad":
-					var swell=sin(PI*t)*sin(PI*t)
-					sample=(.58*sin(phase)+.22*sin(phase*1.5)+.11*sin(phase*2.008))*swell
+					var swell := smoothstep(0.0,0.11,t)*(1.0-smoothstep(0.56,1.0,t))
+					sample=(0.48*sin(phase)+0.19*sin(phase*0.997)+0.19*sin(phase*1.003)+0.10*sin(phase*2.0))*swell
 				"revive": sample=(.68*sin(phase)+.21*sin(phase*1.5)+.11*sin(phase*2))*env
+				"dodge": sample=(.58*sin(phase)+.34*sin(phase*1.5))*env*(.72+.28*cos(TAU*t*2))
 				"warning": sample=(sin(phase)+.18*sin(phase*3))*env*(.68+.32*cos(TAU*t*2))
 				"contract":
 					var third=minf(t*6,1)*minf((1-t)*4,1)
@@ -50,8 +66,50 @@ func _ready():
 			data.encode_s16(n*2,int(sample*14500))
 		wave.data = data
 		clips[name_key] = wave
-	make_voices(music_voices, 8)
+		if name_key in MUSIC_KEYS:
+			tape_clips[name_key] = tape_copy(wave, tape_noise, name_key in ["pad","bell","pluck"])
+	make_voices(music_voices, 14)
 	make_voices(effect_voices, 16)
+
+func tape_copy(dry: AudioStreamWAV, noise: RandomNumberGenerator, wide_echo: bool) -> AudioStreamWAV:
+	# Bake the tape pass into music samples so it follows the score's existing voice and mute controls.
+	var source := dry.data
+	var frames := int(source.size() / 2.0)
+	var sample_rate := float(dry.mix_rate)
+	var wow_phase := noise.randf_range(0.0, TAU)
+	var flutter_phase := noise.randf_range(0.0, TAU)
+	var first_delay := roundi(0.105 * sample_rate)
+	var second_delay := roundi(0.178 * sample_rate) if wide_echo else first_delay
+	var near_echo := 0.20 if wide_echo else 0.075
+	var far_echo := 0.055 if wide_echo else 0.0
+	var low_pass := 1.0 - exp(-TAU * 3650.0 / sample_rate)
+	var recorded := PackedFloat32Array()
+	recorded.resize(frames)
+	var data := PackedByteArray()
+	data.resize((frames + second_delay) * 4)
+	var filtered := 0.0
+	for n in frames:
+		var time := n / sample_rate
+		var wow := 0.0035 * (sin(wow_phase + TAU * 0.72 * time) - sin(wow_phase))
+		var flutter := 0.00026 * (sin(flutter_phase + TAU * 5.8 * time) - sin(flutter_phase))
+		var position := clampf(n + (wow + flutter) * sample_rate, 0.0, frames - 1.0)
+		var left := mini(int(position), frames - 2)
+		var sample := lerpf(source.decode_s16(left * 2), source.decode_s16((left + 1) * 2), position - left) / 32768.0
+		filtered = lerpf(filtered, sample, low_pass)
+		var envelope := clampf(minf(time, (frames - 1 - n) / sample_rate) * 90.0, 0.0, 1.0)
+		recorded[n] = (tanh(filtered * 1.5) / 1.5 + noise.randf_range(-0.005, 0.005)) * envelope
+	for n in frames + second_delay:
+		var sample := recorded[n] if n < frames else 0.0
+		var early := recorded[n - first_delay] if n >= first_delay and n - first_delay < frames else 0.0
+		var late := recorded[n - second_delay] if n >= second_delay else 0.0
+		data.encode_s16(n * 4, roundi((sample + near_echo * early + far_echo * late) * 32767.0))
+		data.encode_s16(n * 4 + 2, roundi((sample + far_echo * early + near_echo * late) * 32767.0))
+	var tape := AudioStreamWAV.new()
+	tape.mix_rate = dry.mix_rate
+	tape.format = dry.format
+	tape.stereo = true
+	tape.data = data
+	return tape
 
 func make_voices(pool: Array[AudioStreamPlayer], count: int):
 	for i in count:
@@ -83,7 +141,7 @@ func cue(key, db=-9.0, pitch=1.0):
 	if is_music: music_cursor=(index+1)%pool.size()
 	else: effect_cursor=(index+1)%pool.size()
 	player.set_meta("priority",priority)
-	player.stream = clips[key]
+	player.stream = tape_clips[key] if is_music and tape_enabled else clips[key]
 	player.volume_db = db
 	player.pitch_scale = pitch
 	player.play()

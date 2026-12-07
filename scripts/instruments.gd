@@ -1,5 +1,6 @@
 extends Node2D
 ## The camera projects world coordinates into the design viewport. HUD and menus stay fixed during shake.
+
 const PolishNightmare = preload("res://scripts/polish_nightmare.gd")
 const StageLayout = preload("res://scripts/stage_layout.gd")
 const Encounters = preload("res://scripts/flight_encounters.gd")
@@ -146,12 +147,13 @@ func update_flight_camera():
 	if online_pilot >= 0 and online_pilot < pilots.size():
 		var local = pilots[online_pilot]
 		if local.hp > 0: focus = local.p
-	elif pilots.size() == 2 and (pilots[0].hp > 0 or pilots[1].hp > 0):
-		var separation: Vector2 = (pilots[0].p - pilots[1].p).abs()
+	elif pilots.size() > 1 and pilots.any(func(pilot): return pilot.hp>0):
+		var bounds := Rect2(pilots[0].p,Vector2.ZERO)
+		for pilot in pilots: bounds=bounds.expand(pilot.p)
 		var visible := combat_screen().size - Vector2(160, 140)
-		scale_factor = minf(1.0, minf(visible.x / maxf(1.0, separation.x), visible.y / maxf(1.0, separation.y)))
+		scale_factor = minf(1.0, minf(visible.x / maxf(1.0, bounds.size.x), visible.y / maxf(1.0, bounds.size.y)))
 		scale_factor = maxf(minf(visible.x / ARENA_SIZE.x, visible.y / ARENA_SIZE.y), scale_factor)
-		focus = (pilots[0].p + pilots[1].p) * .5
+		focus = bounds.get_center()
 	if not pilots.is_empty() and pilots.all(func(pilot): return pilot.hp<=0):
 		for trace in weapon_traces:
 			if trace.get("fog_blast",false): focus=trace.p
@@ -187,7 +189,7 @@ func draw_offscreen_marker(point: Vector2, tint: Color, marker := ""):
 	var projected := world_to_screen(point)
 	var screen := combat_screen()
 	if screen.has_point(projected): return
-	var top := 63 if hud_layout==0 and pilots.size()>2 else 27
+	var top := 63 if far_side_hud() or (hud_layout==0 and pilots.size()>2) else 27
 	var available := screen.grow_individual(-26,-top,-26,-80)
 	var center := available.get_center()
 	var delta := projected-center
@@ -345,7 +347,7 @@ func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := 
 		PolishNightmare.draw_flag(self,Rect2(-11,7,8,5))
 	draw_world_transform()
 
-func enemy_art(e,offset):
+func enemy_art(e,offset,visible: Rect2):
 	var p = e.p+offset
 	var r = e.r
 	var angle = e.face
@@ -359,15 +361,18 @@ func enemy_art(e,offset):
 	if e.kind=="elite": tint=Color("#ff533d")
 	if e.kind=="warden": tint=WARDEN_PHASE_TINTS[e.phase]
 	if Encounters.ENEMIES.has(e.kind): tint=Encounters.ENEMIES[e.kind][4]
-	draw_world_transform(p,angle)
-	if e.kind=="warden":
-		draw_warden_hull(r,tint,e.flash>0)
-	else:
-		draw_enemy_hull(e.kind,r,tint,e.flash>0)
-	draw_world_transform()
 	var featured: bool = e.kind in Encounters.ELITES or e.kind in ["courier","black_box"]
-	if e.kind!="warden" and (featured or (e.hp<e.maxhp and (e.flash>0 or e.kind=="elite"))):
-		draw_meter(Rect2(p+Vector2(-r,-r-8),Vector2(r*2,3)),e.hp/float(e.maxhp),tint)
+	var body_visible := visible.grow(r*1.6+16.0).has_point(p)
+	if body_visible:
+		draw_world_transform(p,angle)
+		if e.kind=="warden":
+			draw_warden_hull(r,tint,e.flash>0)
+		else:
+			draw_enemy_hull(e.kind,r,tint,e.flash>0)
+		draw_world_transform()
+		if e.kind!="warden" and (featured or (e.hp<e.maxhp and (e.flash>0 or e.kind=="elite"))):
+			draw_meter(Rect2(p+Vector2(-r,-r-8),Vector2(r*2,3)),e.hp/float(e.maxhp),tint)
+	# Telegraphs can extend into view from an enemy outside the viewport.
 	if featured: draw_encounter(e,p,tint,offset)
 	if e.get("bounty",false):
 		draw_arc(p,e.r+10,0,TAU,20,GOLD,2.5,true)
@@ -569,13 +574,17 @@ func _draw():
 	var offset := Vector2.ZERO
 	if not reduced_motion:
 		offset=Vector2(sin(clock*94),cos(clock*73))*shake
+	var visible := Rect2(-world_offset/camera_zoom,SIZE/camera_zoom)
+	var near_view := visible.grow(44.0)
 	if contract.has("site") and contract.progress < contract.goal and state in ["flight","pause","pause_help","manifest"]:
 		draw_relay(contract.site+offset,contract.progress/contract.goal)
 	draw_contract_objects(offset)
 	for ore in ore_deposits:
-		ore_art(ore,ore.p+offset)
+		var p: Vector2 = ore.p+offset
+		if near_view.has_point(p): ore_art(ore,p)
 	for g in salvage:
 		var p=g.p+offset
+		if not near_view.has_point(p): continue
 		if g.get("key",false):
 			poly([p+Vector2(0,-10),p+Vector2(8,0),p+Vector2(0,10),p+Vector2(-8,0)],RIFT_TINT)
 			ring(p,14,Color(RIFT_TINT,.55))
@@ -605,9 +614,10 @@ func _draw():
 			if g.get("repair",false): draw_rect(Rect2(p-Vector2.ONE*15,Vector2.ONE*30),REPAIR_TINT,false,1.5)
 			elif not g.has("transmission"): ring(p,11,GOLD if g.get("scrap",false) else ICE,1.1)
 	for e in swarm:
-		enemy_art(e,offset)
+		enemy_art(e,offset,visible)
 	for b in threats:
 		var p=b.p+offset
+		if not near_view.has_point(p): continue
 		var tint=ICE if b.get("ice",0.0)>0 else GOLD if b.gold else ROSE
 		var trail=b.v.limit_length(360)*.043
 		draw_line(p-trail,p,Color(tint,.27),6,true)
@@ -620,6 +630,7 @@ func _draw():
 			draw_polyline(PackedVector2Array([p+Vector2(0,-7),p+Vector2(7,5),p+Vector2(-7,5),p+Vector2(0,-7)]),tint,1.7,true)
 	for b in rounds:
 		var p=b.p+offset
+		if not visible.grow(4.0+b.v.length()*.032).has_point(p): continue
 		draw_line(p-b.v*.032,p,Color(b.color,.26),5,true)
 		draw_line(p-b.v*.021,p,b.color,2,true)
 		draw_line(p-b.v*.006,p,WHITE,1.4,true)
@@ -710,10 +721,14 @@ func _draw():
 				var radius=44-copy*5
 				draw_arc(p,radius,angle,angle+2.3,22,ICE,4,true)
 				draw_arc(p,radius,angle+PI,angle+PI+2.3,22,ICE,2,true)
-	for f in dust:
-		var c=f.color
-		c.a=clampf(f.life/f.maxlife,0,1)
-		if not reduced_motion: draw_line(f.p+offset,f.p+offset-f.v*.044,c,2,true)
+	if not reduced_motion:
+		for f in dust:
+			var p: Vector2 = f.p+offset
+			var tail: Vector2 = f.v*.044
+			if not visible.grow(tail.length()+2.0).has_point(p): continue
+			var c=f.color
+			c.a=clampf(f.life/f.maxlife,0,1)
+			draw_line(p,p-tail,c,2,true)
 	if (run_danger==6 or run_map=="Darkside Array" or run_mode=="Blackout Run") and state in ["flight","pause","pause_help","manifest"]:
 		draw_nightmare_fog(offset)
 	for warning in environment_warnings:
@@ -868,11 +883,12 @@ func draw_arena_boundary():
 	draw_rect(Rect2(ARENA_MIN,ARENA_MAX-ARENA_MIN),tint,false,2)
 	var visible := Rect2(camera_origin,combat_screen().size/camera_zoom).grow(4)
 	var first := (visible.position/128.0).ceil()*128.0
+	var grid := PackedVector2Array()
 	for x in range(int(first.x),ceili(visible.end.x),128):
 		for y in range(maxi(128,int(first.y)),ceili(visible.end.y),128):
 			var point := Vector2(x,y)
-			draw_line(point-Vector2(3,0),point+Vector2(3,0),Color(tint,.4))
-			draw_line(point-Vector2(0,3),point+Vector2(0,3),Color(tint,.4))
+			grid.append_array([point-Vector2(3,0),point+Vector2(3,0),point-Vector2(0,3),point+Vector2(0,3)])
+	if not grid.is_empty(): draw_multiline(grid,Color(tint,.4))
 	for x in [12,ARENA_SIZE.x-12]:
 		for y in [73,ARENA_SIZE.y-13]:
 			var corner=Vector2(x,y)
@@ -933,6 +949,12 @@ func navigation_targets() -> Array[Dictionary]:
 			targets.append({"p":objective.p,"tint":ICE,"marker":marker})
 		for enemy in swarm:
 			if enemy.get("bounty",false): targets.append({"p":enemy.p,"tint":GOLD,"marker":"!"})
+	for enemy in swarm:
+		match enemy.kind:
+			"warden", "black_box":
+				targets.append({"p":enemy.p,"tint":WARDEN_TINT,"marker":"!"})
+			"courier":
+				targets.append({"p":enemy.p,"tint":GOLD,"marker":"$"})
 	var origin := crew_center()
 	var needs_repair := pilots.any(func(pilot): return pilot.hp>0 and pilot.hp<pilot.maxhp)
 	if online_pilot>=0 and online_pilot<pilots.size() and pilots[online_pilot].hp>0:
@@ -954,7 +976,7 @@ func navigation_targets() -> Array[Dictionary]:
 	return targets
 
 func draw_navigation(targets: Array[Dictionary]):
-	var y := 55 if hud_layout==0 and pilots.size()>2 else 17
+	var y := 55 if far_side_hud() or (hud_layout==0 and pilots.size()>2) else 17
 	var map_bounds := Rect2(16,combat_screen().position.y+y,126,71)
 	var scale_factor := map_bounds.size / ARENA_SIZE
 	draw_rect(map_bounds,Color(HUD_PANEL,.83))
@@ -965,7 +987,7 @@ func draw_navigation(targets: Array[Dictionary]):
 	visible = visible.intersection(map_bounds)
 	draw_rect(visible,Color(WHITE,.22),false)
 	for enemy in swarm:
-		if enemy.kind in ["warden","elite","courier","black_box"] or enemy.kind in Encounters.ELITES:
+		if enemy.kind=="elite" or enemy.kind in Encounters.ELITES:
 			draw_circle(map_bounds.position+Vector2(enemy.p).clamp(Vector2.ZERO,ARENA_SIZE)*scale_factor,2,ROSE)
 	for target in targets:
 		var point := map_bounds.position+Vector2(target.p).clamp(Vector2.ZERO,ARENA_SIZE)*scale_factor
@@ -1209,13 +1231,27 @@ func draw_meter(bounds: Rect2, fraction: float, tint: Color):
 	if fraction>0:
 		draw_rect(Rect2(bounds.position,Vector2(bounds.size.x*minf(fraction,1),bounds.size.y)),tint)
 
-func draw_hud_pilot_identity(slot: int, x: float, tint: Color, wallet: int):
+func far_side_hud() -> bool:
+	return online_pilot<0 and pilots.size()>2
+
+func pilot_hud_transform(slot: int) -> Transform2D:
+	var shift := SIZE.y-52 if hud_layout==2 else 0.0
+	if slot>=2 and far_side_hud():
+		var x := 16.0 if slot==2 else SIZE.x-173
+		var y := 0.0 if hud_layout==2 else 52.0
+		return Transform2D(PI,Vector2(x+157,y+52))
+	var x := (471 if hud_layout==1 else 16)+(slot%2)*164
+	var row := int(slot*.5)
+	var y := shift+row*(-46 if hud_layout==2 else 52)
+	return Transform2D(0.0,Vector2(x,y))
+
+func draw_hud_pilot_identity(slot: int, tint: Color, wallet: int):
 	var font := ThemeDB.fallback_font
 	var scrap := localized("%d SCRAP")%wallet
-	var scrap_x := x+149-font.get_string_size(scrap,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
+	var scrap_x := 149-font.get_string_size(scrap,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
 	var marker := localized(" · YOU") if slot==online_pilot else ""
 	var marker_width := font.get_string_size(marker,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
-	var name_x := x+9
+	var name_x := 9.0
 	var width := maxf(1,scrap_x-name_x-marker_width-7)
 	var name_line := TextLine.new()
 	name_line.add_string(pilot_display_name(slot,true),font,12)
@@ -1236,23 +1272,21 @@ func draw_hud():
 		PolishNightmare.draw_flag(self,Rect2(984,11,46,28.75))
 	for i in pilots.size():
 		var q=pilots[i]
-		var x=(471 if centered else 16)+(i%2)*164
-		var y=(52 if not shifted else -46)*int(i/2)
-		draw_set_transform(Vector2(0,y+(SIZE.y-52 if shifted else 0)))
-		draw_rect(Rect2(x,6,157,40),HUD_PANEL)
-		draw_rect(Rect2(x,6,2,40),q.color)
+		draw_set_transform_matrix(pilot_hud_transform(i))
+		draw_rect(Rect2(0,6,157,40),HUD_PANEL)
+		draw_rect(Rect2(0,6,2,40),q.color)
 		var critical=q.hp>0 and q.hp<=1
 		var hull_tint=ROSE if critical else q.color
-		if critical: draw_rect(Rect2(x+2,26,155,20),Color(ROSE,.075))
-		draw_hud_pilot_identity(i,x,q.color,q.wallet)
+		if critical: draw_rect(Rect2(2,26,155,20),Color(ROSE,.075))
+		draw_hud_pilot_identity(i,q.color,q.wallet)
 		var segments=mini(6,q.maxhp)
 		var segment_width=43.0/segments
 		var filled=float(q.hp)/q.maxhp*segments
 		for j in segments:
-			draw_meter(Rect2(x+9+j*segment_width,31,segment_width-2,6),filled-j,hull_tint)
+			draw_meter(Rect2(9+j*segment_width,31,segment_width-2,6),filled-j,hull_tint)
 		var hull_text="%d/%d"%[q.hp,q.maxhp] if is_equal_approx(q.hp,roundf(q.hp)) else "%.1f/%d"%[q.hp,q.maxhp]
 		if polish_nightmare: hull_text=hull_text.replace(".",",")
-		label_at(Vector2(x+53,37),hull_text,10,ROSE if critical else WHITE)
+		label_at(Vector2(53,37),hull_text,10,ROSE if critical else WHITE)
 		var status="DASH READY"
 		var status_color=q.color
 		if q.hp<=0:
@@ -1262,7 +1296,7 @@ func draw_hud():
 			status=localized("DASH %.1fs")%(ceilf(q.cool*10)/10)
 			if polish_nightmare: status=status.replace(".",",")
 			status_color=MUTED
-		draw_string(ThemeDB.fallback_font,Vector2(x+83,37),localized(status),HORIZONTAL_ALIGNMENT_RIGHT,68,10,status_color)
+		draw_string(ThemeDB.fallback_font,Vector2(83,37),localized(status),HORIZONTAL_ALIGNMENT_RIGHT,68,10,status_color)
 	draw_set_transform(Vector2(0,SIZE.y-52 if shifted else 0))
 	var round_x := 16 if centered else 352
 	label_at(Vector2(round_x,20),"ROUND",11,MUTED)
@@ -1295,7 +1329,7 @@ func draw_hud():
 	draw_string(ThemeDB.fallback_font,Vector2(990,20),localized("SCORE"),HORIZONTAL_ALIGNMENT_RIGHT,146,11,MUTED)
 	draw_string(ThemeDB.fallback_font,Vector2(990,41),"%07d"%score,HORIZONTAL_ALIGNMENT_RIGHT,146,21,WHITE)
 	draw_set_transform(Vector2.ZERO)
-	var log_offset := 46 if shifted and pilots.size()>2 else 0
+	var log_offset := 46 if shifted and pilots.size()>2 and not far_side_hud() else 0
 	if announcement_left>0:
 		var message=PolishNightmare.translate_notification(announcement) if polish_nightmare else announcement
 		var width=ThemeDB.fallback_font.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+26

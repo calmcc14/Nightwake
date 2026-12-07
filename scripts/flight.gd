@@ -1,6 +1,9 @@
 extends "res://scripts/instruments.gd"
 
+signal tape_display_changed(enabled: bool, animate_tracking: bool)
+
 const Synth = preload("res://scripts/sound.gd")
+const SynthScore = preload("res://scripts/synth_score.gd")
 const OnlineSession = preload("res://scripts/online_session.gd")
 const OnlineMenu = preload("res://scripts/online_menu.gd")
 const FlightNetwork = preload("res://scripts/flight_network.gd")
@@ -18,10 +21,17 @@ const PILOT_BUTTONS = [JOY_BUTTON_B,JOY_BUTTON_X,JOY_BUTTON_RIGHT_SHOULDER,JOY_B
 const MENU_ARROWS = {KEY_UP: Vector2.UP, KEY_DOWN: Vector2.DOWN, KEY_LEFT: Vector2.LEFT, KEY_RIGHT: Vector2.RIGHT}
 const MENU_DPAD = {JOY_BUTTON_DPAD_UP: Vector2.UP, JOY_BUTTON_DPAD_DOWN: Vector2.DOWN,
 	JOY_BUTTON_DPAD_LEFT: Vector2.LEFT, JOY_BUTTON_DPAD_RIGHT: Vector2.RIGHT}
+const ControllerKeyboard = preload("res://scripts/controller_keyboard.gd")
+const MAX_LOCAL_PILOTS = 4
+const PILOT_CORNERS = ["Bottom left","Bottom right","Top left","Top right"]
 const STAGE_CELL = 160.0
 const RAIL_AIM_DEADZONE = .19
+const TOUCH_STICK_TRAVEL = 44.0
+const TOUCH_STICK_DEADZONE = 6.0
 const RAIL_SPEED = 585.0
+const RAIL_MUZZLE = 10.0
 const DASH_BUFFER = .14
+const DODGE_RECHARGE = .30
 const SPLIT_RAIL_DAMAGE = .85
 const SPLIT_RAIL_INTERVAL = 1.12
 const REGULAR_SPAWN_INTERVALS = [1.89,1.62,1.49,1.35,1.22,1.11,1.00,.92]
@@ -102,8 +112,8 @@ const HARDPOINTS = {
 	"Scrap Cannon":"Press F, slash, or RB to spend 1 scrap on a heavy blast.",
 	"Cold Snap":"Freeze incoming shots, then shatter them with your rail."
 }
-var hardpoints=["Arc coil","Seeker rack"]
-var tracks = ["Railgunner","Guardian"]
+var hardpoints=["Arc coil","Seeker rack","Pulse emitter","Lance beam"]
+var tracks = ["Railgunner","Guardian","Railgunner","Guardian"]
 var active_pilot = 0
 var pilot_pads = []
 const MENU_STICK_PRESS = .65
@@ -128,10 +138,15 @@ const CREW = {
 	"Moth": [5,150,226,.53,1,1,105,1.40,"Orbit blade and quick dash."]
 }
 var wing_rig = "Scout"
+var extra_rigs: Array[String] = ["Scout","Scout"]
 var pressure_at = 48
 var ui = Control.new()
+var menu_parent: Control = ui
 var audio = Synth.new()
 var buttons = []
+var crew_name_fields: Array[LineEdit] = []
+var controller_keyboard: ControllerKeyboard
+var menu_pad_device := -1
 var cancel_confirmation: Callable
 var panel_y = 0
 var spawn_timer = 0.0
@@ -141,7 +156,19 @@ var kills = 0
 var rig = "Scout"
 var music = true
 var sound = true
+var tape_display_enabled := true
 var auto_aim = true
+var touch_joystick_enabled := true
+var mobile_flight_buttons := OS.has_feature("android") or OS.has_feature("ios")
+const TOUCH_FLIGHT_BUTTONS := [
+	["pause","Pause",Rect2(1035,94,98,50)],
+	["dash","Dash",Rect2(1035,566,98,62)],
+	["cannon","Fire",Rect2(1035,505,98,50)],
+	["brake","Brake",Rect2(1035,449,98,46)],
+	["recall","Beacon",Rect2(1035,397,98,43)],
+	["ping","Ping",Rect2(1035,348,98,40)]
+]
+var touch_sticks: Dictionary = {}
 var rng = RandomNumberGenerator.new()
 var settings = ConfigFile.new()
 # Name, description, regular spawn multiplier, hull, speed, damage, boss count.
@@ -165,7 +192,7 @@ var hazard_clock = 4.0
 var result_recorded = false
 var settings_path = "user://flight.cfg"
 const LOCAL_PILOT_NAME_LIMIT = 24
-var local_pilot_names: Array[String] = ["", ""]
+var local_pilot_names: Array[String] = ["","","",""]
 var spatial_menu: Array[Control] = []
 var fullscreen = false
 var online = OnlineSession.new()
@@ -433,10 +460,17 @@ func _ready():
 	wing_rig = settings.get_value("flight","wing_rig","Scout")
 	if not CREW.has(rig) or (rig=="Interceptor" and best<750): rig="Scout"
 	if not CREW.has(wing_rig) or (wing_rig=="Interceptor" and best<750): wing_rig="Scout"
+	for slot in extra_rigs.size():
+		var hull = settings.get_value("flight","pilot_%d_rig"%(slot+3),"Scout")
+		if CREW.has(hull) and (hull!="Interceptor" or best>=750): extra_rigs[slot]=hull
 	sound = settings.get_value("audio","effects",true)
 	music = settings.get_value("audio","music",true)
+	audio.tape_enabled = settings.get_value("audio","tape_music",true)
+	tape_display_enabled = settings.get_value("display","tape_display",true)
 	reduced_motion = settings.get_value("flight","reduce_motion",false)
+	apply_tape_display()
 	auto_aim = settings.get_value("flight","auto_aim",true)
+	touch_joystick_enabled = settings.get_value("flight","touch_joystick",true)
 	hazard_shapes=settings.get_value("display","hazard_shapes",false)
 	hud_layout=clampi(settings.get_value("display","hud_layout",0),0,HUD_LAYOUTS.size()-1)
 	radio_enabled=settings.get_value("flight","radio",true)
@@ -445,10 +479,12 @@ func _ready():
 	if fullscreen: get_window().mode=Window.MODE_FULLSCREEN
 	add_child(audio)
 	var layer = CanvasLayer.new()
+	layer.layer=2
 	add_child(layer)
 	layer.add_child(ui)
 	ui.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	ui.size=SIZE
+	ui.draw.connect(draw_touch_sticks)
 	online.name="OnlineSession"
 	online.polish_nightmare=polish_nightmare
 	add_child(online)
@@ -466,24 +502,35 @@ func save_settings():
 	settings.set_value("flight","danger",selected_danger)
 	settings.set_value("flight","rig",rig)
 	settings.set_value("flight","wing_rig",wing_rig)
+	for slot in extra_rigs.size():
+		settings.set_value("flight","pilot_%d_rig"%(slot+3),extra_rigs[slot])
 	settings.set_value("flight","pilot_names",local_pilot_names)
 	settings.set_value("flight","best",best)
 	settings.set_value("flight","reduce_motion",reduced_motion)
 	settings.set_value("flight","auto_aim",auto_aim)
+	settings.set_value("flight","touch_joystick",touch_joystick_enabled)
 	settings.set_value("display","hazard_shapes",hazard_shapes)
 	settings.set_value("display","hud_layout",hud_layout)
 	settings.set_value("flight","radio",radio_enabled)
 	settings.set_value("flight","ghost",ghost_enabled)
 	settings.set_value("audio","effects",sound)
 	settings.set_value("audio","music",music)
+	settings.set_value("audio","tape_music",audio.tape_enabled)
+	settings.set_value("display","tape_display",tape_display_enabled)
 	settings.set_value("display","fullscreen",fullscreen)
 	settings.save(settings_path)
+
+func apply_tape_display():
+	tape_display_changed.emit(tape_display_enabled, not reduced_motion)
 
 func cue(key, volume=-9.0, pitch=1.0):
 	if sound: audio.cue(key,volume,pitch)
 	if flight_network!=null: flight_network.record_cue(key,volume,pitch)
 
 func clear_ui():
+	if state!="flight": clear_touch_sticks()
+	controller_keyboard=null
+	menu_parent=ui
 	cancel_confirmation=Callable()
 	spatial_menu.clear()
 	queue_redraw()
@@ -491,6 +538,7 @@ func clear_ui():
 		ui.remove_child(node)
 		node.queue_free()
 	buttons.clear()
+	crew_name_fields.clear()
 	pilot_menu_buttons.clear()
 	pilot_menu_outlines.clear()
 
@@ -503,7 +551,7 @@ func caption(s,p,font_size,color=WHITE,translate_text=true,wrap_width=0.0):
 	node.position=p
 	node.add_theme_font_size_override("font_size",font_size)
 	node.add_theme_color_override("font_color",color)
-	ui.add_child(node)
+	menu_parent.add_child(node)
 	return node
 
 func box(color,border):
@@ -526,12 +574,20 @@ func menu_card(bounds: Rect2, accent: Color):
 	style.shadow_color=Color(0,0,0,.28)
 	style.shadow_size=8
 	card.add_theme_stylebox_override("panel",style)
-	ui.add_child(card)
+	menu_parent.add_child(card)
+
+func far_side_menu(pivot: Vector2) -> Control:
+	var section := Control.new()
+	section.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	section.pivot_offset=pivot
+	section.rotation=PI
+	ui.add_child(section)
+	return section
 
 func wrapped_caption(content: String, position: Vector2, width: float, font_size: int, tint: Color) -> Label:
 	return caption(content,position,font_size,tint,true,width)
 
-func button(s,p,w,callback,primary=false):
+func make_menu_button(s,p,w,primary) -> Button:
 	var b=Button.new()
 	b.text=localized(s)
 	b.position=p
@@ -554,8 +610,12 @@ func button(s,p,w,callback,primary=false):
 	b.add_theme_stylebox_override("focus",focus)
 	b.add_theme_stylebox_override("disabled",box(Color("#101726"),Color("#2c3649")))
 	b.add_theme_color_override("font_disabled_color",Color("#93a0b9"))
+	return b
+
+func button(s,p,w,callback,primary=false):
+	var b := make_menu_button(s,p,w,primary)
 	b.pressed.connect(callback)
-	ui.add_child(b)
+	menu_parent.add_child(b)
 	buttons.append(b)
 	if buttons.size()==1: b.grab_focus()
 	if buttons.size()>1:
@@ -576,8 +636,7 @@ func hangar():
 	title_font.variation_embolden=.65
 	title.add_theme_font_override("font",title_font)
 	var web_build := OS.has_feature("web")
-	caption("Arcade survival for one or two pilots" if web_build else "Arcade survival for up to four pilots",
-		Vector2(56,179),21,MUTED)
+	caption("Arcade survival for up to four pilots",Vector2(56,179),21,MUTED)
 	var y=266
 	var checkpoint=FlightSave.read(settings_path,false)
 	if not checkpoint.is_empty():
@@ -593,11 +652,15 @@ func hangar():
 	button("Launch solo",Vector2(56,y),430,crew_screen.bind(1),checkpoint.is_empty())
 	button("Launch local co-op",Vector2(56,y+48),430,crew_screen.bind(2))
 	if web_build:
-		caption("Online co-op is available in the Windows build.",Vector2(56,y+104),17,MUTED)
+		caption("Online co-op is available in the desktop builds.",Vector2(56,y+104),17,MUTED)
 	else:
 		button("Wi-Fi & online co-op",Vector2(56,y+96),430,open_online)
 	button("Flight controls",Vector2(56,y+144),430,guide)
 	button("Settings",Vector2(56,y+192),430,options)
+	var quick_flight: Button = button("Quick Flight",Vector2(775,503),315,func():
+		selected_mode="Quick Flight"
+		crew_screen(1))
+	quick_flight.tooltip_text=localized("Eight 22-second waves, then the Warden.")
 	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
 	button("Pilot archive",Vector2(775,593),315,archive.show)
 	setup_spatial_menu()
@@ -613,7 +676,7 @@ func online_refresh_loadout(ready):
 		"appearance":archive.appearance(0),"wishlist":settings.get_value("exchange","wishlist_0",[])})
 
 func online_changed():
-	if state in ["online","online_lobby"]: online_menu.show()
+	if state in ["online","online_lobby"]: online_menu.refresh()
 	elif state=="difficulty" and online.mode==online.HOST:
 		for control in buttons:
 			if control.has_meta("online_launch"):
@@ -648,38 +711,68 @@ func back_from_difficulty():
 	if online.mode==online.HOST: online_menu.show()
 	else: crew_screen(difficulty_crew,false)
 
-func crew_screen(count,reset_selection=true):
+func crew_screen(count,reset_selection=true,preserve_pads=false):
 	state="crew"
-	var coop=count==2
+	var coop=count>1
+	var compact=count>2
 	if coop and reset_selection:
-		crew_cursor=[0,0]
-		assign_local_pads(count)
+		crew_cursor.resize(count)
+		crew_cursor.fill(0)
+		assign_local_pads(count,preserve_pads)
 	panel("Outfit your crew","Select a hull, build and secondary weapon for each pilot.")
 	for i in count:
 		var x=250 if count==1 else 125+i*470
 		var width=650 if count==1 else 438
-		var hull_name=rig if i==0 else wing_rig
+		if compact:
+			width=floori((1016.0-20.0*(count-1))/count)
+			x=68+i*(width+20)
+		var hull_name=local_hull(i)
 		var stats=CREW[hull_name]
-		menu_card(Rect2(x-13,247,width+26,268),ICE if i==0 else GOLD)
-		caption(localized("PILOT %02d")%(i+1),Vector2(x,253),14,ICE if i==0 else GOLD)
-		if coop:
+		var tint: Color = PILOT_COLORS[i]
+		var card_bounds := Rect2(x-(8 if compact else 13),247,width+(16 if compact else 26),283 if compact else 268)
+		if i>=2: menu_parent=far_side_menu(card_bounds.get_center())
+		menu_card(card_bounds,tint)
+		caption(localized("PILOT %02d")%(i+1),Vector2(x,253),14,tint)
+		if compact:
+			caption(PILOT_CORNERS[i],Vector2(x+95,253),13,MUTED)
+		elif coop:
 			var keys="W / S + Space" if i==0 else "Up / Down + Enter"
 			caption(localized(keys)+localized(" or controller"),Vector2(x+120,253),14,MUTED)
 		crew_name_field(i,Vector2(x,278),width)
 		var first=buttons.size()
-		button(localized("%s    /    %d hull    /    %d rail range")%[localized(hull_name),stats[0],stats[1]],Vector2(x,320),width,cycle_crew.bind(i,count))
-		caption(stats[8],Vector2(x+12,363),15,MUTED)
-		button(localized(tracks[i])+"    /    "+localized(PATHS[tracks[i]][0]),Vector2(x,392),width,cycle_track.bind(i,count))
+		var hull_text=localized("%s    /    %d hull    /    %d rail range")%[localized(hull_name),stats[0],stats[1]]
+		var hull_label=localized("%s / %d hull")%[localized(hull_name),stats[0]] if compact else hull_text
+		button(hull_label,Vector2(x,320),width,cycle_crew.bind(i,count)).tooltip_text=hull_text
+		wrapped_caption(stats[8],Vector2(x+12,363),width-24,13 if compact else 15,MUTED)
+		var build_text=localized(tracks[i])+"    /    "+localized(PATHS[tracks[i]][0])
+		button(localized(tracks[i]) if compact else build_text,Vector2(x,400 if compact else 392),width,cycle_track.bind(i,count)).tooltip_text=build_text
 		button(hardpoints[i],Vector2(x,444),width,cycle_hardpoint.bind(i,count))
 		buttons.back().icon=icons[hardpoints[i]]
-		caption(HARDPOINTS[hardpoints[i]],Vector2(x+12,487),15,MUTED)
+		buttons.back().tooltip_text=localized(hardpoints[i])+"\n"+localized(HARDPOINTS[hardpoints[i]])
+		var weapon_note := wrapped_caption(HARDPOINTS[hardpoints[i]],Vector2(x+12,487),width-24,13 if compact else 15,MUTED)
+		if compact:
+			weapon_note.max_lines_visible=2
+			weapon_note.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		if coop: pilot_menu_buttons.append(buttons.slice(first))
-	panel_y=526
+		menu_parent=ui
+	panel_y=539 if compact else 526
 	action("Choose difficulty  /  Pilot 01" if coop else "Choose difficulty",difficulty_screen.bind(count))
 	action("Back to hangar  /  Pilot 01" if coop else "Back to hangar",hangar)
-	if not coop: return
+	caption("Pad X / Square  ·  Edit your pilot name",Vector2(850,218),13,MUTED)
+	if not coop:
+		setup_spatial_menu([crew_name_fields[0]])
+		return
 	pilot_menu_buttons[0].append_array(buttons.slice(-2))
+	if selected_mode!="Seeded Flight":
+		var count_button: Button = button(localized("Local pilots  /  %d")%count,Vector2(823,169),259,
+			cycle_local_crew_size.bind(count))
+		pilot_menu_buttons[0].append(count_button)
 	activate_pilot_menu(crew_cursor)
+
+func cycle_local_crew_size(count: int):
+	crew_screen(2+(count-1)%(MAX_LOCAL_PILOTS-1),true,true)
+	var rows: Array = pilot_menu_buttons[0]
+	select_pilot_row(0,rows.size()-1)
 
 func crew_name_field(pilot: int, position: Vector2, width: int):
 	var field := LineEdit.new()
@@ -695,7 +788,8 @@ func crew_name_field(pilot: int, position: Vector2, width: int):
 		change_local_pilot_name(field.text,pilot)
 		field.text=local_pilot_names[pilot])
 	field.text_submitted.connect(func(_value): finish_crew_name(field))
-	ui.add_child(field)
+	menu_parent.add_child(field)
+	crew_name_fields.append(field)
 	if polish_nightmare: PolishNightmare.translate_popup(field.get_menu())
 
 func change_local_pilot_name(value: String, pilot: int):
@@ -717,10 +811,12 @@ func activate_pilot_menu(cursor):
 	for i in pilot_menu_buttons.size():
 		var outline=Panel.new()
 		outline.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var style=box(Color.TRANSPARENT,ICE if i==0 else GOLD)
+		var style=box(Color.TRANSPARENT,PILOT_COLORS[i])
 		style.set_border_width_all(2)
 		outline.add_theme_stylebox_override("panel",style)
-		ui.add_child(outline)
+		var rows: Array = pilot_menu_buttons[i]
+		var parent: Node = ui if rows.is_empty() else rows[0].get_parent()
+		parent.add_child(outline)
 		pilot_menu_outlines.append(outline)
 		select_pilot_row(i,0)
 
@@ -749,10 +845,12 @@ func difficulty_screen(count):
 	var danger: int = destination.danger
 	var fixed_map := selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]
 	var fixed_danger := selected_mode in ["Daily Flight","Seeded Flight"]
+	var warden_choice := selected_mode not in ["Bounty Board","Test Range"]
 	var stage_tint: Color = StageLayout.STAGES[map_name][1]
 	draw_menu_background(.88)
 	caption("Flight setup",Vector2(53,48),54)
-	caption("Choose a stage and danger for your crew.",Vector2(56,120),18,MUTED)
+	var briefing := "Eight 22-second waves, then the Warden." if selected_mode=="Quick Flight" else "Choose a stage and danger for your crew."
+	caption(briefing,Vector2(56,120),18,MUTED)
 	menu_card(Rect2(56,168,470,384),stage_tint)
 	menu_card(Rect2(546,168,550,384),GOLD)
 	for i in DANGERS.size():
@@ -804,10 +902,12 @@ func difficulty_screen(count):
 	var clears := localized("Danger 5 clears here  /  %s") % (
 		localized("None yet") if cleared_hulls.is_empty() else ", ".join(cleared_hulls))
 	caption(clears,Vector2(72,506),14,stage_tint,false,425)
-	var remix: Button = button(REMIX_OPTIONS[selected_remix],Vector2(562,499),250,cycle_remix)
-	remix.disabled=fixed_map
-	remix.tooltip_text=localized("Choose the attack pattern the Warden opens with.")
-	var format: Button = button(selected_mode,Vector2(830,499),250,mode_screen.bind(count,true))
+	if warden_choice:
+		var remix: Button = button(REMIX_OPTIONS[selected_remix],Vector2(562,499),250,cycle_remix)
+		remix.disabled=fixed_map
+		remix.tooltip_text=localized("Choose the attack pattern the Warden opens with.")
+		remix.set_meta("setup_remix",true)
+	var format: Button = button(selected_mode,Vector2(830 if warden_choice else 562,499),250,mode_screen.bind(count,true))
 	format.tooltip_text=localized("Choose the flight format.")
 	button("Back to lobby" if online.mode==online.HOST else "Back to crew",
 		Vector2(56,572),240,back_from_difficulty)
@@ -825,7 +925,6 @@ func difficulty_screen(count):
 	if previous:
 		previous.set_meta("stage_step",-1)
 		following.set_meta("stage_step",1)
-	remix.set_meta("setup_remix",true)
 	format.set_meta("setup_format",true)
 
 func mode_screen(count: int, from_difficulty: bool):
@@ -886,7 +985,7 @@ func use_seed_code(input: LineEdit, feedback: Label):
 		error="Enter a valid Nightwake flight code."
 	elif not danger_unlocked(parsed.danger):
 		error="Unlock the danger in this flight code first."
-	elif (online.mode==online.HOST and parsed.loadouts.size()!=online.guests.size()+1) or (online.mode!=online.HOST and parsed.loadouts.size()>2):
+	elif online.mode==online.HOST and parsed.loadouts.size()!=online.guests.size()+1:
 		error="Choose a flight code that matches your crew size."
 	if not error.is_empty():
 		feedback.text=localized(error)
@@ -918,9 +1017,8 @@ func pick_mode(format: String):
 	else:
 		draft_pool=[]
 	if format in ["Daily Flight","Draft Flight"]:
-		rig=draft_choice(rig,0,0)
-		wing_rig=draft_choice(wing_rig,0,1)
-		for i in 2:
+		for i in MAX_LOCAL_PILOTS:
+			set_local_hull(i,draft_choice(local_hull(i),0,i))
 			tracks[i]=draft_choice(tracks[i],1,i)
 			hardpoints[i]=draft_choice(hardpoints[i],2,i)
 	if format=="Seeded Flight" or (mode_back_to_difficulty and (online.mode==online.HOST or format not in ["Draft Flight","Daily Flight"])):
@@ -971,8 +1069,10 @@ func share_flight():
 	DisplayServer.clipboard_set(FlightModes.share_code(run_seed,run_map,run_danger,run_remix,launch_loadouts))
 	cue("select",-14)
 	if state=="results":
-		var copied := buttons.filter(func(control):return control.text=="Copy flight code")
-		if not copied.is_empty(): copied[0].text="Flight code copied"
+		for control in buttons:
+			if control.has_meta("share_flight"):
+				control.text=localized("Flight code copied")
+				break
 
 func supported_share() -> bool:
 	return run_mode in ["Standard","Seeded Flight","Daily Flight","Draft Flight"] and not launch_loadouts.is_empty()
@@ -1012,14 +1112,25 @@ func next_rig(current):
 	if best<750 and not uses_draft(): names.erase("Interceptor")
 	return names[(names.find(current)+1)%names.size()]
 
+func local_hull(pilot: int) -> String:
+	match pilot:
+		0: return rig
+		1: return wing_rig
+		_: return extra_rigs[pilot-2]
+
+func set_local_hull(pilot: int, hull: String):
+	match pilot:
+		0: rig=hull
+		1: wing_rig=hull
+		_: extra_rigs[pilot-2]=hull
+
 func cycle_crew(index,count):
-	if index==0: rig=next_rig(rig)
-	else: wing_rig=next_rig(wing_rig)
+	set_local_hull(index,next_rig(local_hull(index)))
 	save_settings()
 	refresh_crew_choice(index,count,0)
 
 func refresh_crew_choice(pilot,count,row):
-	if count==2: crew_cursor[pilot]=row
+	if count>1: crew_cursor[pilot]=row
 	crew_screen(count,false)
 	if count==1: buttons[row].grab_focus()
 
@@ -1035,14 +1146,15 @@ func guide():
 	var input_text=wrapped_caption(inputs,Vector2(76,200),392,17,WHITE)
 	input_text.add_theme_constant_override("line_spacing",8)
 	wrapped_caption("In solo and online, either keyboard layout works.",Vector2(76,357),392,16,MUTED)
-	wrapped_caption("Brake / recall / cannon / ping\nP1 Q E F G · P2 , . / Num 0 · Pad B X RB Y",Vector2(76,408),392,14,WHITE)
+	wrapped_caption("Brake / recall / cannon / ping\nP1 Q E F G · P2 , . / 0 · Pad B X RB Y",Vector2(76,408),392,14,WHITE)
 	caption("F11   /   Fullscreen",Vector2(76,475),15,MUTED)
-	caption("F8   /   Save recent replay",Vector2(76,506),15,MUTED)
-	var combat="Hold the right stick in any direction to fire your rail.\nAuto Aim prioritizes nearby enemies, then ore deposits.\nWith Auto Aim off, keyboard movement aims and fires the rail.\nBreak gold ore deposits and fly close to collect scrap for the Exchange.\nDash through fire. Stay near a downed pilot for two seconds to revive them.\nReach round 20 to face the Warden."
+	caption("F8 or Back / View   /   Save recent replay",Vector2(76,506),15,MUTED)
+	var combat="Hold the right stick to aim and fire the rail.\nAuto Aim leads enemies in clear lanes, then looks for ore.\nWith Auto Aim off, keyboard movement aims and fires the rail.\nBreak gold ore and fly close to collect scrap for the Exchange.\nStay near a downed pilot for two seconds to revive them."
 	var combat_text=wrapped_caption(combat,Vector2(528,200),548,16,WHITE)
 	combat_text.add_theme_constant_override("line_spacing",1)
 	wrapped_caption("Pick up green repair caches mid-wave or patch your hull at the Exchange.",Vector2(528,438),548,16,REPAIR_TINT)
 	wrapped_caption("Complete optional flight contracts for extra scrap at the next dock.",Vector2(528,492),548,16,ICE)
+	wrapped_caption("Block a shot during your dash to recover 30% of its charge.",Vector2(528,395),548,16,GOLD)
 	button("Return to hangar",Vector2(56,570),345,hangar,true)
 
 func options():
@@ -1054,30 +1166,41 @@ func options():
 	button(localized("Synth score          ")+localized("On" if music else "Off"),Vector2(76,211),396,toggle.bind("music"))
 	button(localized("Reduced motion    ")+localized("On" if reduced_motion else "Off"),Vector2(76,261),396,toggle.bind("motion"))
 	button(localized("Auto Aim     ")+localized("On" if auto_aim else "Off"),Vector2(76,311),396,toggle.bind("auto_aim"))
-	wrapped_caption("When off, aim and fire with the right stick or keyboard movement.",Vector2(79,355),388,15,MUTED)
+	wrapped_caption("When off, aim and fire with the right stick, movement keys, or touch.",Vector2(79,355),388,15,MUTED)
 	button(localized("Starting rig     ")+localized(rig),Vector2(76,409),396,cycle_rig)
 	wrapped_caption(CREW[rig][8],Vector2(79,452),388,15,MUTED)
 	button(localized("Fullscreen     ")+localized("On" if fullscreen else "Off"),Vector2(76,501),396,toggle_fullscreen.bind(true))
 	button("Return to hangar",Vector2(56,578),345,hangar,true)
-	menu_card(Rect2(513,141,568,299),GOLD)
-	var keys := ["hazard_shapes","hud_layout","ghost","radio"]
-	var labels := ["Hazard shapes","HUD layout","Personal best ghost","Pilot radio"]
+	menu_card(Rect2(513,141,568,461),GOLD)
+	var keys := ["hazard_shapes","hud_layout","ghost","radio","touch_joystick"]
+	var labels := ["Hazard shapes","HUD layout","Personal best ghost","Pilot radio","Virtual joystick"]
 	var values := ["On" if hazard_shapes else "Off",HUD_LAYOUTS[hud_layout],"On" if ghost_enabled else "Off",
-		"On" if radio_enabled else "Off"]
+		"On" if radio_enabled else "Off","On" if touch_joystick_enabled else "Off"]
 	for i in keys.size():
 		button(localized(labels[i])+"     "+localized(values[i]),
-			Vector2(535,161+52*i),524,toggle_presentation.bind(keys[i],i))
+			Vector2(535,161+52*i),524,toggle_secondary_setting.bind(keys[i],buttons.size()))
+	wrapped_caption("Touch and drag to steer.\nIn local co-op, P1 and P2 use the lower corners. P3 and P4 use the upper corners.",
+		Vector2(538,420),518,15,MUTED)
+	button(localized("VHS and CRT display")+"     "+localized("On" if tape_display_enabled else "Off"),
+		Vector2(535,497),524,toggle_secondary_setting.bind("tape_display",buttons.size()))
+	button(localized("Tape music effects")+"     "+localized("On" if audio.tape_enabled else "Off"),
+		Vector2(535,547),524,toggle_secondary_setting.bind("tape_music",buttons.size()))
 	setup_spatial_menu()
 
-func toggle_presentation(key: String, index: int):
+func toggle_secondary_setting(key: String, index: int):
 	match key:
 		"hazard_shapes": hazard_shapes=not hazard_shapes
 		"hud_layout": hud_layout=(hud_layout+1)%HUD_LAYOUTS.size()
 		"ghost": ghost_enabled=not ghost_enabled
 		"radio": radio_enabled=not radio_enabled
+		"touch_joystick": touch_joystick_enabled=not touch_joystick_enabled
+		"tape_display":
+			tape_display_enabled = not tape_display_enabled
+			apply_tape_display()
+		"tape_music": audio.tape_enabled = not audio.tape_enabled
 	save_settings()
 	options()
-	buttons[buttons.size()-4+index].grab_focus()
+	buttons[index].grab_focus()
 
 func toggle_fullscreen(focus_control := false):
 	fullscreen=not fullscreen
@@ -1106,6 +1229,7 @@ func toggle(key):
 		idx=1
 	if key=="motion":
 		reduced_motion=not reduced_motion
+		apply_tape_display()
 		idx=2
 	if key=="auto_aim":
 		auto_aim=not auto_aim
@@ -1127,8 +1251,9 @@ func draw_menu_background(opacity=.91):
 			PolishNightmare.draw_flag(scrim,Rect2(1068,596,48,30))
 		)
 
-func panel(title,subtitle,translate_title := true) -> Label:
+func panel(title,subtitle,translate_title := true,far_side := false) -> Label:
 	draw_menu_background()
+	if far_side: menu_parent=far_side_menu(SIZE*.5)
 	caption("NIGHTWAKE   /   FLIGHT DECK",Vector2(250,93),14,ICE)
 	var heading: Label = caption(title,Vector2(247,131),52,WHITE,translate_title)
 	caption(subtitle,Vector2(250,215),18,MUTED)
@@ -1157,17 +1282,14 @@ func launch_again():
 	if run_mode=="Seeded Flight":
 		seed_source={"seed":run_seed,"map":run_map,"danger":run_danger,"remix":run_remix,"loadouts":launch_loadouts.duplicate(true)}
 	if run_mode=="Draft Flight": draft_seed=run_seed
-	rig=pilots[0].rig
-	tracks[0]=pilots[0].track
-	hardpoints[0]=pilots[0].hardpoint
-	if squad==2 and not online.running:
-		wing_rig=pilots[1].rig
-		tracks[1]=pilots[1].track
-		hardpoints[1]=pilots[1].hardpoint
+	for slot in (1 if online.running else squad):
+		set_local_hull(slot,pilots[slot].rig)
+		tracks[slot]=pilots[slot].track
+		hardpoints[slot]=pilots[slot].hardpoint
 	save_settings()
-	launch(squad)
+	launch(squad,true)
 
-func launch(count):
+func launch(count,preserve_pads=false):
 	var destination := selected_destination()
 	if not danger_unlocked(destination.danger): return
 	var online_run=online.mode==online.HOST
@@ -1215,8 +1337,11 @@ func launch(count):
 	dock_view=-1
 	if online_run:
 		assign_online_pad(0)
-	elif count!=2 or state!="difficulty" or pilot_pads.size()!=count:
+	elif preserve_pads:
+		assign_local_pads(count,true)
+	elif count==1 or state!="difficulty" or pilot_pads.size()!=count:
 		assign_local_pads(count)
+	clear_touch_sticks()
 	active_pilot=0
 	dock.clear()
 	next_dock=wave_length()
@@ -1249,12 +1374,13 @@ func launch(count):
 	shake=0
 	radio_left=0.0
 	radio_line=""
+	audio.stop_music()
 	beat=0
 	beat_timer=0
 	for i in count:
 		pilots.append({"p":ARENA_SIZE*.5+Vector2(48*i-24*(count-1),0),"a":-PI/2,"hp":5,"maxhp":5,"shield":1.4,"boost":0.0,"cool":0.0,"fire":.1,"rate":.46,"spread":1,"power":1,"blade":0,"pull":74,"revive":0.0,"color":PILOT_COLORS[i]})
 		var remote: Dictionary = online.member(online.flight_peers[i]) if online_run and i>0 else {}
-		var loadout: Array = remote.loadout if not remote.is_empty() else [rig if i==0 else wing_rig,tracks[i],hardpoints[i]]
+		var loadout: Array = remote.loadout if not remote.is_empty() else [local_hull(i),tracks[i],hardpoints[i]]
 		var name_key: String = loadout[0]
 		var build: String = loadout[1]
 		var weapon: String = loadout[2]
@@ -1361,21 +1487,34 @@ func restore_flight(checkpoint):
 	result_recorded=false
 	active_pilot=0
 	checkpoint_clock=0.0
-	dock_cursor=[0,0]
+	dock_cursor.resize(squad)
+	dock_cursor.fill(0)
 	match checkpoint.phase:
 		"upgrade": show_upgrade()
 		"shop": show_shop()
 		"flight": resume()
 	flight_network.sync_phase()
 
-func assign_local_pads(count):
-	var connected=Input.get_connected_joypads()
-	pilot_pads.clear()
+func available_menu_pads() -> Array[int]:
+	var connected := Input.get_connected_joypads()
+	if connected.has(menu_pad_device):
+		connected.erase(menu_pad_device)
+		connected.push_front(menu_pad_device)
+	return connected
+
+func assign_local_pads(count,preserve_pads=false):
+	var connected := available_menu_pads()
+	if not preserve_pads: pilot_pads.clear()
+	var previous_count := pilot_pads.size()
+	pilot_pads.resize(count)
+	for i in mini(previous_count,count):
+		connected.erase(pilot_pads[i])
 	for i in count:
-		pilot_pads.append(connected[i] if i<connected.size() else -1)
+		if i>=previous_count or pilot_pads[i]<0:
+			pilot_pads[i]=connected.pop_front() if not connected.is_empty() else -1
 
 func assign_online_pad(index):
-	var connected=Input.get_connected_joypads()
+	var connected := available_menu_pads()
 	online_pilot=index
 	pilot_pads.resize(squad)
 	pilot_pads.fill(-1)
@@ -1435,15 +1574,36 @@ func resume():
 	flight_network.sync_phase()
 
 func _notification(what):
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and state=="flight" and not online.running:
-		pause_run()
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		clear_touch_sticks()
+		if state=="flight" and not online.running: pause_run()
 	elif what==NOTIFICATION_WM_CLOSE_REQUEST:
 		save_flight()
 
 func _input(event):
 	if is_queued_for_deletion(): return
+	if state=="flight" and mobile_flight_buttons and event is InputEventScreenTouch:
+		if handle_mobile_flight_button(event):
+			get_viewport().set_input_as_handled()
+			return
+	if state=="flight" and touch_joystick_enabled:
+		if event is InputEventScreenTouch or event is InputEventScreenDrag:
+			handle_touch_joystick(event)
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventJoypadMotion:
+		if state!="flight": get_viewport().set_input_as_handled()
 		if event.axis==JOY_AXIS_LEFT_Y or event.axis==JOY_AXIS_LEFT_X: navigate_menu_stick(event)
+		return
+	if event is InputEventJoypadButton:
+		get_viewport().set_input_as_handled()
+		if event.pressed and menu_pad_allowed(event.device):
+			handle_pad_button(event.device,event.button_index)
+		return
+	if controller_keyboard!=null:
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+			close_controller_keyboard(false)
+			get_viewport().set_input_as_handled()
 		return
 	if state=="crew" and event is InputEventKey and event.keycode!=KEY_F11:
 		var field := get_viewport().gui_get_focus_owner() as LineEdit
@@ -1459,7 +1619,8 @@ func _input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and not spatial_menu.is_empty() and MENU_ARROWS.has(event.keycode):
-		if not (get_viewport().gui_get_focus_owner() is LineEdit):
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus in spatial_menu and not (focus is LineEdit or focus is ItemList):
 			if event.pressed: navigate_spatial_menu(MENU_ARROWS[event.keycode])
 			get_viewport().set_input_as_handled()
 			return
@@ -1471,88 +1632,115 @@ func _input(event):
 			if archive.save_clip(): announce("FLIGHT REPLAY SAVED")
 			get_viewport().set_input_as_handled()
 		elif event.keycode==KEY_ESCAPE:
-			if cancel_confirmation.is_valid(): cancel_confirmation.call()
-			elif state in ["pause","flight"]: pause_run()
-			elif state in ["options","guide","crew"]: hangar()
-			elif state=="difficulty": back_from_difficulty()
-			elif state=="modes": leave_modes()
-			elif state=="archive": hangar()
-			elif state=="replay": archive.close_replay()
-			elif state=="damage_report" and archive.damage_back.is_valid(): archive.damage_back.call()
-			elif state in ["online","online_lobby"]: online_menu.back()
-			elif state in ["pause_help","manifest"]: back_to_pause()
+			menu_back()
 			get_viewport().set_input_as_handled()
 		elif state=="flight":
 			if online.running and event.keycode in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER]: online_dash()
 			elif event.keycode==KEY_SPACE: dash(0)
 			elif event.keycode in [KEY_ENTER,KEY_KP_ENTER]: dash(0 if squad==1 else 1)
 			else:
+				var action_key: Key = KEY_KP_0 if event.keycode==KEY_0 else event.keycode
 				for i in PILOT_KEYS.size():
-					var key: int = PILOT_KEYS[i].find(event.keycode)
+					var key: int = PILOT_KEYS[i].find(action_key)
 					if key>=0:
 						request_flight_action(0 if squad==1 or online.running else i,FLIGHT_ACTIONS[key])
 						get_viewport().set_input_as_handled()
 						break
-	if not (event is InputEventJoypadButton): return
-	if not menu_pad_allowed(event.device):
-		get_viewport().set_input_as_handled()
+func handle_pad_button(device: int, control: int):
+	if controller_keyboard!=null:
+		if MENU_DPAD.has(control): controller_keyboard.move(MENU_DPAD[control])
+		else: controller_keyboard.press(control)
 		return
-	var control=event.button_index
-	if state=="flight" and control in PILOT_BUTTONS:
-		get_viewport().set_input_as_handled()
-		if event.pressed:
-			var pilot := pilot_pads.find(event.device)
-			if pilot>=0: request_flight_action(pilot,FLIGHT_ACTIONS[PILOT_BUTTONS.find(control)])
+	var pilot := pilot_pads.find(device)
+	if state=="flight":
+		if pilot<0: return
+		if control in PILOT_BUTTONS:
+			request_flight_action(pilot,FLIGHT_ACTIONS[PILOT_BUTTONS.find(control)])
+		elif control==JOY_BUTTON_A:
+			if online.running: online_dash()
+			else: dash(pilot)
+		elif control==JOY_BUTTON_START: pause_run()
+		elif control==JOY_BUTTON_BACK and archive.save_clip(): announce("FLIGHT REPLAY SAVED")
 		return
+	if pilot_menu_buttons.is_empty() and not online.running:
+		menu_pad_device=device
 	if control==JOY_BUTTON_START:
-		get_viewport().set_input_as_handled()
-		if event.pressed:
-			if cancel_confirmation.is_valid(): cancel_confirmation.call()
-			elif state in ["pause_help","manifest"]: back_to_pause()
-			else: pause_run()
-	elif state!="flight" and control==JOY_BUTTON_B:
-		get_viewport().set_input_as_handled()
-		if not event.pressed: return
 		if cancel_confirmation.is_valid(): cancel_confirmation.call()
-		elif state=="pause": pause_run()
 		elif state in ["pause_help","manifest"]: back_to_pause()
-		elif state=="crew" and not pilot_menu_buttons.is_empty():
-			if event.device==pilot_pads[0]: hangar()
-		elif state in ["options","guide","crew"]: hangar()
-		elif state=="difficulty": back_from_difficulty()
-		elif state=="modes": leave_modes()
-		elif state=="archive": hangar()
-		elif state=="replay": archive.close_replay()
-		elif state=="damage_report" and archive.damage_back.is_valid(): archive.damage_back.call()
-		elif state in ["online","online_lobby"]: online_menu.back()
-	elif control==JOY_BUTTON_A or (state!="flight" and control==JOY_BUTTON_LEFT_STICK):
-		# Godot maps DualShock Cross to Xbox A's button index.
-		get_viewport().set_input_as_handled()
-		if not event.pressed: return
-		if state=="flight":
-			if online.running:
-				if event.device in pilot_pads: online_dash()
-			else: dash(pilot_pads.find(event.device))
-		elif not pilot_menu_buttons.is_empty():
-			confirm_pilot_row(pilot_pads.find(event.device))
-		else:
-			var focused=get_viewport().gui_get_focus_owner()
-			if focused in buttons and not focused.disabled: focused.pressed.emit()
-			elif focused is LineEdit and focused in spatial_menu: focused.text_submitted.emit(focused.text)
-	elif at_dock() and control in [JOY_BUTTON_X,JOY_BUTTON_Y,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
-		get_viewport().set_input_as_handled()
-		if not event.pressed: return
-		var pilot=dock_input_pilot(event.device)
+		elif state=="replay": archive.toggle_replay()
+		elif state=="pause": pause_run()
+	elif control==JOY_BUTTON_B:
+		menu_back(device)
+	elif control in [JOY_BUTTON_A,JOY_BUTTON_LEFT_STICK]:
+		if pilot_menu_buttons.is_empty(): confirm_menu_focus(device)
+		else: confirm_pilot_row(pilot)
+	elif MENU_DPAD.has(control):
+		move_menu(MENU_DPAD[control],device)
+	elif state=="crew" and control==JOY_BUTTON_X:
+		open_controller_keyboard(crew_name_fields[0 if pilot_menu_buttons.is_empty() else pilot],device)
+	elif at_dock():
 		match control:
-			JOY_BUTTON_X: dock_shortcut(pilot,"lock")
-			JOY_BUTTON_Y: dock_shortcut(pilot,"reroll")
-			JOY_BUTTON_DPAD_LEFT: navigate_dock(pilot,Vector2.LEFT)
-			JOY_BUTTON_DPAD_RIGHT: navigate_dock(pilot,Vector2.RIGHT)
-	elif state!="flight" and MENU_DPAD.has(control) and (
-		not spatial_menu.is_empty() or control in [JOY_BUTTON_DPAD_UP,JOY_BUTTON_DPAD_DOWN]):
-		get_viewport().set_input_as_handled()
-		if event.pressed:
-			move_menu(MENU_DPAD[control],event.device)
+			JOY_BUTTON_X: dock_shortcut(dock_input_pilot(device),"lock")
+			JOY_BUTTON_Y: dock_shortcut(dock_input_pilot(device),"reroll")
+			JOY_BUTTON_LEFT_SHOULDER: cycle_dock_view(-1)
+			JOY_BUTTON_RIGHT_SHOULDER: cycle_dock_view(1)
+
+func menu_back(device := -1):
+	if cancel_confirmation.is_valid():
+		cancel_confirmation.call()
+		return
+	match state:
+		"pause","flight": pause_run()
+		"crew":
+			if device<0 or pilot_menu_buttons.is_empty() or device==pilot_pads[0]: hangar()
+		"options","guide","archive": hangar()
+		"difficulty": back_from_difficulty()
+		"modes": leave_modes()
+		"replay": archive.close_replay()
+		"damage_report":
+			if archive.damage_back.is_valid(): archive.damage_back.call()
+		"online","online_lobby": online_menu.back()
+		"pause_help","manifest": back_to_pause()
+		"shop":
+			if device>=0: back_from_exchange_service(dock_input_pilot(device))
+		"results":
+			if device<0: return
+			if not online.running: hangar()
+			elif online.mode==online.HOST: flight_network.to_lobby()
+
+func confirm_menu_focus(device: int):
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus!=null and menu_control_available(focus):
+		if focus is Button and focus in buttons:
+			focus.pressed.emit()
+			return
+		if focus is LineEdit and focus in spatial_menu:
+			open_controller_keyboard(focus,device)
+			return
+		if focus is ItemList and focus in spatial_menu:
+			var selected: PackedInt32Array = focus.get_selected_items()
+			if not selected.is_empty() and not focus.is_item_disabled(selected[0]):
+				focus.item_activated.emit(selected[0])
+			return
+	if spatial_menu.is_empty(): focus_menu(1)
+	else: navigate_spatial_menu(Vector2.DOWN)
+
+func open_controller_keyboard(field: LineEdit,device: int):
+	if not field.editable: return
+	controller_keyboard=ControllerKeyboard.new(self,field,device)
+	ui.add_child(controller_keyboard)
+
+func close_controller_keyboard(accepted: bool):
+	var keyboard := controller_keyboard
+	controller_keyboard=null
+	ui.remove_child(keyboard)
+	keyboard.queue_free()
+	if is_instance_valid(keyboard.previous_focus):
+		keyboard.previous_focus.grab_focus()
+	if accepted and keyboard.target.text!=keyboard.field.text:
+		keyboard.target.text=keyboard.field.text
+		keyboard.target.text_changed.emit(keyboard.target.text)
+	if state in ["online","online_lobby"]: online_menu.finish_edit()
 
 func at_dock() -> bool:
 	return state in ["shop","upgrade"]
@@ -1608,7 +1796,7 @@ func handle_pilot_menu_key(event):
 	return true
 
 func confirm_pilot_row(pilot):
-	if pilot<0 or pilot_menu_buttons[pilot].is_empty(): return
+	if pilot<0 or reveal_dock_pilot(pilot) or pilot_menu_buttons[pilot].is_empty(): return
 	var selected=pilot_menu_buttons[pilot][pilot_menu_cursor[pilot]]
 	if not selected.disabled: selected.pressed.emit()
 
@@ -1617,13 +1805,98 @@ func direction(i):
 		return online.controls(i).get("move",Vector2.ZERO) if flight_network.remote_input_fresh(i) else Vector2.ZERO
 	return local_direction(i)
 
+func handle_touch_joystick(event: InputEvent):
+	var active_slot := -1
+	for slot in touch_sticks:
+		if touch_sticks[slot].finger==event.index:
+			active_slot=slot
+			break
+	if event is InputEventScreenTouch:
+		if not event.pressed or event.canceled:
+			if touch_sticks.erase(active_slot): ui.queue_redraw()
+		elif active_slot<0:
+			var point: Vector2 = make_input_local(event).position
+			if not Rect2(Vector2.ZERO,SIZE).has_point(point): return
+			var slot := touch_pilot_at(point)
+			if slot>=squad or touch_sticks.has(slot): return
+			touch_sticks[slot]={"finger":event.index,"origin":point,"offset":Vector2.ZERO}
+			ui.queue_redraw()
+	elif event is InputEventScreenDrag and active_slot>=0:
+		var point: Vector2 = make_input_local(event).position
+		var stick: Dictionary = touch_sticks[active_slot]
+		stick.offset=(point-Vector2(stick.origin)).limit_length(TOUCH_STICK_TRAVEL)
+		ui.queue_redraw()
+
+func touch_pilot_at(point: Vector2) -> int:
+	if online.running or squad==1: return 0
+	var column := int(point.x>=SIZE.x*.5)
+	var upper_row: bool = squad>2 and point.y<SIZE.y*.5
+	return column+(2 if upper_row else 0)
+
+func clear_touch_sticks():
+	if touch_sticks.is_empty(): return
+	touch_sticks.clear()
+	ui.queue_redraw()
+
+func touch_direction(i: int) -> Vector2:
+	if state!="flight" or not touch_joystick_enabled or not touch_sticks.has(i):
+		return Vector2.ZERO
+	var offset: Vector2 = touch_sticks[i].offset
+	var strength := clampf(inverse_lerp(TOUCH_STICK_DEADZONE,TOUCH_STICK_TRAVEL,offset.length()),0.0,1.0)
+	return offset.normalized()*strength
+
+func mobile_flight_button_rows() -> Array:
+	if online.running or squad==1:
+		return TOUCH_FLIGHT_BUTTONS
+	return [TOUCH_FLIGHT_BUTTONS[0]]
+
+func handle_mobile_flight_button(event: InputEventScreenTouch) -> bool:
+	if not event.pressed or event.canceled: return false
+	var point: Vector2 = make_input_local(event).position
+	for row in mobile_flight_button_rows():
+		var hitbox: Rect2 = row[2]
+		if not hitbox.has_point(point): continue
+		var command: String = row[0]
+		match command:
+			"pause": pause_run()
+			"dash": online_dash()
+			_: request_flight_action(0,command)
+		return true
+	return false
+
+func draw_touch_sticks():
+	if state!="flight": return
+	if mobile_flight_buttons:
+		for row in mobile_flight_button_rows():
+			var rect: Rect2 = row[2]
+			var tint := WHITE if row[0]!="dash" else PILOT_COLORS[0]
+			ui.draw_rect(rect,Color(INK,.82))
+			ui.draw_rect(rect,Color(tint,.82),false,2.0)
+			ui.draw_string(ThemeDB.fallback_font,rect.position+Vector2(0,rect.size.y*.5+6),localized(row[1]),HORIZONTAL_ALIGNMENT_CENTER,rect.size.x,18,tint)
+	for slot in touch_sticks:
+		var stick: Dictionary = touch_sticks[slot]
+		var pilot: int = online_pilot if online.running else slot
+		var tint: Color = ROSE if squad==1 and polish_nightmare else PILOT_COLORS[pilot]
+		var center: Vector2 = stick.origin
+		var knob: Vector2 = center+stick.offset
+		ui.draw_circle(center,62.0,Color(INK,.55))
+		ui.draw_arc(center,62.0,0.0,TAU,48,Color(tint,.78),2.0,true)
+		ui.draw_line(center,knob,Color(tint,.55),2.0,true)
+		ui.draw_circle(knob,17.0,Color(tint,.55))
+		ui.draw_arc(knob,17.0,0.0,TAU,48,Color(WHITE,.86),2.0,true)
+
 func local_direction(i):
-	var v=keyboard_direction(i)
+	var v=keyboard_direction(i)+touch_direction(i)
 	var pad=local_pad(i)
 	if pad>=0:
 		var stick=Vector2(Input.get_joy_axis(pad,JOY_AXIS_LEFT_X),Input.get_joy_axis(pad,JOY_AXIS_LEFT_Y))
 		var strength=stick.length()
 		if strength>.19: v+=stick.normalized()*clampf((strength-.19)/.81,0,1)
+		else:
+			var dpad := Vector2.ZERO
+			for control in MENU_DPAD:
+				if Input.is_joy_button_pressed(pad,control): dpad+=MENU_DPAD[control]
+			v+=dpad.limit_length(1)
 	return v.limit_length(1)
 
 func keyboard_direction(i) -> Vector2:
@@ -1646,7 +1919,7 @@ func local_aim(i) -> Vector2:
 	if pad>=0:
 		var stick=Vector2(Input.get_joy_axis(pad,JOY_AXIS_RIGHT_X),Input.get_joy_axis(pad,JOY_AXIS_RIGHT_Y))
 		if stick.length()>RAIL_AIM_DEADZONE: return stick
-	return Vector2.ZERO if auto_aim else keyboard_direction(i).limit_length(1)
+	return Vector2.ZERO if auto_aim else (keyboard_direction(i)+touch_direction(i)).limit_length(1)
 
 func pilot_aim(pilot: int) -> Vector2:
 	if online.running and pilot>0:
@@ -1799,6 +2072,7 @@ func dash(i):
 		break
 	var decoy_rank: int = q.modules.get("Afterimage Decoy",0)
 	if decoy_rank>0: q.decoy={"p":q.p,"a":q.a,"left":1.25+.38*decoy_rank}
+	q.dodge_armed=q.shield<=0
 	q.shield=maxf(q.shield,.38+q.get("dash_shield",0.0))
 	q.cool=dash_interval(q)
 	record_tandem_dash(q,i)
@@ -1844,10 +2118,17 @@ func record_tandem_dash(q: Dictionary, pilot: int):
 
 
 func pad_connection_changed(device,connected):
-	if not connected: menu_stick_held.erase(device)
+	if not connected:
+		menu_stick_held.erase(device)
+		if menu_pad_device==device: menu_pad_device=-1
+		if controller_keyboard!=null and controller_keyboard.owner_device==device:
+			close_controller_keyboard(false)
 	if online.running:
 		var index=online_pilot
-		if connected and pilot_pads[index]<0: pilot_pads[index]=device
+		if index<0 or index>=pilot_pads.size(): return
+		if connected and pilot_pads[index]<0:
+			pilot_pads[index]=device
+			menu_pad_device=device
 		elif not connected and pilot_pads[index]==device: pilot_pads[index]=-1
 		return
 	if connected:
@@ -1861,16 +2142,15 @@ func pad_connection_changed(device,connected):
 			if state=="flight": pause_run()
 
 func menu_pad_allowed(device):
+	if controller_keyboard!=null: return device==controller_keyboard.owner_device
 	if not pilot_menu_buttons.is_empty(): return pilot_pads.has(device)
-	if online.running and state in ["shop","upgrade"]:
+	if online.running:
 		var pad=local_pad(0)
 		return pad<0 or pad==device
 	return true
 
 func navigate_menu_stick(event):
 	var vertical=event.axis==JOY_AXIS_LEFT_Y
-	if state!="flight" and (vertical or (not buttons.is_empty() and not (get_viewport().gui_get_focus_owner() is LineEdit))):
-		get_viewport().set_input_as_handled()
 	var held=menu_stick_held.get(event.device,0)
 	var axis=1<<event.axis
 	var distance=absf(event.axis_value)
@@ -1879,14 +2159,20 @@ func navigate_menu_stick(event):
 	elif distance>=MENU_STICK_PRESS and (held&axis)==0:
 		menu_stick_held[event.device]=held|axis
 		if state!="flight" and menu_pad_allowed(event.device):
+			if controller_keyboard==null and pilot_menu_buttons.is_empty() and not online.running:
+				menu_pad_device=event.device
 			var step=signf(event.axis_value)
 			move_menu(Vector2(0,step) if vertical else Vector2(step,0),event.device)
 
 func move_menu(direction_key: Vector2, device: int):
-	if at_dock():
+	if controller_keyboard!=null:
+		controller_keyboard.move(direction_key)
+	elif at_dock():
 		navigate_dock(dock_input_pilot(device),direction_key)
 	elif not spatial_menu.is_empty():
-		navigate_spatial_menu(direction_key)
+		var list := get_viewport().gui_get_focus_owner() as ItemList
+		if list==null or direction_key.y==0 or not move_list_selection(list,int(direction_key.y)):
+			navigate_spatial_menu(direction_key)
 	elif direction_key.y!=0:
 		var step := int(direction_key.y)
 		if pilot_menu_buttons.is_empty(): focus_menu(step)
@@ -1903,7 +2189,19 @@ func setup_spatial_menu(extra_controls: Array[Control] = []):
 		enabled[i].focus_next=enabled[(i+1)%enabled.size()].get_path()
 
 func menu_control_available(control: Control) -> bool:
-	return control.focus_mode!=Control.FOCUS_NONE and (not control is Button or not control.disabled)
+	return control.is_visible_in_tree() and control.focus_mode!=Control.FOCUS_NONE and (
+		not control is BaseButton or not control.disabled)
+
+func move_list_selection(list: ItemList,step: int) -> bool:
+	var selection := list.get_selected_items()
+	var current := (-1 if step>0 else list.item_count) if selection.is_empty() else selection[0]
+	for index in range(current+step,list.item_count if step>0 else -1,step):
+		if not list.is_item_selectable(index) or list.is_item_disabled(index): continue
+		list.select(index)
+		list.ensure_current_is_visible()
+		list.item_selected.emit(index)
+		return true
+	return false
 
 func navigate_spatial_menu(direction_key: Vector2):
 	var enabled := spatial_menu.filter(menu_control_available)
@@ -1930,24 +2228,29 @@ func focus_menu_control(key: String, value):
 			control.grab_focus()
 			return
 
+func focus_spatial_menu_at(position: Vector2):
+	for control in spatial_menu:
+		if control.position==position and menu_control_available(control):
+			control.grab_focus()
+			return
+
 func focus_menu(axis):
 	var current=buttons.find(get_viewport().gui_get_focus_owner())
 	if current<0: current=-1 if axis>0 else 0
 	for step in range(1,buttons.size()+1):
 		var index=posmod(current+axis*step,buttons.size())
-		if not buttons[index].disabled:
+		if menu_control_available(buttons[index]):
 			buttons[index].grab_focus()
 			break
 
 func _process(dt):
+	update_music(dt)
 	if state=="replay":
 		archive.update_replay(dt)
 		queue_redraw()
 	if state=="archive": archive.animate_preview()
 	if online.mode==online.GUEST and online.running and state=="flight":
-		update_music(dt)
 		archive.capture()
-	if state in ["shop","upgrade"]: update_music(dt)
 	if state=="flight" or (not reduced_motion and state in ["hangar","options","guide","online","online_lobby","archive"]):
 		clock+=dt
 		queue_redraw()
@@ -2064,7 +2367,6 @@ func advance(dt):
 		repair_clock-=14
 		for q in pilots:
 			if q.hp>0: q.hp=minf(q.maxhp,q.hp+repair_strength(q,q.cargo.get("Patch drone",0)))
-	update_music(dt)
 	for f in dust:
 		f.p+=f.v*dt
 		f.v*=maxf(0,1-dt*2)
@@ -2240,6 +2542,7 @@ func move_pilot(i,dt):
 	if q.hp>0: update_edge_fog(q,dt)
 	if q.hp<=0: return
 	q.boost-=dt
+	if q.boost<=0: q.erase("dodge_armed")
 	q.cool=maxf(0,q.cool-dt)
 	q.impact_flash=move_toward(q.get("impact_flash",0.0),0,dt)
 	if q.get("dash_buffer",false) and q.cool<=0: dash(i)
@@ -2258,21 +2561,10 @@ func move_pilot(i,dt):
 		if not use_auto_aim:
 			vent_chamber(q)
 			return
-		var target=nearest(q.p,swarm)
-		if contract.get("kind")=="lock" and contract.progress<contract.goal:
-			var node: Dictionary = contract.objects[int(contract.progress)]
-			var to_node: Vector2 = q.p.direction_to(node.p)
-			if to_node.dot(Vector2.from_angle(q.a))>.65 and q.p.distance_squared_to(node.p)<reach*reach: target=node
-		if target==null or q.p.distance_to(target.p)>reach:
-			target=nearest(q.p,ore_deposits)
-		if target==null or q.p.distance_to(target.p)>reach:
+		aim=automatic_rail_aim(q,reach,i)
+		if aim==Vector2.ZERO:
 			vent_chamber(q)
 			return
-		aim=target.p-q.p
-		var velocity: Vector2=target.get("velocity",Vector2.ZERO)
-		aim+=velocity*minf(.85,aim.length()/RAIL_SPEED)
-		if StageLayout.in_aurora(stage_sites,q.p,age) or StageLayout.in_aurora(stage_sites,target.p,age):
-			aim=aim.rotated(sin(age*6+i)*.26)
 	var base=aim.angle()
 	var drift_rank: int = q.modules.get("Drift Shot",0) if q.get("drift_left",0.0)>0 else 0
 	var power: float = q.power
@@ -2280,7 +2572,7 @@ func move_pilot(i,dt):
 	for j in q.spread:
 		var angle=base+(j-(q.spread-1)*.5)*.11
 		var vector=Vector2.from_angle(angle)
-		rounds.append({"p":q.p+vector*10,"v":vector*RAIL_SPEED,"left":(reach-10)/RAIL_SPEED,
+		rounds.append({"p":q.p+vector*RAIL_MUZZLE,"v":vector*RAIL_SPEED,"left":(reach-RAIL_MUZZLE)/RAIL_SPEED,
 			"power":power*(2 if rng.randf()<minf(1,.15*q.cargo.get("Static spool",0)) else 1),
 			"color":RIFT_TINT if drift_rank>0 else q.color,"pierce":q.get("pierce",0)+drift_rank,
 			"rail":true,"spread":q.spread,"press":q.modules.get("Shard Press",0),
@@ -2289,6 +2581,52 @@ func move_pilot(i,dt):
 	if q.modules.get("Hot Chamber",0)>0: q.heat=mini(q.get("heat",0)+1,8)
 	q.fire=rail_interval(q)
 	cue("laser",-20,1.0+i*.13)
+
+func automatic_rail_aim(pilot: Dictionary, reach: float, slot: int) -> Vector2:
+	var origin: Vector2 = pilot.p
+	var aim := Vector2.ZERO
+	var target_position := origin
+	if contract.get("kind")=="lock" and contract.progress<contract.goal:
+		var node: Dictionary = contract.objects[int(contract.progress)]
+		if origin.direction_to(node.p).dot(Vector2.from_angle(pilot.a))>.65 and origin.distance_squared_to(node.p)<=reach*reach:
+			aim=rail_solution(origin,node,reach)
+			target_position=node.p
+	if aim==Vector2.ZERO:
+		for group in [swarm,ore_deposits]:
+			var closest := reach*reach
+			for target in group:
+				if target.hp<=0: continue
+				var distance := origin.distance_squared_to(target.p)
+				if distance>closest or (distance==closest and aim!=Vector2.ZERO): continue
+				var bearing := rail_solution(origin,target,reach)
+				if bearing==Vector2.ZERO: continue
+				aim=bearing
+				closest=distance
+				target_position=target.p
+			if aim!=Vector2.ZERO: break
+	if aim!=Vector2.ZERO and (StageLayout.in_aurora(stage_sites,origin,age) or StageLayout.in_aurora(stage_sites,target_position,age)):
+		aim=aim.rotated(sin(age*6+slot)*.26)
+	return aim
+
+func rail_solution(origin: Vector2, target: Dictionary, reach: float) -> Vector2:
+	var offset: Vector2 = target.p-origin
+	var velocity: Vector2 = target.get("velocity",Vector2.ZERO)
+	var radius: float = target.r+4.0
+	# The shot first touches the target when its center is one radius past the shot.
+	var contact_distance := RAIL_MUZZLE+radius
+	var speed_gap := RAIL_SPEED*RAIL_SPEED-velocity.length_squared()
+	var approach := RAIL_SPEED*contact_distance-offset.dot(velocity)
+	var distance_term := offset.length_squared()-contact_distance*contact_distance
+	var lead := 0.0
+	if speed_gap>0.0 and distance_term>0.0:
+		lead=distance_term/(sqrt(approach*approach+speed_gap*distance_term)+approach)
+	var aim := offset+velocity*lead
+	var heading := aim.normalized() if aim!=Vector2.ZERO else Vector2.RIGHT
+	var muzzle := origin+heading*RAIL_MUZZLE
+	var first_hit := maxf(RAIL_MUZZLE,aim.length()-radius)
+	if first_hit>reach or not stage_shot_contact(muzzle,origin+heading*first_hit).is_empty():
+		return Vector2.ZERO
+	return heading
 
 func rail_interval(q: Dictionary) -> float:
 	return maxf(.1,q.rate*gear_modifier(q,"rail_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q)))
@@ -2837,6 +3175,7 @@ func damage(q,impact=1.0,source := "Impact",icon := "•",fatal := false):
 	q.shield=1.15
 	q.impact_flash=.28
 	q.erase("dash_buffer")
+	q.erase("dodge_armed")
 	shake=3.8
 	burst(q.p,q.color,12)
 	weapon_traces.append({"p":q.p,"radius":42.0,"life":.24,"color":ROSE})
@@ -2889,7 +3228,12 @@ func move_ammo(dt):
 					impact=e
 			if impact==null: break
 			var point: Vector2 = origin.lerp(b.p,earliest)
+			var previous_hp: float = impact.hp
 			hit_target(impact,b.power,.11,origin,b.get("weapon",""),b.get("pilot",-1))
+			if b.get("rail",false) and impact.hp<previous_hp and impact.get("spark_after",0.0)<=age:
+				impact.spark_after=age+.08
+				var spark: Vector2 = b.v.normalized()*11.0
+				weapon_traces.append({"path":PackedVector2Array([point-spark,point+spark*.5]),"life":.12,"color":b.color,"width":3.0})
 			if impact.get("kind")=="mirror" and b.get("rail",false):
 				impact.echo_spread=b.get("spread",1)
 				impact.echo_pierce=b.get("pierce",0)
@@ -2935,6 +3279,7 @@ func move_ammo(dt):
 		b.left-=dt
 		var impact=null
 		var earliest=INF
+		var decoy_hit: Dictionary = {}
 		for q in pilots:
 			if q.hp<=0: continue
 			var radius := 23.0 if covers_wingmate(q) else 10.5
@@ -2955,16 +3300,31 @@ func move_ammo(dt):
 			if fraction>=0 and fraction<earliest:
 				earliest=fraction
 				impact=null
-				decoy.left=maxf(0.0,decoy.left-.4)
-				b.left=0
-		if impact!=null:
+				decoy_hit=decoy
+		if not decoy_hit.is_empty():
+			decoy_hit.left=maxf(0.0,decoy_hit.left-.4)
+			b.left=0
+		elif impact!=null:
 			if impact.has("objective"): contract_director.hit(impact,b.get("impact",1.0))
+			elif impact.get("dodge_armed",false) and impact.boost>0 and impact.shield>0:
+				reward_dodge(impact,origin.lerp(b.p,earliest),b.v)
 			else: damage(impact,b.get("impact",1.0),b.get("source","Incoming fire"),"▲" if b.gold else "•")
 			b.left=0
 		if not cover.is_empty(): b.left=0
 	var bounds := Rect2(Vector2(-25,32),ARENA_SIZE+Vector2(50,30))
 	rounds=rounds.filter(func(b):return b.left>0 and bounds.has_point(b.p))
 	threats=threats.filter(func(b):return b.left>0 and bounds.has_point(b.p))
+
+func reward_dodge(pilot: Dictionary, contact: Vector2, velocity: Vector2) -> void:
+	pilot.erase("dodge_armed")
+	pilot.cool=maxf(0.0,pilot.cool-dash_interval(pilot)*DODGE_RECHARGE)
+	var direction := velocity.normalized()
+	var side := direction.orthogonal()*13.0
+	var tip := contact+direction*17.0
+	var trace := PackedVector2Array([contact-side,tip,contact+side])
+	weapon_traces.append({"path":trace,"life":.30,"color":GOLD})
+	weapon_traces.append({"p":pilot.p,"radius":48.0,"life":.30,"color":GOLD})
+	cue("dodge",-12)
 
 func spray_shards(origin: Vector2, heading: Vector2, power: float, destination: Array):
 	for spread in [-.42,-.19,0.0,.19,.42]:
@@ -3213,32 +3573,24 @@ func burst(p,color,count):
 		var life=rng.randf_range(.14,.42)
 		dust.append({"p":p,"v":v,"life":life,"maxlife":life,"color":color})
 
-func update_music(dt):
-	beat_timer-=dt
-	if beat_timer>0: return
-	var docked: bool = state in ["shop","upgrade"]
-	var intensity := mini(3,chain/5) if chain_left>0.0 else 0
-	beat_timer+=.52 if docked else .215 if boss_arrived and not endless_started else .252
+func update_music(dt: float) -> void:
+	beat_timer -= dt
+	if beat_timer > 0.0: return
+	var flying: bool = state == "flight"
+	var boss: bool = flying and boss_arrived and not endless_started
+	var interval := 0.52
+	if flying:
+		interval = 0.215 if boss else 0.252
+	beat_timer = maxf(0.0, beat_timer + interval)
 	if music:
-		var root=[1.0,.84,.75,.89][int(beat/8)]
-		var step=beat%8
-		if docked:
-			if step==0: audio.cue("pad",-37,root*.75)
-			if step==5: audio.cue("bell",-37,root)
-			beat=(beat+1)%32
-			return
-		if step in [0,4] or (boss_arrived and step==6): audio.cue("kick",-21)
-		if step in [0,3,6]: audio.cue("bass",-22 if step==0 else -26,root)
-		if step%2==1: audio.cue("hat",-31 if step==7 else -35)
-		if step in [1,5,7]:
-			var interval={1:1.0,5:1.5,7:1.19}[step]
-			audio.cue("bell",-28 if boss_arrived else -32,root*interval)
-		if step in [0,4] and (age>=120 or boss_arrived):
-			audio.cue("pad",-28 if boss_arrived else -34,root*(1.0 if step==0 else 1.5))
-		if intensity>=1 and step in [2,5]: audio.cue("bass",-31+intensity*2,root*1.498)
-		if intensity>=2 and step in [2,4,6]: audio.cue("hat",-35+intensity)
-		if intensity>=3 and step in [0,3,6]: audio.cue("bell",-29,root*2.01)
-	beat=(beat+1)%32
+		if flying:
+			var intensity := mini(3, chain / 5) if chain_left > 0.0 else 0
+			SynthScore.play_flight(audio, beat, intensity, boss)
+		elif state == "results":
+			SynthScore.play_results(audio, beat, result_view.get("won", false))
+		else:
+			SynthScore.play_ambient(audio, beat)
+	beat = (beat + 1) % SynthScore.LOOP_LENGTH
 
 func settle_rewards():
 	if xp>=xp_cost():
@@ -3250,7 +3602,8 @@ func settle_rewards():
 
 func reset_dock():
 	dock.clear()
-	dock_cursor=[0,0]
+	dock_cursor.resize(squad)
+	dock_cursor.fill(0)
 	for i in squad:
 		dock.append({"choices":[],"stock":[],"cost":4,"note":"","ready":false})
 
@@ -3436,7 +3789,7 @@ func draw_dock():
 			subtitle="Wave %d cleared  /  Each pilot earned a module reroll" % maxi(1,planned_round()-1)
 		else:
 			subtitle=localized("Wave %d cleared  /  +%d scrap each, including contract bonus")%[maxi(1,planned_round()-1),WAVE_SCRAP+CONTRACT_SCRAP]
-	var local_coop=squad==2 and not online.running
+	var local_coop=squad>1 and not online.running
 	var left=56 if squad>1 else 250
 	var width=510 if squad>1 else 650
 	var focused=get_viewport().gui_get_focus_owner()
@@ -3456,17 +3809,25 @@ func draw_dock():
 		preview.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	var visible_pilots: Array = range(squad)
 	if squad>2:
-		var wingmates: Array = visible_pilots.filter(func(slot): return slot!=online_pilot)
+		var lead_slot: int = online_pilot if online.running else 0
+		var wingmates := dock_wingmates()
 		if dock_view not in wingmates: dock_view=wingmates[0]
 		for j in wingmates.size():
 			var slot: int = wingmates[j]
 			var status := " ✓" if dock[slot].ready else ""
 			var tab: Button = button("P%d%s"%[slot+1,status],Vector2(838+j*86,56),78,view_dock_pilot.bind(slot),slot==dock_view)
+			if local_coop and slot>=2:
+				tab.pivot_offset=tab.size*.5
+				tab.rotation=PI
 			tab.tooltip_text=pilot_display_name(slot)
-		visible_pilots=[online_pilot,dock_view]
+		visible_pilots=[lead_slot,dock_view]
+	if local_coop:
+		for i in squad: pilot_menu_buttons.append([])
 	for column in visible_pilots.size():
 		var i: int = visible_pilots[column]
 		var x=left+column*(width+20)
+		var card_bounds := Rect2(x,153,width,425)
+		if local_coop and i>=2: menu_parent=far_side_menu(card_bounds.get_center())
 		var first=buttons.size()
 		var tint: Color = pilots[i].color
 		var entry=dock[i]
@@ -3474,11 +3835,11 @@ func draw_dock():
 		var locked_items=q.get("locked_items",[])
 		var inactive=entry.ready or (online.running and i!=online_pilot)
 		var card=Panel.new()
-		card.position=Vector2(x,153)
-		card.size=Vector2(width,425)
+		card.position=card_bounds.position
+		card.size=card_bounds.size
 		card.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		card.add_theme_stylebox_override("panel",box(INK,tint.darkened(.6)))
-		ui.add_child(card)
+		menu_parent.add_child(card)
 		var contract_action: bool = shopping and i==0 and planned_round() in [13,14] and run_mode!="Route Map"
 		var route_action: bool = shopping and i==0 and run_mode=="Route Map" and next_round>1
 		var cash_action: bool = shopping and i==0 and endless_started
@@ -3512,7 +3873,7 @@ func draw_dock():
 			var hull="%d/%d"%[q.hp,q.maxhp] if is_equal_approx(q.hp,roundf(q.hp)) else "%.1f/%d"%[q.hp,q.maxhp]
 			if polish_nightmare: hull=hull.replace(".",",")
 			details+=localized("  /  Hull %s")%hull
-		if local_coop: details+="  /  "+localized("WASD + Space" if i==0 else "Arrows + Enter")
+		if local_coop and i<2: details+="  /  "+localized("WASD + Space" if i==0 else "Arrows + Enter")
 		caption(details,Vector2(x+16,205),15,MUTED)
 		var message=PolishNightmare.translate_dock_note(entry.note) if polish_nightmare else entry.note
 		if shopping and entry.ready: message=localized("Ready for launch")
@@ -3609,11 +3970,13 @@ func draw_dock():
 				"service",i,"" if not service.is_empty() else "menu")
 			service_button.disabled=inactive
 			service_button.add_theme_font_size_override("font_size",14)
-		if local_coop: pilot_menu_buttons.append(buttons.slice(first))
+		if local_coop: pilot_menu_buttons[i]=buttons.slice(first)
+		menu_parent=ui
 	var controls="Left / Right Select action   ·   F Lock   ·   R Reroll   ·   Pad X / Y" if shopping else "R or Pad Y to reroll"
 	if local_coop:
 		controls="P1 F / R   ·   P2 , / .   ·   Pad X / Y   —   Lock / Reroll" if shopping else "P1 R   ·   P2 .   ·   Pad Y   —   Reroll"
 	caption(controls,Vector2(left,596),14,MUTED)
+	if squad>2: caption("LB / RB  ·  View wingmates",Vector2(left,617),13,MUTED)
 	if online.running and online.mode!=online.GUEST:
 		button("End this run",Vector2(766,588),280,confirm_end_run.bind(draw_dock))
 	if local_coop:
@@ -3653,6 +4016,30 @@ func view_dock_pilot(slot: int):
 	dock_view=slot
 	draw_dock()
 
+func dock_wingmates() -> Array:
+	var lead: int = online_pilot if online.running else 0
+	return range(squad).filter(func(slot): return slot!=lead)
+
+func cycle_dock_view(step: int):
+	if squad<=2: return
+	var wingmates := dock_wingmates()
+	view_dock_pilot(wingmates[posmod(wingmates.find(dock_view)+step,wingmates.size())])
+
+func back_from_exchange_service(pilot: int):
+	if pilot<0 or pilot>=dock.size(): return
+	var service: String = dock[pilot].get("service","")
+	if not service.is_empty():
+		reveal_dock_pilot(pilot)
+		var parent_service := "" if service=="menu" else "menu"
+		if service=="gift" and squad>2: parent_service="gift_targets"
+		flight_network.dock_action("service",parent_service,pilot)
+
+func reveal_dock_pilot(pilot: int) -> bool:
+	if at_dock() and not online.running and squad>2 and pilot>0 and pilot!=dock_view:
+		view_dock_pilot(pilot)
+		return true
+	return false
+
 func dock_neighbor(selected: Button,controls: Array,direction_key: Vector2) -> Button:
 	var target=selected
 	var best_step=INF
@@ -3687,16 +4074,19 @@ func select_dock_button(pilot: int,control: Button):
 	select_pilot_row(pilot,0)
 
 func navigate_dock(pilot: int,direction_key: Vector2):
+	if reveal_dock_pilot(pilot): return
 	var selected=dock_selection(pilot)
-	if selected==null or selected.disabled: return
 	if pilot_menu_buttons.is_empty():
+		if selected==null or not menu_control_available(selected):
+			focus_menu(int(direction_key.y) if direction_key.y!=0 else 1)
+			return
 		var neighbor=dock_neighbor(selected,buttons,direction_key)
 		neighbor.grab_focus()
-	else:
+	elif selected!=null and not selected.disabled:
 		select_dock_button(pilot,dock_neighbor(selected,pilot_menu_buttons[pilot],direction_key))
 
 func dock_shortcut(pilot: int,action_name: String):
-	if pilot<0 or dock[pilot].ready: return
+	if pilot<0 or reveal_dock_pilot(pilot) or dock[pilot].ready: return
 	var item=""
 	if action_name=="lock":
 		var selected=dock_selection(pilot)
@@ -3920,7 +4310,9 @@ func manifest(page=0):
 		lines.append("%dx %s  /  %s"%[cargo[key],localized(key),item_description(key,active_pilot).replace("\n","  /  ")])
 	var pages=maxi(1,int(ceil(lines.size()/6.0)))
 	page=clampi(page,0,pages-1)
-	var heading := panel(localized("%s   /   Manifest")%pilot_display_name(active_pilot,true),localized("%s   /   %d scrap   /   Page %d of %d")%[localized(q.track),q.wallet,page+1,pages],false)
+	var far_side: bool = active_pilot>=2 and not online.running
+	var heading := panel(localized("%s   /   Manifest")%pilot_display_name(active_pilot,true),
+		localized("%s   /   %d scrap   /   Page %d of %d")%[localized(q.track),q.wallet,page+1,pages],false,far_side)
 	heading.clip_text=true
 	heading.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	heading.size.x=SIZE.x-heading.position.x-56
@@ -3937,12 +4329,13 @@ func manifest(page=0):
 			icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 			icon.position=Vector2(250,panel_y)
 			icon.size=Vector2(22,22)
-			ui.add_child(icon)
+			menu_parent.add_child(icon)
 		var line=caption(lines[idx],Vector2(279,panel_y),14)
 		line.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		line.size.x=SIZE.x-307
 		line.tooltip_text=lines[idx]
 		panel_y+=26
+	menu_parent=ui
 
 func switch_manifest():
 	active_pilot=(active_pilot+1)%squad
@@ -4013,7 +4406,9 @@ func show_results():
 		button("Return to lobby",Vector2(352,544),280,flight_network.to_lobby)
 	else:
 		caption("The host can launch again or return to the lobby.",Vector2(56,504),16,MUTED)
-	if supported_share(): button("Copy flight code",Vector2(647,544),215,share_flight)
+	if supported_share():
+		var share_button: Button = button("Copy flight code",Vector2(647,544),215,share_flight)
+		share_button.set_meta("share_flight",true)
 	if not won and not archive.result_record.is_empty():
 		button("Damage report",Vector2(647,595),215,archive.damage_report.bind(archive.result_record,show_results))
 	if archive.recent.size()>1:

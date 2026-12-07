@@ -30,6 +30,17 @@ func tap_pad(device, button_index):
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
+func click_control(control: Control):
+	var click := InputEventMouseButton.new()
+	click.button_index=MOUSE_BUTTON_LEFT
+	click.position=control.get_global_transform_with_canvas()*(control.size*.5)
+	click.global_position=click.position
+	click.pressed=true
+	root.push_input(click,true)
+	click=click.duplicate()
+	click.pressed=false
+	root.push_input(click,true)
+
 func check_crew_navigation(game):
 	game.hangar()
 	var solo=game.buttons.find(game.buttons.filter(func(b): return b.text=="Launch solo")[0])
@@ -49,7 +60,7 @@ func check_crew_navigation(game):
 	tap_pad(33, JOY_BUTTON_DPAD_UP)
 	check(root.gui_get_focus_owner() == game.buttons[solo+1], "D-pad navigates from a nonzero controller ID")
 	tap_pad(33, JOY_BUTTON_A)
-	check(game.state == "crew" and game.buttons.size() == 8, "Cross opens co-op from a nonzero controller ID")
+	check(game.state == "crew" and game.buttons.size() == 9, "Cross opens co-op from a nonzero controller ID")
 	if game.pilot_menu_outlines.size() != 2:
 		check(false, "Local co-op draws two selectors")
 		return
@@ -197,7 +208,7 @@ func check_rail_aim(game):
 	check(game.buttons[3].text.ends_with("On"), "Auto Aim defaults to on")
 	game.buttons[3].pressed.emit()
 	check(game.buttons[3].text.ends_with("Off") and root.gui_get_focus_owner() == game.buttons[3], "The Settings toggle shows Off and keeps focus")
-	var reopened = load("res://FlightDeck.tscn").instantiate()
+	var reopened = load("res://FlightGame.tscn").instantiate()
 	reopened.settings_path = game.settings_path
 	root.add_child(reopened)
 	check(not reopened.auto_aim, "Auto Aim Off survives restarting the game")
@@ -227,6 +238,164 @@ func check_rail_aim(game):
 	Input.flush_buffered_events()
 	game.buttons[3].pressed.emit()
 	check(game.auto_aim and game.buttons[3].text.ends_with("On"), "The Settings toggle can turn Auto Aim back on")
+
+func check_touch_joystick(game):
+	game.options()
+	var joystick_button: Button = game.buttons.filter(func(b): return b.text.begins_with("Virtual joystick"))[0]
+	var setting_index: int = game.buttons.find(joystick_button)
+	check(joystick_button.text.ends_with("On"), "Virtual joystick defaults to on")
+
+	var press := InputEventScreenTouch.new()
+	press.index = 3
+	press.position = Vector2(270,400)
+	press.pressed = true
+	var drag := InputEventScreenDrag.new()
+	drag.index = press.index
+	drag.position = press.position + Vector2(100,0)
+	var release := press.duplicate() as InputEventScreenTouch
+	release.pressed = false
+
+	root.push_input(press,true)
+	check(game.touch_sticks.is_empty(), "Touching Settings does not activate the flight joystick")
+	game.launch(2)
+	root.push_input(press,true)
+	check(game.touch_sticks.has(0) and game.touch_sticks[0].origin == press.position
+		and game.direction(0) == Vector2.ZERO, "The joystick starts neutral at the point touched")
+	var other_drag := drag.duplicate() as InputEventScreenDrag
+	other_drag.index += 1
+	root.push_input(other_drag,true)
+	check(game.direction(0) == Vector2.ZERO, "A second finger does not steer the active joystick")
+	root.push_input(drag,true)
+	check(game.direction(0).is_equal_approx(Vector2.RIGHT) and game.direction(1) == Vector2.ZERO,
+		"Dragging beyond the joystick radius steers only the first local pilot at full speed")
+	game.auto_aim = false
+	check(game.local_aim(0).is_equal_approx(Vector2.RIGHT), "Touch steering also provides aim with Auto Aim off")
+	game.auto_aim = true
+	root.push_input(release,true)
+	check(game.touch_sticks.is_empty() and game.direction(0) == Vector2.ZERO, "Lifting the finger hides the joystick and stops steering")
+
+	root.push_input(press,true)
+	root.push_input(drag,true)
+	game.show_pause()
+	game.resume()
+	root.push_input(drag,true)
+	check(game.touch_sticks.is_empty() and game.direction(0) == Vector2.ZERO, "Resuming flight requires a fresh touch")
+
+	game.options()
+	game.buttons[setting_index].pressed.emit()
+	check(game.buttons[setting_index].text.ends_with("Off") and root.gui_get_focus_owner() == game.buttons[setting_index],
+		"The joystick switch updates and keeps focus")
+	var reopened = load("res://FlightGame.tscn").instantiate()
+	reopened.settings_path = game.settings_path
+	root.add_child(reopened)
+	check(not reopened.touch_joystick_enabled, "Virtual joystick Off survives restarting the game")
+	reopened.free()
+	game.launch(1)
+	root.push_input(press,true)
+	root.push_input(drag,true)
+	check(game.touch_sticks.is_empty() and game.direction(0) == Vector2.ZERO, "Disabling the joystick prevents touch steering")
+	game.options()
+	game.buttons[setting_index].pressed.emit()
+
+func check_local_squad(game):
+	game.hangar()
+	game.buttons.filter(func(b): return b.text=="Launch local co-op")[0].pressed.emit()
+	game.buttons.back().pressed.emit()
+	check(game.pilot_menu_buttons.size()==3 and game.buttons.back().text.ends_with("3"), "Crew size selector opens three pilot loadouts")
+	game.launch(3)
+	var upper_right := InputEventScreenTouch.new()
+	upper_right.pressed=true
+	upper_right.position=Vector2(850,175)
+	root.push_input(upper_right,true)
+	check(game.squad==3 and game.touch_sticks.is_empty(), "A three-pilot flight leaves the fourth corner free")
+
+	game.crew_screen(3)
+	game.buttons.back().pressed.emit()
+	check(game.pilot_menu_buttons.size()==4 and game.buttons.back().text.ends_with("4"), "Crew size selector opens four pilot loadouts")
+	for slot in 4:
+		var hull_button: Button = game.pilot_menu_buttons[slot][0]
+		var selected: Button = game.pilot_menu_buttons[slot][game.crew_cursor[slot]]
+		var right := Vector2.RIGHT if slot<2 else Vector2.LEFT
+		check(hull_button.get_global_transform().x.is_equal_approx(right)
+			and game.pilot_menu_outlines[slot].get_global_transform().is_equal_approx(selected.get_global_transform()),
+			"Only the far-side pilots' crew cards and focus outlines rotate")
+	game.change_local_pilot_name("Quill",3)
+	var original_hull: String = game.local_hull(3)
+	click_control(game.pilot_menu_buttons[3][0])
+	var fourth_hull: String = game.local_hull(3)
+	check(fourth_hull!=original_hull,"A click on the rotated hull button changes Pilot 4's selection")
+	game.buttons.filter(func(b): return b.text=="Choose difficulty  /  Pilot 01")[0].pressed.emit()
+	check(game.state=="difficulty" and game.difficulty_crew==4, "Flight setup uses the selected crew size")
+	game.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].pressed.emit()
+	game.buttons.filter(func(b): return b.text=="Start new flight")[0].pressed.emit()
+	check(game.pilots.size()==4 and game.pilots[3].rig==fourth_hull and game.pilot_display_name(3)=="Quill",
+		"All four selected pilots launch together")
+	var original_layout: int = game.hud_layout
+	for layout in game.HUD_LAYOUTS.size():
+		game.hud_layout=layout
+		check(game.pilot_hud_transform(0).x.is_equal_approx(Vector2.RIGHT)
+			and game.pilot_hud_transform(2).x.is_equal_approx(Vector2.LEFT)
+			and game.pilot_hud_transform(3).origin.x>game.SIZE.x*.5,
+			"Far-side stats face the top edge in every HUD layout")
+	game.hud_layout=original_layout
+	game.active_pilot=3
+	game.manifest()
+	check(game.buttons[0].get_global_transform().x.is_equal_approx(Vector2.LEFT),"Pilot 4 reads their cargo manifest from the top edge")
+	click_control(game.buttons[0])
+	check(game.active_pilot==0 and game.buttons[0].get_global_transform().x.is_equal_approx(Vector2.RIGHT),
+		"Switching from the flipped manifest to Pilot 1 restores the upright view")
+	game.resume()
+
+	var corners := [Vector2(200,450),Vector2(850,450),Vector2(200,175),upper_right.position]
+	var headings := [Vector2.RIGHT,Vector2.UP,Vector2.DOWN,Vector2.LEFT]
+	for slot in 4:
+		var press := InputEventScreenTouch.new()
+		press.index=30+slot
+		press.position=corners[slot]
+		press.pressed=true
+		root.push_input(press,true)
+		var drag := InputEventScreenDrag.new()
+		drag.index=press.index
+		drag.position=press.position+headings[slot]*500
+		root.push_input(drag,true)
+	check(game.touch_sticks.size()==4,"Each corner can hold a joystick at the same time")
+	for slot in 4:
+		check(game.direction(slot).is_equal_approx(headings[slot]),"Each finger steers its original pilot even after crossing into another corner")
+		var start: Vector2 = game.pilots[slot].p
+		game.move_pilot(slot,.05)
+		check((Vector2(game.pilots[slot].p)-start).dot(headings[slot])>0,"Each joystick moves its ship")
+	var release := InputEventScreenTouch.new()
+	release.index=32
+	root.push_input(release,true)
+	check(game.touch_sticks.size()==3 and game.direction(2)==Vector2.ZERO
+		and game.direction(3).is_equal_approx(Vector2.LEFT),"Lifting one finger stops only its own pilot")
+
+	game.start_exchange()
+	check(game.touch_sticks.is_empty() and game.dock.size()==4,"Docking clears every joystick and gives each pilot a shop")
+	game.pilot_pads=[33,22,44,55]
+	tap_pad(44,JOY_BUTTON_A)
+	check(game.dock_view==2 and game.dock.all(func(entry): return not entry.ready),
+		"A hidden pilot can reveal their dock with a controller before taking an action")
+	click_control(game.buttons.filter(func(b): return b.text=="P4")[0])
+	check(game.dock_view==3 and not game.pilot_menu_buttons[3].is_empty(),"The fourth pilot can open their shop from the tabs")
+	var services: Button = game.pilot_menu_buttons[3].filter(func(b): return b.text=="Services")[0]
+	click_control(services)
+	var loan: Button = game.pilot_menu_buttons[3].filter(func(b): return b.text.begins_with("Borrow"))[0]
+	check(loan.get_global_transform().x.is_equal_approx(Vector2.LEFT),"Exchange services face the pilot using the shop")
+	click_control(game.pilot_menu_buttons[3].filter(func(b): return b.text=="Stock")[0])
+	check(game.save_flight(),"A four-pilot local flight can be saved at the Exchange")
+	var checkpoint: Dictionary = game.FlightSave.read(game.settings_path,false)
+	check(checkpoint.get("squad")==4,"The local save accepts a four-pilot crew")
+	if checkpoint.is_empty(): return
+	game.hangar()
+	game.buttons.filter(func(b): return b.text=="Resume flight")[0].pressed.emit()
+	check(game.state=="shop" and game.squad==4 and game.pilot_display_name(3)=="Quill","Continuing a local save restores the full crew and dock")
+	for slot in 4:
+		if slot>0: game.view_dock_pilot(slot)
+		var ready: Button = game.buttons.filter(func(b): return b.get_meta("dock_action",[])==[slot,"leave",""])[0]
+		click_control(ready)
+	check(game.state=="flight" and game.touch_sticks.is_empty(),"All four pilots can ready up and resume with fresh controls")
+	game.change_local_pilot_name("",3)
 
 func check_ore_deposits(game):
 	game.launch(1)
@@ -578,7 +747,7 @@ func check_gear_tradeoffs(game):
 	check(pilot.wallet==wallet+5, "Recycler drum adds one scrap to the normal four-scrap payout")
 
 func run_checks():
-	var game = load("res://FlightDeck.tscn").instantiate()
+	var game = load("res://FlightGame.tscn").instantiate()
 	game.polish_nightmare = false
 	game.settings_path="user://regression-%d.cfg"%OS.get_process_id()
 	root.add_child(game)
@@ -589,6 +758,8 @@ func run_checks():
 	game.set_physics_process(false)
 	game.selected_danger=0
 	check_projectiles_and_run_controls(game)
+	check_touch_joystick(game)
+	check_local_squad(game)
 	game.launch(2)
 	check(game.GOODS.size()==game.Catalog.SETS.size()*5+8, "Each equipment set has five pieces alongside eight standalone items")
 	var equipment_with_drawbacks := []
@@ -1102,7 +1273,7 @@ func check_flight_resume(game):
 	game.pause_run()
 	game.suspend_flight()
 	check(game.state=="hangar" and game.buttons[0].text=="Resume flight", "Saving from pause exposes Resume flight in the hangar")
-	var reopened=load("res://FlightDeck.tscn").instantiate()
+	var reopened=load("res://FlightGame.tscn").instantiate()
 	reopened.polish_nightmare = false
 	reopened.settings_path=game.settings_path
 	root.add_child(reopened)
@@ -1110,7 +1281,7 @@ func check_flight_resume(game):
 	reopened.buttons[0].pressed.emit()
 	check(reopened.state=="flight" and reopened.age==211.75 and reopened.next_dock==240 and reopened.score==1234, "A fresh scene resumes the saved round, time and score")
 	check(reopened.run_danger==6 and reopened.squad==2 and reopened.pilots[1].wallet==79 and reopened.rng.state==random_state, "The checkpoint preserves difficulty, both pilots and the random stream")
-	check(reopened.local_pilot_names == ["W", "Łuna"] and reopened.pilot_display_name(1) == "Łuna", "Pilot names survive reopening the game and resuming a flight")
+	check(reopened.local_pilot_names.slice(0,2) == ["W", "Łuna"] and reopened.pilot_display_name(1) == "Łuna", "Pilot names survive reopening the game and resuming a flight")
 	if reopened.state=="flight" and not reopened.swarm.is_empty():
 		check(is_same(reopened.rounds[0].hit[0],reopened.swarm.back()) and is_same(reopened.missiles[0].target,reopened.swarm.back()), "Restored projectiles reference the live enemy")
 		check(reopened.swarm.back().phase==2 and reopened.swarm.back().get("charge_to")==enemy.charge_to, "Resuming preserves an Overload charge in progress")

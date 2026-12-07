@@ -14,6 +14,8 @@ var join_endpoint = ""
 var join_port = str(30741)
 var directory_url = ""
 var _copying_invite = false
+var _fields_and_lists: Array[Control] = []
+var _refresh_pending := false
 
 func _init(flight, online):
 	game = flight
@@ -24,10 +26,24 @@ func _init(flight, online):
 	directory_url = session.directory_url
 
 func show():
+	_refresh_pending = false
 	if session.mode == session.HOST or session.has_partner():
 		_show_lobby()
 	else:
 		_show_connect()
+
+func refresh():
+	if game.controller_keyboard != null:
+		_refresh_pending = true
+		return
+	var state: String = game.state
+	var focused := game.get_viewport().gui_get_focus_owner() as Control
+	var position := focused.position if focused != null else Vector2.INF
+	show()
+	if game.state == state: game.focus_spatial_menu_at(position)
+
+func finish_edit():
+	if _refresh_pending: refresh()
 
 func _show_connect():
 	game.state = "online"
@@ -54,6 +70,7 @@ func _show_connect():
 	var tab_x := 615
 	for tab in tabs:
 		var tab_button: Button = game.button(tab[0], Vector2(tab_x, 170), tab[2], _open_tab.bind(tab[1]), connect_tab == tab[1])
+		tab_button.set_meta("online_tab", tab[1])
 		tab_button.add_theme_font_size_override("font_size", 15)
 		tab_button.disabled = connecting
 		tab_x += int(tab[2]) + 6
@@ -62,6 +79,7 @@ func _show_connect():
 		"address": _join_by_address(connecting)
 		"friends": _friends(connecting)
 	var back_button: Button = game.button("Cancel connection" if connecting else "Return to hangar", Vector2(56, 580), 280, back)
+	game.setup_spatial_menu(_fields_and_lists)
 	if connecting:
 		back_button.grab_focus()
 	_status()
@@ -70,6 +88,7 @@ func _open_tab(tab: String):
 	connect_tab = tab
 	selected_server = 0
 	show()
+	game.focus_menu_control("online_tab", tab)
 
 func _wifi_games(connecting: bool):
 	game.caption("Connect both PCs to the same Wi-Fi network.", Vector2(615, 230), 16, game.MUTED)
@@ -102,6 +121,7 @@ func _server_list(rooms: Array, position: Vector2, size: Vector2, connecting: bo
 	else:
 		list.add_item(game.localized("Wi-Fi games will appear here." if wifi else "Refresh to find open lobbies."))
 		list.set_item_disabled(0,true)
+		list.focus_mode = Control.FOCUS_NONE
 
 func _join_by_address(connecting: bool):
 	_field("Server IP or hostname", join_endpoint, Vector2(615,235), 345, 253, func(value): join_endpoint = value, connecting)
@@ -119,6 +139,7 @@ func _list(position: Vector2, size: Vector2, connecting: bool) -> ItemList:
 	list.add_theme_constant_override("v_separation", 7)
 	list.focus_mode = Control.FOCUS_NONE if connecting else Control.FOCUS_ALL
 	game.ui.add_child(list)
+	_fields_and_lists.append(list)
 	return list
 
 func _endpoint_label(endpoint: String, port: int) -> String:
@@ -175,6 +196,7 @@ func _show_lobby():
 		game.button("Cancel ready" if session.local_ready else "Ready for launch", Vector2(56, 449), 476, _ready_up, true)
 	_partner(hosting)
 	game.button("Close lobby" if hosting else "Leave lobby", Vector2(56, 580), 280, back)
+	game.setup_spatial_menu()
 	_status()
 
 func _partner(hosting: bool):
@@ -232,9 +254,10 @@ func _partner(hosting: bool):
 
 func _select_pilot(id: int):
 	selected_pilot = id
-	show()
+	refresh()
 
 func _background(title: String, subtitle: String):
+	_fields_and_lists.clear()
 	game.draw_menu_background(.93)
 	game.caption(title, Vector2(53, 35), 49)
 	game.caption(subtitle, Vector2(56, 110), 18, game.MUTED)
@@ -257,10 +280,13 @@ func _field(label: String, value: String, position: Vector2, width: int, limit: 
 	input.position = position + Vector2(0, 25)
 	input.size = Vector2(width, 38)
 	input.editable = not locked
+	input.focus_mode = Control.FOCUS_NONE if locked else Control.FOCUS_ALL
+	input.set_meta("field_label", game.localized(label))
 	input.add_theme_stylebox_override("normal", game.box(game.INK, game.MUTED))
 	input.add_theme_font_size_override("font_size", 16)
 	input.text_changed.connect(update)
 	game.ui.add_child(input)
+	_fields_and_lists.append(input)
 	if game.polish_nightmare:
 		game.PolishNightmare.translate_popup(input.get_menu())
 	return input

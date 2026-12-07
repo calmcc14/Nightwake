@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Deck = preload("res://FlightDeck.tscn")
+const Deck = preload("res://FlightGame.tscn")
 var failures = 0
 
 func _initialize():

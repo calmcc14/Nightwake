@@ -1,7 +1,7 @@
 extends SceneTree
 ## Tests the expanded world's rules and the connection between flight, dock, and local records.
 
-const Deck = preload("res://FlightDeck.tscn")
+const Deck = preload("res://FlightGame.tscn")
 var game
 var failures := 0
 
@@ -81,6 +81,75 @@ func check_stages():
 	flight("Aurora Veil")
 	position=game.StageLayout.position(game.stage_sites[0],game.age)
 	check(game.StageLayout.in_aurora(game.stage_sites,position,game.age),"The Aurora has active interference bands")
+
+func check_combat_feedback():
+	flight("Graveyard Grid",2)
+	var lead: Dictionary = game.pilots[0]
+	var wing: Dictionary = game.pilots[1]
+	var origin: Vector2 = lead.p
+	game.stage_sites=[{"kind":"wreck","p":origin+Vector2(55,0),"r":24.0}]
+	game.barrier_age=-1.0
+	game.ore_deposits.clear()
+	target("sentinel",origin+Vector2(105,0))
+	var exposed := target("sentinel",origin+Vector2(0,-170))
+	exposed.velocity=Vector2(165,0)
+	lead.fire=0.0
+	game.move_pilot(0,.016)
+	check(game.rounds.size()==1 and game.rounds[0].v.x>100 and game.rounds[0].v.y<0,
+		"Auto Aim leads an exposed moving enemy past a closer enemy behind cover")
+	if not game.rounds.is_empty():
+		var hp: float = exposed.hp
+		for frame in 23:
+			exposed.p+=exposed.velocity*.016
+			game.move_ammo(.016)
+		check(exposed.hp<hp and game.weapon_traces.any(func(trace): return trace.has("path")),
+			"The led rail hits the moving target and leaves a visible impact")
+	game.swarm.erase(exposed)
+	check(game.automatic_rail_aim(lead,game.rail_reach(lead),0)==Vector2.ZERO,
+		"Auto Aim holds fire when every target is behind cover")
+	game.ore_deposits=[{"p":origin+Vector2(0,100),"r":24.0,"hp":3}]
+	check(game.automatic_rail_aim(lead,game.rail_reach(lead),0)==Vector2.DOWN,
+		"Auto Aim falls back to exposed ore ahead of a blocked enemy")
+
+	game.stage_sites.clear()
+	game.rounds.clear()
+	lead.shield=0.0
+	game.dash(0)
+	check(game.save_flight(),"Flight can checkpoint during a dash")
+	game.restore_flight(game.FlightSave.read(game.settings_path,false))
+	lead=game.pilots[0]
+	wing=game.pilots[1]
+	game.stage_sites.clear()
+	var bolt := {"p":origin-Vector2(42,0),"v":Vector2(360,0),"left":1.0,"gold":false}
+	var full_cooldown: float = lead.cool
+	var wing_cooldown: float = wing.cool
+	var lead_hull: float = lead.hp
+	game.threats=[bolt.duplicate(),bolt.duplicate()]
+	game.move_ammo(.15)
+	check(lead.hp==lead_hull and is_equal_approx(lead.cool,full_cooldown*.7) and wing.cool==wing_cooldown,
+		"Resuming mid-dash preserves one block reward for the pilot who dodges")
+	lead.cool=0.0
+	lead.shield=.5
+	game.dash(0)
+	game.threats=[bolt.duplicate()]
+	game.move_ammo(.15)
+	check(lead.cool==full_cooldown, "A pre-existing shield absorbs fire without a dodge reward")
+	lead.cool=0.0
+	lead.shield=0.0
+	game.dash(0)
+	lead.boost=0.0
+	game.threats=[bolt.duplicate()]
+	game.move_ammo(.15)
+	check(lead.cool==full_cooldown, "Lingering dash protection absorbs fire after the boost reward window")
+
+	var back_decoy := {"p":origin-Vector2(14,0),"left":1.2}
+	var front_decoy := {"p":origin-Vector2(25,0),"left":1.2}
+	lead.decoy=back_decoy
+	wing.decoy=front_decoy
+	game.threats=[bolt.duplicate()]
+	game.move_ammo(.15)
+	check(back_decoy.left==1.2 and is_equal_approx(front_decoy.left,.8),
+		"Only the first decoy along the bolt's path intercepts it")
 
 func check_edge_fog():
 	flight("Heliopause",2)
@@ -424,6 +493,13 @@ func check_contracts_and_crew():
 	check(crossed_health-cross_enemy.hp>1.5,"Opposite-side crossfire arms the next hit")
 	game.use_flight_action(0,"ping")
 	check(not game.pilot_pings.is_empty() or cross_enemy.has("ping"),"A pilot can signal a location or target")
+	for keycode in [KEY_0,KEY_KP_0]:
+		wing.ping_cool=0.0
+		var ping_key := InputEventKey.new()
+		ping_key.keycode=keycode
+		ping_key.pressed=true
+		game._input(ping_key)
+		check(wing.ping_cool>0.0,"Both number-row and numpad zero signal as Pilot 2")
 	lead.a=0.0
 	wing.p=center+Vector2(0,-64)
 	wing.a=PI*.5
@@ -516,7 +592,17 @@ func check_objectives_near_fog():
 		"The repair cache spawns in reach of a pilot near the fog")
 
 func check_modes_and_archive():
-	flight("Heliopause",1,"Quick Flight")
+	flight()
+	game.mode_screen(4,true)
+	game.hangar()
+	var quick_flight: Button = game.buttons.filter(func(button): return button.text=="Quick Flight")[0]
+	quick_flight.pressed.emit()
+	check(game.state=="crew" and game.selected_mode=="Quick Flight","The hangar opens solo Quick Flight setup directly")
+	game.buttons[-2].pressed.emit()
+	check(game.state=="difficulty" and game.difficulty_crew==1,"The Quick Flight shortcut opens setup for one pilot")
+	game.buttons.back().pressed.emit()
+	check(game.state=="difficulty" and game.buttons[0].text=="Back to difficulty","Quick Flight protects an existing save")
+	game.buttons.back().pressed.emit()
 	check(game.next_dock==22 and game.boss_start_time()==176 and game.warden_max_hull()<game.warden_hull(),"Quick Flight shortens waves and the boss")
 	flight("Heliopause",1,"Endless Wake")
 	game.age=606.2
@@ -602,6 +688,7 @@ func run_checks():
 	game.sound=false
 	game.music=false
 	check_stages()
+	check_combat_feedback()
 	check_edge_fog()
 	check_flight_actions_and_weapons()
 	check_encounters()

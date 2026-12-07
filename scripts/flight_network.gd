@@ -287,6 +287,7 @@ func _receive_phase(at_revision: int, data: Dictionary):
 		session.running = true
 		game.assign_online_pad(slot)
 		game.result_recorded = false
+		game.audio.stop_music()
 		game.beat = 0
 		game.beat_timer = 0
 	if _guest_dock_revision != data.guest_dock_revision:

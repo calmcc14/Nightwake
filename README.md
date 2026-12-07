@@ -1,10 +1,29 @@
 # Nightwake
-A native Godot 4 arcade survival game with solo play, two-player local co-op, and up to four-player online co-op. Uses the Compatibility renderer.
+A native Godot 4 arcade survival game with solo play and co-op for up to four pilots, locally or online. Windows defaults to Direct3D 12 with Godot's Mobile renderer. Other platforms use the Compatibility renderer.
 
 ## Play
 
 - [Play in your browser](https://calmcc14.github.io/Nightwake/) for solo and local co-op.
 - [Download Nightwake for Windows](https://github.com/calmcc14/Nightwake/releases/latest) for solo, local co-op, and online co-op.
+
+### macOS
+
+Nightwake builds as a universal app for Apple silicon and Intel Macs. Extract `Nightwake-macOS.zip` and open `Nightwake.app`. The export preset uses ad-hoc signing for local testing. Public downloads should be signed with a Developer ID and notarized for Gatekeeper. [Godot macOS export guide](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_macos.html)
+
+If macOS blocks this local test build on first launch, use **System Settings → Privacy & Security → Open Anyway** after trying to open the app. [Apple launch instructions](https://support.apple.com/en-us/102445)
+
+If your Mac uses the function row for media controls, hold **Fn** for **F8** or **F11**. You can also save a replay from the results screen and toggle fullscreen in Settings.
+
+### Linux
+
+Extract `Nightwake-Linux-x86_64.zip` on a 64-bit Intel or AMD Linux computer and launch `Nightwake-Linux-x86_64`. Use matching game builds for online co-op with other desktop platforms.
+
+### Android preview
+
+The **Android Preview** Godot export preset creates a signed test APK for 64-bit ARM Android devices. It runs in landscape and installs as **Nightwake Preview**, separately from any future store release. This is not a Google Play build.
+
+Touch and drag to steer. In solo and online flight, tap the right-side buttons for dash, secondary fire, brake/tow, beacon recall, or ping; Pause is available in every flight. Local touch co-op still assigns movement by each pilot's area and does not add individual touch action buttons. Gamepads still use the standard controls.
+
 
 ### Run from source
 
@@ -14,21 +33,25 @@ Extract the archive, open the Godot Project Manager, choose **Import**, select *
 | --- | --- | --- | --- | --- |
 | Player 1 | WASD | Automatic | Space | Esc |
 | Player 2 | Arrow keys | Automatic | Enter | Esc |
-| Controller | Left stick | Right stick | A / bottom face button | Start |
+| Controller | Left stick or D-pad | Right stick | A / bottom face button | Start |
+
+On a touchscreen, touch and drag to steer. In local co-op, Player 1 uses the lower-left corner and Player 2 the lower-right. Players 3 and 4 use the upper-left and upper-right corners, and their personal menus and flight stats face that side of the screen. Set the crew size under **Launch local co-op → Local pilots**. **Settings → Virtual joystick** enables or disables touch steering.
 
 | Action | Player 1 | Player 2 | Controller |
 | --- | --- | --- | --- |
 | Brake or tow a downed wingmate | Q | Comma | B / Circle |
 | Place or recall to a beacon | E | Period | X / Square |
 | Fire the Scrap Cannon, if equipped | F | Slash | Right bumper |
-| Ping a target or send a distress pulse while downed | G | Numpad 0 | Y / Triangle |
-| Save the last eight seconds as a replay | F8 | F8 | Save from the results screen |
+| Ping a target or send a distress pulse while downed | G | 0 or Numpad 0 | Y / Triangle |
+| Save the last eight seconds as a replay | F8 | F8 | Back / View / Share |
 
-Hold the right stick to aim and fire your rail. **Settings → Auto Aim** is on by default. When you aren’t aiming, the rail leads the nearest enemy in range. If none are in range, it aims at nearby ore deposits. With Auto Aim off, use the right stick or move with the keyboard to aim and fire. The preference is saved locally and applies to both local pilots or to your own pilot in online co-op. The arc below your ship shows dash recharge. A dash pressed just before recharge finishes fires as soon as it’s ready.
+Hold the right stick to aim and fire your rail. **Settings → Auto Aim** is on by default. When you aren’t aiming, the rail leads the nearest enemy in range with a clear shot, then looks for exposed ore. With Auto Aim off, use the right stick, movement keys, or touch steering to aim and fire. The preference is saved locally and applies to the local crew or to your own pilot in online co-op. The arc below your ship shows dash recharge. A dash pressed just before recharge finishes fires as soon as it’s ready. If your dash shield blocks a shot during the boost, you recover 30% of the full recharge once per dash. A gold flash and a chime mark the block.
 
-Solo also accepts arrow keys and Enter. Controllers are assigned by connection order when the local co-op crew screen opens or when a solo run launches. In local play, disconnecting a pilot’s controller pauses flight and preserves the other pilot’s assignment. A replacement fills the vacant slot. Menus support the mouse, arrow keys, D-pad, and left stick. Tilt the stick once per menu step and return it to center between steps. Clicking the left stick also confirms menu selections. Cross (Xbox A) confirms or dashes, Circle (Xbox B) goes back, and Options (Xbox Start) pauses or resumes. Press **F11** or use Settings to toggle fullscreen. Reduced motion turns off camera shake and particle trails while preserving combat warnings.
+Solo also accepts arrow keys and Enter. Xbox, PlayStation, and other gamepads with a standard Godot mapping use the same controls. The controller that opens local crew setup takes Pilot 1, and the rest are assigned by connection order. In solo and online, the most recently used menu controller becomes your flight controller. In local play, disconnecting a pilot’s controller pauses flight and preserves the other pilots’ assignments. A replacement fills the vacant slot.
 
-On the shared local co-op crew screen, each pilot has a separate selector for their hull, build, and secondary weapon. Use the assigned controller, or use W/S and Space for Pilot 1 and the arrow keys and Enter for Pilot 2. Pilot 1 can continue to difficulty or return to the hangar. The mouse can select any option.
+Use the D-pad or left stick to navigate menus and lists. Tilt the stick once per menu step and return it to center between steps. **A / Cross** or a left-stick click confirms, **B / Circle** goes back, and **Start / Options** pauses or resumes flight or replay. Select a text field to open the on-screen keyboard for pilot names, addresses, and invite or flight codes. Use **X / Square** to switch case, **Y / Triangle** to erase, the bumpers to move the caret, and **Start / Options** to keep your edits. Select **Paste** on the keyboard to use a code from the clipboard. Press **F11** or use Settings to toggle fullscreen. Reduced motion turns off camera shake and particle trails while preserving combat warnings.
+
+On the shared local co-op crew screen, each pilot has a separate selector for their hull, build, and secondary weapon. Use the assigned controller, or use W/S and Space for Pilot 1 and the arrow keys and Enter for Pilot 2. Press **X / Square** on your controller to edit your pilot name. Pilot 1 can continue to difficulty or return to the hangar. The mouse can select any option.
 
 Enter an optional pilot name on the crew screen for solo or local co-op. Nightwake remembers each local pilot's name and shows it on the flight HUD, at the Exchange, and in the cargo manifest. Online flights use the names from the lobby.
 
@@ -42,11 +65,13 @@ Launch Nightwake on April 1 in your computer’s local time to play **Polski Kos
 
 ### Same Wi-Fi network
 
-1. On each PC, open **Wi-Fi & online co-op** and stay on the **Wi-Fi** tab.
+1. On each computer, open **Wi-Fi & online co-op** and stay on the **Wi-Fi** tab.
 2. One player selects **Host Wi-Fi game**. Everyone else selects **Find Wi-Fi games**, picks the host's lobby, and selects **Join selected game**.
 3. The host chooses the map, danger, and flight mode while guests outfit their ships. The lobby shows guests the host's current choices. Each guest selects **Ready for launch** when they're ready to depart.
 
 The game picks the host address and port automatically. The host can also choose **Copy invite code** to share a six-character code. Guests on the same network enter it under **Join by invite**. If discovery is unavailable, use **Copy direct invite** to share the longer code.
+
+On macOS, allow local network access when prompted for Wi-Fi co-op. You can manage it under **System Settings → Privacy & Security → Local Network**. [Apple local network privacy guide](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 
 ### Internet play and saved friends
 
@@ -56,7 +81,7 @@ Six-character internet codes require the host and guests to use the same updated
 
 To save a friend, select a wingmate in the host's lobby and send a friend request, or send one to the host as a guest. **Join selected friend** uses the last address where you joined that pilot as host. Use a fresh invite after their address or port changes.
 
-On each PC, either keyboard layout works. Any pilot can pause. Each pilot makes their own choices at the Exchange, where the whole crew sees the next stage and any Route Map changes the host makes. The flight HUD shows the current stage.
+In online play, either keyboard layout works. Any pilot can pause. Each pilot makes their own choices at the Exchange, where the whole crew sees the next stage and any Route Map changes the host makes. The flight HUD shows the current stage.
 
 If a guest disconnects during a flight, the host saves and returns the crew to the lobby. Once the same pilots rejoin and ready up, the host can select **Resume flight**. Pilots keep their original ships and equipment even when they reconnect in a different order.
 
@@ -69,7 +94,7 @@ The shared directory is included in [server/lobby_directory.py](server/lobby_dir
 For internet matchmaking, run the directory on a reachable server. For example, run `python server/lobby_directory.py --bind 0.0.0.0 --port 443 --cert fullchain.pem --key privkey.pem` with the PEM files for the directory hostname. Set its HTTPS URL in each game, or distribute it as `nightwake/online/directory_url` in Project Settings for new profiles. The directory lists the host's connection IP and game port. Hosting a public lobby shares that endpoint and the pilot name in the list. Gameplay still connects directly to the host over UDP.
 
 ## Flight notes
-After outfitting your crew, choose a map and **Danger 0–5 or Nightmare**. Danger 0 is available immediately with no modifiers. Win a run to unlock the next danger through Danger 5. Selection and progression are saved locally.
+After outfitting your crew, use the arrows beside the stage preview to browse the maps and choose **Danger 0–5 or Nightmare**. Daily Flight and shared flight codes set the starting map and danger. Danger 0 is available immediately with no modifiers. Win a run to unlock the next danger through Danger 5. Selection and progression are saved locally.
 
 | Difficulty | Rules |
 | --- | --- |
@@ -85,7 +110,7 @@ Nightmare requires **ten unique Danger 5 hull and map victories**. Each hull and
 
 ### Maps
 
-Each arena is **4,608 × 2,592 world units**. The camera follows the pilot in solo and online play, and zooms to keep both pilots in view in local co-op. Obscuring fog surrounds the battlefield. Pilots have three seconds to fly back from the fog before their ship explodes. The minimap marks the safe boundary and tracks pilots, elites, and relay sites. Dash tangentially beside a purple gravity well to sling around it and gain speed.
+Each arena is **4,608 × 2,592 world units**. The camera follows the pilot in solo and online play, and zooms to keep the crew in view in local co-op. Obscuring fog surrounds the battlefield. Pilots have three seconds to fly back from the fog before their ship explodes. The minimap marks the safe boundary, pilots, elites, and active objectives. Edge arrows point to offscreen wingmates, ore, and repair caches when a pilot needs one. Dash tangentially beside a purple gravity well to sling around it and gain speed.
 
 | Map | Rule |
 | --- | --- |
@@ -121,13 +146,13 @@ Each Split Rail module adds one copy of the pilot's rail shot, secondary attack,
 
 Destroy targets within four seconds of each other to sustain a squad chain. Every fifth kill in the chain grants 50 bonus points.
 
-Each survival wave offers an optional contract. Early contracts cover ore, crystals, a relay, and a kill chain. Later contracts can ask you to escort a tug, shoot relay nodes in order, carry cargo, find a radio cache, finish a marked target with a named weapon, rescue pods, or protect an antenna. A clean flight earns a purchase discount. Split Relays needs two pilots at separate sites. The Exchange offers a choice of contracts before wave 13 and a chance to accept ten extra seconds before wave 14. Standard contract rewards are 75 points and 2 scrap per pilot.
+Each survival wave offers an optional contract. Early contracts cover ore, crystals, a relay, and a kill chain. Later contracts can ask you to escort a tug, shoot relay nodes in order, carry cargo, find a radio cache, finish a marked target with a named weapon, rescue pods, or protect an antenna. Signal Hunt shows signal strength on the HUD as you approach the cache. A clean flight earns a purchase discount. Split Relays needs two pilots at separate sites. The Exchange offers a choice of contracts before wave 13 and a chance to accept ten extra seconds before wave 14. Standard contract rewards are 75 points and 2 scrap per pilot.
 
 Survive nineteen 30-second rounds, then defeat the boss encounter on round 20. The HUD counts down to the next dock. Crossing fire, formation attacks, and heavier enemies enter over successive waves. At dock, surviving enemies and their fire leave the arena. Collected crystals bank shared XP. Each earned level lets **each pilot choose one free module** from up to four eligible options before the Exchange opens. Each pilot gets one free reroll per level when additional eligible modules are available. Multiple earned levels are claimed in order. Modules stack up to three times per pilot, including the starting module.
 
 Each pilot starts with 3 scrap and receives 4 more for each wave survived. Each crystal pays half a scrap split between the pilots, with fractional credit carried forward. Personal income bonuses apply to that pilot's share and cap at +100%. Each pilot gets a separate wallet, stock, equipment, and set progress. The module and Exchange screens show two pilots side by side. In a larger crew, use the pilot buttons to view each wingmate’s panel. Every pilot must choose a module for each earned level and mark themselves ready at the Exchange before the next wave. The Exchange rolls up to four offers per pilot. The first two new offers favor a missing set piece and the pilot's build, respectively. Any other new offers draw from the remaining stock. Unspent scrap carries forward. Stock rerolls start at 4 scrap and increase by 2 per reroll at that dock. View each pilot's modules, items, and set progress in the pause menu's Cargo manifest.
 
-At the Exchange, Up and Down move between offers. Left and Right move between the actions on the current row. Use **F** to lock or unlock the selected offer and **R** to reroll stock or modules. In local co-op, Pilot 1 uses WASD, Space, F, and R. Pilot 2 uses the arrows, Enter, comma to lock, and period to reroll. On a controller, use the D-pad or left stick to navigate, **X / Square** to lock, and **Y / Triangle** to reroll.
+At the Exchange, Up and Down move between offers. Left and Right move between the actions on the current row. Use **F** to lock or unlock the selected offer and **R** to reroll stock or modules. In local co-op, Pilot 1 uses WASD, Space, F, and R. Pilot 2 uses the arrows, Enter, comma to lock, and period to reroll. On a controller, use the D-pad or left stick to navigate, **X / Square** to lock, **Y / Triangle** to reroll, and **B / Circle** to go back through Services. In crews of three or four, the bumpers cycle wingmate panels.
 
 A green repair cache drops 15 seconds into each round and restores 1 hull to an injured pilot who flies over it. At the Exchange, **Patch** restores up to 2 hull for 3 scrap. Downed pilots can still be revived by a wingmate in flight.
 
@@ -139,7 +164,7 @@ Score 750 points in one run to unlock the Interceptor in Settings. It trades a h
 
 ### Flight modes and pilot records
 
-Open **Flight modes** from the hangar or difficulty screen. Quick Flight has eight 22-second waves and a smaller Warden. Endless Wake continues after the Warden with a cash-out action. Boss Circuit offers one module between battles. Daily Flight shares a UTC date seed, map, loadout pool, and initial Exchange stock. Draft Flight rolls a fresh loadout pool. Route Map lets the crew choose between safer relay routes and busier salvage routes at each Exchange. Blackout Run adds darkness and hazard warnings. Bounty Board runs short preset missions, and Test Range offers practice targets without replacing the active save.
+Choose **Quick Flight** in the hangar to outfit a solo pilot for eight 22-second waves and a smaller Warden. Open **Flight modes** from the hangar or difficulty screen for more formats. Endless Wake continues after the Warden with a cash-out action. Boss Circuit offers one module between battles. Daily Flight shares a UTC date seed, map, loadout pool, and initial Exchange stock. Draft Flight rolls a fresh loadout pool. Route Map lets the crew choose between safer relay routes and busier salvage routes at each Exchange. Blackout Run adds darkness and hazard warnings. Bounty Board runs short preset missions, and Test Range offers practice targets without replacing the active save.
 
 Copy a flight code from results after a Standard, Seeded, Daily, or Draft flight and load it from **Flight modes**. Codes carry the seed, starting map, danger, Warden opening, and pilot loadouts. Turn on the personal best ghost in Settings to see your previous path when you replay the same setup.
 
@@ -154,7 +179,20 @@ The built-in ImageGen tool created `assets/ember_reach.png` with this prompt.
 
 scripts/online_session.gd handles connections and saves friends in `user://online.cfg`. scripts/online_menu.gd draws the lobby and server browser. scripts/flight_network.gd syncs the host's game with guests. scripts/lobby_directory.gd handles listing and searching public lobbies.
 
+## Build for macOS or Linux
+
+Install the matching official export templates under **Editor → Manage Export Templates**. Export the **macOS** or **Linux** preset as a ZIP. You can also run these commands from the project root with `godot` on your PATH.
+
+```sh
+mkdir -p .build
+godot --headless --path . --import
+godot --headless --path . --export-release macOS .build/Nightwake-macOS.zip
+godot --headless --path . --export-release Linux .build/Nightwake-Linux-x86_64.zip
+```
+
 ## Regression checks
+
+Run `godot --headless --audio-driver Dummy --path . --script res://tests/controller_regression.gd` to exercise controller input through the main scene, including every flight format, online menus, text entry, four-pilot controls, Exchange services, and replays.
 
 Run `godot --headless --audio-driver Dummy --path . --script res://tests/contracts_regression.gd` to check contract payouts, save and resume, guest snapshots, and buffered dashes.
 

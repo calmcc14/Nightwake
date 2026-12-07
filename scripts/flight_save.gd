@@ -68,7 +68,7 @@ static func read(settings_path: String, online: bool) -> Dictionary:
 		var partner = data.get("partner")
 		if not partner is String: return {}
 		data.crew=[] if partner.is_empty() else [partner]
-	if data.get("squad") not in ([2,3,4] if online else [1,2]) or not data.get("crew") is Array: return {}
+	if data.get("squad") not in ([2,3,4] if online else [1,2,3,4]) or not data.get("crew") is Array: return {}
 	if data.crew.size()!=(data.squad-1 if online else 0): return {}
 	var profiles := {}
 	for profile in data.crew:

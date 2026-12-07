@@ -1,0 +1,211 @@
+extends SceneTree
+
+const Deck = preload("res://FlightDeck.tscn")
+const PAD := 5
+const DIRECTIONS := [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]
+
+var display
+var game
+var failures := 0
+
+func _initialize():
+	call_deferred("run_checks")
+
+func check(ok: bool, message: String):
+	if not ok:
+		failures += 1
+		push_error(message)
+
+func button_event(button: int, device: int, pressed: bool) -> InputEventJoypadButton:
+	var event := InputEventJoypadButton.new()
+	event.button_index = button
+	event.pressed = pressed
+	event.device = device
+	return event
+
+func press(button: int, device := PAD):
+	root.push_input(button_event(button, device, true))
+	root.push_input(button_event(button, device, false))
+
+func focus() -> Control:
+	return display.game_viewport.gui_get_focus_owner()
+
+func named_button(label: String) -> Button:
+	for button in game.buttons:
+		if button.text.begins_with(label): return button
+	return null
+
+func select_control(target: Control) -> bool:
+	var start := focus()
+	if target == null or start == null: return false
+	var paths := {start: []}
+	var pending: Array[Control] = [start]
+	while not pending.is_empty() and not paths.has(target):
+		var current: Control = pending.pop_front()
+		for direction in DIRECTIONS:
+			current.grab_focus()
+			press(direction)
+			var next := focus()
+			if next != null and not paths.has(next):
+				paths[next] = paths[current] + [direction]
+				pending.append(next)
+	start.grab_focus()
+	if not paths.has(target): return false
+	for direction in paths[target]: press(direction)
+	return focus() == target
+
+func choose(label: String) -> bool:
+	var target := named_button(label)
+	if not select_control(target):
+		check(false, "Controller can reach " + label)
+		return false
+	press(JOY_BUTTON_A)
+	return true
+
+func check_modes():
+	for format in game.FlightModes.FORMATS:
+		if format == "Seeded Flight": continue
+		game.hangar()
+		if not choose("Flight modes") or not choose(format): return
+		if not choose("Choose difficulty") or not choose("Launch Danger"): return
+		check(game.state == "flight" and game.run_mode == format, "Controller launches " + format)
+		game.finish(false)
+		press(JOY_BUTTON_B)
+		check(game.state == "hangar", "Controller returns from results for " + format)
+
+	game.mode_screen(1, false)
+	var code: LineEdit = game.spatial_menu.filter(func(control): return control is LineEdit)[0]
+	check(select_control(code), "Controller reaches the shared flight field")
+	press(JOY_BUTTON_A)
+	check(game.controller_keyboard != null, "A opens an on-screen keyboard through the CRT view")
+	if game.controller_keyboard == null: return
+	press(JOY_BUTTON_X)
+	press(JOY_BUTTON_A)
+	press(JOY_BUTTON_DPAD_RIGHT)
+	press(JOY_BUTTON_A)
+	press(JOY_BUTTON_LEFT_SHOULDER)
+	press(JOY_BUTTON_Y)
+	press(JOY_BUTTON_START)
+	check(code.text == "@", "Keyboard shift, caret, erase and Done edit the flight code")
+	code.text = game.FlightModes.share_code(42,game.MAPS[0],0,0,[["Scout","Railgunner","Arc coil"]])
+	if not choose("Load shared flight") or not choose("Launch Danger"): return
+	check(game.state == "flight" and game.run_mode == "Seeded Flight", "Controller launches a shared flight")
+	game.finish(false)
+
+func check_online_menus():
+	game.hangar()
+	if not choose("Wi-Fi & online co-op"): return
+	var name_field: LineEdit = game.spatial_menu.filter(func(control): return control is LineEdit)[0]
+	check(select_control(name_field), "Controller reaches online text fields")
+	press(JOY_BUTTON_A)
+	if game.controller_keyboard == null:
+		check(false, "A opens the editor for the online pilot name")
+		return
+	game.controller_keyboard.field.clear()
+	press(JOY_BUTTON_DPAD_DOWN)
+	press(JOY_BUTTON_A)
+	game.online_menu.refresh()
+	check(game.controller_keyboard != null, "An online refresh preserves the open editor")
+	press(JOY_BUTTON_START)
+	check(game.online_menu.display_name == "q" and focus() is LineEdit, "Online editor saves the value and retains focus across refresh")
+
+	for i in 3:
+		game.online.wifi_rooms.append({"name": "Pilot %d" % (i+1), "address": "127.0.0.1", "port": 30000+i, "pilots": 1})
+	game.online_menu.refresh()
+	var list: ItemList = game.spatial_menu.filter(func(control): return control is ItemList)[0]
+	check(select_control(list), "Controller can focus discovered lobbies")
+	list.select(0)
+	var activations := []
+	list.item_activated.connect(func(index): activations.append(index))
+	# Exercise the real selection callback and an activation without starting a connection.
+	list.item_activated.disconnect(list.item_activated.get_connections()[0].callable)
+	press(JOY_BUTTON_DPAD_DOWN)
+	press(JOY_BUTTON_A)
+	check(game.online_menu.selected_server == 1 and activations == [1], "Controller selects and activates a discovered lobby")
+	press(JOY_BUTTON_DPAD_DOWN)
+	press(JOY_BUTTON_DPAD_DOWN)
+	check(focus() != list and game.online_menu.selected_server == 2, "Down leaves the lobby list after its last row")
+	check(choose("By address") and focus().get_meta("online_tab", "") == "address", "Controller switches online tabs and keeps its focus")
+	check(game.spatial_menu.any(func(control): return control.get_meta("field_label", "") == "Server IP or hostname"),
+		"The direct address field is in the controller focus order")
+	press(JOY_BUTTON_B)
+	check(game.state == "hangar", "Circle returns from online setup")
+
+func check_local_crew():
+	game.crew_screen(4)
+	game.pilot_pads = [2, 4, PAD, 9]
+	press(JOY_BUTTON_X)
+	check(game.controller_keyboard != null, "A far-side pilot opens their name editor")
+	if game.controller_keyboard == null: return
+	press(JOY_BUTTON_X, 4)
+	press(JOY_BUTTON_A, 4)
+	press(JOY_BUTTON_A)
+	press(JOY_BUTTON_START)
+	check(game.local_pilot_names[2] == "1" and game.local_pilot_names[1].is_empty(),
+		"Only the assigned controller edits its pilot name")
+	press(JOY_BUTTON_X)
+	press(JOY_BUTTON_A)
+	press(JOY_BUTTON_B)
+	check(game.local_pilot_names[2] == "1", "Circle discards name edits")
+
+	game.difficulty_screen(4)
+	game.launch(4)
+	Input.parse_input_event(button_event(JOY_BUTTON_DPAD_RIGHT, PAD, true))
+	Input.flush_buffered_events()
+	check(game.local_direction(2) == Vector2.RIGHT and game.local_direction(1) == Vector2.ZERO,
+		"D-pad steering belongs to the assigned pilot")
+	Input.parse_input_event(button_event(JOY_BUTTON_DPAD_RIGHT, PAD, false))
+	Input.flush_buffered_events()
+	press(JOY_BUTTON_A)
+	check(game.pilots[2].cool > 0 and game.pilots[0].cool == 0, "Only the assigned pilot dashes")
+	press(JOY_BUTTON_START)
+	check(game.state == "pause", "Any assigned pilot can pause")
+	press(JOY_BUTTON_START)
+
+	game.start_exchange()
+	press(JOY_BUTTON_RIGHT_SHOULDER, 2)
+	check(game.dock_view == 2, "Bumpers cycle visible wingmate panels")
+	game.flight_network.dock_action("service", "wish", 2)
+	press(JOY_BUTTON_B)
+	check(game.dock[2].service == "menu", "Circle backs out of a service for the assigned pilot")
+	press(JOY_BUTTON_B)
+	check(game.dock[2].get("service", "").is_empty() and game.dock[0].get("service", "").is_empty(),
+		"Circle returns to that pilot's stock")
+
+func check_replays():
+	game.hangar()
+	game.launch(1)
+	game.pilot_pads = [PAD]
+	game.archive.capture()
+	game.age += 1.0
+	game.archive.capture()
+	press(JOY_BUTTON_BACK)
+	check(not game.archive.clips.is_empty(), "Back saves a replay during flight")
+	game.finish(false)
+	if not choose("Save and watch replay"): return
+	press(JOY_BUTTON_START)
+	check(game.state == "replay" and game.archive.replay_paused, "Start pauses replay playback")
+	press(JOY_BUTTON_B)
+	check(game.state == "results", "Circle returns from a replay to results")
+
+func run_checks():
+	display = Deck.instantiate()
+	game = display.get_node("GameViewport/FlightGame")
+	game.settings_path = "user://controller-test-%d.cfg" % OS.get_process_id()
+	game.online.profile_path = "user://controller-test-online-%d.cfg" % OS.get_process_id()
+	root.add_child(display)
+	game.set_physics_process(false)
+	game.set_process(false)
+	game.sound = false
+	game.music = false
+	game.polish_nightmare = false
+	await process_frame
+
+	check_modes()
+	check_online_menus()
+	check_local_crew()
+	check_replays()
+	display.free()
+	await process_frame
+	print("Controller regression checks: ", "PASS" if failures == 0 else "FAIL")
+	quit(failures)

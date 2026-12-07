@@ -1,7 +1,32 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://scripts/flight.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/tape_screen.gd" id="1"]
+[ext_resource type="Shader" path="res://scripts/tape_display.gdshader" id="2"]
+[ext_resource type="PackedScene" path="res://FlightGame.tscn" id="3"]
 
-[node name="FlightDeck" type="Node2D"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tape"]
+resource_local_to_scene = true
+shader = ExtResource("2")
+
+[node name="FlightDeck" type="TextureRect"]
+material = SubResource("ShaderMaterial_tape")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture_filter = 2
+expand_mode = 1
 script = ExtResource("1")
+
+[node name="GameViewport" type="SubViewport" parent="."]
+disable_3d = true
+gui_embed_subwindows = true
+size = Vector2i(1152, 648)
+size_2d_override = Vector2i(1152, 648)
+size_2d_override_stretch = true
+render_target_update_mode = 4
+
+[node name="FlightGame" parent="GameViewport" instance=ExtResource("3")]
 

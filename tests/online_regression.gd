@@ -1,7 +1,7 @@
 extends SceneTree
 ## Runs two independent multiplayer APIs over real loopback UDP sockets.
 
-const Deck = preload("res://FlightDeck.tscn")
+const Deck = preload("res://FlightGame.tscn")
 var failures = 0
 var test_files = []
 
@@ -36,6 +36,13 @@ func make_deck(name: String):
 	deck.music = false
 	deck.open_online()
 	return deck
+
+func press_pad(deck, control: int, device := 9):
+	var event := InputEventJoypadButton.new()
+	event.device = device
+	event.button_index = control
+	event.pressed = true
+	deck._input(event)
 
 func _run_checks():
 	var host = make_deck("Host")
@@ -104,7 +111,8 @@ func _run_checks():
 	var stage_label: String = guest.localized("Planned stage  /  %s") % guest.localized(host.selected_map)
 	check(await wait_for(func(): return guest.ui.get_children().any(func(control): return control is Label and control.text == stage_label)),
 		"The guest sees the host's live stage selection in their own language")
-	guest.buttons[3].pressed.emit()
+	guest.buttons[3].grab_focus()
+	press_pad(guest, JOY_BUTTON_A)
 	check(await wait_for(host.online_can_launch), "Host can launch once the guest has a valid ready loadout")
 	check(not host.buttons.filter(func(b): return b.has_meta("launch_flight"))[0].disabled,
 		"Readiness enables launch while the host is selecting the stage")
@@ -115,7 +123,8 @@ func _run_checks():
 	check(await wait_for(func(): return guest.state == "flight"), "Guest enters the host's run")
 	check(guest.pilots.size() == 2 and guest.pilots[1].rig == "Moth" and guest.pilots[1].hardpoint == "Rift mine", "Guest loadout is used in the shared arena")
 	check(guest.stage_sites == host.stage_sites, "The guest renders the host's stage layout")
-	guest.request_flight_action(1,"recall")
+	guest.pilot_pads = [-1, 9]
+	press_pad(guest, JOY_BUTTON_X)
 	check(await wait_for(func(): return guest.pilots[1].get("beacon_left",0.0)>0), "Guest flight actions run on the host and appear in snapshots")
 	check(guest.ore_deposits.size() == 1 and host.ore_deposits.size() == 1 and guest.ore_deposits[0].p == host.ore_deposits[0].p, "The guest sees the same ore deposit")
 	if host.ore_deposits.size() == 1:
@@ -135,7 +144,6 @@ func _run_checks():
 	host.pilots[1].secondary_clock = 0
 	check(await wait_for(func(): return guest.rift_mines.any(func(mine): return mine.p == mine_origin and mine.arm <= 0)), "The guest sees their mine deploy and arm")
 	var start = host.pilots[1].p
-	guest.pilot_pads = [-1, 9]
 	var move = InputEventJoypadMotion.new()
 	move.device = 9
 	move.axis = JOY_AXIS_LEFT_X
@@ -143,15 +151,12 @@ func _run_checks():
 	Input.parse_input_event(move)
 	Input.flush_buffered_events()
 	check(await wait_for(func(): return guest.pilots[1].p.x > start.x + 12), "Guest stick movement updates the authoritative pilot and remote snapshot")
-	var dash = InputEventKey.new()
-	dash.keycode = KEY_SPACE
-	dash.pressed = true
-	guest._input(dash)
+	press_pad(guest, JOY_BUTTON_A)
 	check(await wait_for(func(): return guest.pilots[1].cool > 0), "Guest dash is simulated and replicated")
 	move.axis_value = 0
 	Input.parse_input_event(move)
 	Input.flush_buffered_events()
-	guest.pause_run()
+	press_pad(guest, JOY_BUTTON_START)
 	check(await wait_for(func(): return host.state == "pause" and guest.state == "pause"), "Guest can pause both pilots")
 	guest.manifest()
 	check(guest.state == "manifest", "Guest can open a synced cargo manifest")
@@ -162,7 +167,7 @@ func _run_checks():
 	host.settle_rewards()
 	check(await wait_for(func(): return guest.state == "upgrade" and guest.dock.size() == 2), "Both peers see both pilots' reward offers")
 	var initial_modules = guest.dock[1].choices.duplicate()
-	guest.buttons.filter(func(b): return b.get_meta("dock_action", []) == [1, "reroll", ""])[0].pressed.emit()
+	press_pad(guest, JOY_BUTTON_Y)
 	check(await wait_for(func(): return guest.dock[1].get("module_rerolled", false)), "The guest can use their free module reroll")
 	check(guest.dock[1].choices.any(func(key): return key not in initial_modules), "A guest reroll shows a fresh module choice")
 	host.dock[1].choices = ["Split rail"]

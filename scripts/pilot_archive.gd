@@ -204,6 +204,8 @@ func result(won: bool, pilot: int):
 	commit()
 
 func show(tab := "Flight log", page := 0, selected := 0):
+	var focused := game.get_viewport().gui_get_focus_owner() as Control
+	var previous_position := focused.position if game.state=="archive" and focused!=null else Vector2.INF
 	game.state="archive"
 	game.draw_menu_background(.94)
 	game.caption("Pilot archive",Vector2(53,36),51)
@@ -221,6 +223,9 @@ func show(tab := "Flight log", page := 0, selected := 0):
 		"Trophies": draw_trophies()
 		"Replays": draw_clips()
 	game.button("Return to hangar",Vector2(56,560),253,game.hangar)
+	game.setup_spatial_menu()
+	game.buttons[TABS.find(tab)].grab_focus()
+	game.focus_spatial_menu_at(previous_position)
 
 func draw_log(page: int, selected: int):
 	var logs: Array = profile.log
@@ -397,7 +402,7 @@ func page_buttons(tab: String, page: int, count: int):
 
 func draw_clips():
 	if clips.is_empty():
-		game.caption("Press F8 during a flight to save its last few seconds.",Vector2(78,197),18,game.MUTED)
+		game.caption("Press F8 or Back / View during flight to save its last few seconds.",Vector2(78,197),18,game.MUTED)
 		return
 	for index in clips.size():
 		var clip: Dictionary = clips[index]
@@ -414,6 +419,7 @@ func open_replay(index: int, from_results: bool):
 	game.caption("Flight replay",Vector2(26,12),25,game.WHITE)
 	game.button("Play or pause",Vector2(743,11),178,toggle_replay)
 	game.button("Back",Vector2(936,11),192,close_replay)
+	game.setup_spatial_menu()
 	update_replay(0)
 
 func update_replay(dt: float):

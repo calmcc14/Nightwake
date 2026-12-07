@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Edition = preload("res://scripts/polish_nightmare.gd")
-const Deck = preload("res://FlightDeck.tscn")
+const Deck = preload("res://FlightGame.tscn")
 var failures = 0
 
 func _initialize():
