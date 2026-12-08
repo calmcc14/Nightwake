@@ -4,7 +4,7 @@ A native Godot 4 arcade survival game with solo play and co-op for up to four pi
 ## Play
 
 - [Play in your browser](https://calmcc14.github.io/Nightwake/) for solo and local co-op.
-- [Download Nightwake for Windows](https://github.com/calmcc14/Nightwake/releases/latest) for solo, local co-op, and online co-op.
+- [Download Nightwake](https://github.com/calmcc14/Nightwake/releases/latest) for Windows, macOS, Linux, and Android, or get the iOS Xcode preview project.
 
 ### macOS
 
@@ -24,6 +24,9 @@ The **Android Preview** Godot export preset creates a signed test APK for 64-bit
 
 Touch and drag to steer. In solo and online flight, tap the right-side buttons for dash, secondary fire, brake/tow, beacon recall, or ping; Pause is available in every flight. Local touch co-op still assigns movement by each pilot's area and does not add individual touch action buttons. Gamepads still use the standard controls.
 
+### iOS preview
+
+Extract `Nightwake-iOS-Xcode-Unsigned.zip` on a Mac and open `NightwakePreview.xcodeproj` in Xcode. Select your team under **Signing & Capabilities**, then choose an iPhone or iPad as the run destination. The ZIP contains an unsigned Xcode project.
 
 ### Run from source
 
@@ -52,6 +55,24 @@ Solo also accepts arrow keys and Enter. Xbox, PlayStation, and other gamepads wi
 Use the D-pad or left stick to navigate menus and lists. Tilt the stick once per menu step and return it to center between steps. **A / Cross** or a left-stick click confirms, **B / Circle** goes back, and **Start / Options** pauses or resumes flight or replay. Select a text field to open the on-screen keyboard for pilot names, addresses, and invite or flight codes. Use **X / Square** to switch case, **Y / Triangle** to erase, the bumpers to move the caret, and **Start / Options** to keep your edits. Select **Paste** on the keyboard to use a code from the clipboard. Press **F11** or use Settings to toggle fullscreen. Reduced motion turns off camera shake and particle trails while preserving combat warnings.
 
 On the shared local co-op crew screen, each pilot has a separate selector for their hull, build, and secondary weapon. Use the assigned controller, or use W/S and Space for Pilot 1 and the arrow keys and Enter for Pilot 2. Press **X / Square** on your controller to edit your pilot name. Pilot 1 can continue to difficulty or return to the hangar. The mouse can select any option.
+
+### Nintendo Switch NES controller
+
+For the wireless Nintendo Switch NES Controller (L or R), hold **SYNC** until the player lights flash and pair it in your computer's Bluetooth settings. Each pad can serve as its own pilot in local co-op. The desktop build uses SDL for controller input.
+
+On the web, open Nightwake in Chrome or Edge, choose **Settings → Connect NES controller**, and select **NES Controller (L)** or **NES Controller (R)** in the browser's device picker. This lets Nightwake read the D-pad and Select directly. The site remembers any permissions you grant through the picker. Use a desktop build if your browser lacks WebHID.
+
+| Input | Flight | Menus |
+| --- | --- | --- |
+| D-pad | Steer. Also aim the rail when Auto Aim is off. | Navigate |
+| A | Dash | Confirm |
+| B | Brake or tow | Back |
+| Start | Pause or resume | Save text or pause a replay |
+| Tap Select | Save recent replay | Edit your own pilot name on the crew screen |
+| Hold Select and press A | Fire the Scrap Cannon if equipped | Reroll at the Exchange or switch case in the on-screen keyboard |
+| Hold Select and press B | Place or recall to a beacon | Lock an Exchange offer or erase in the on-screen keyboard |
+| Hold Select and press Start | Ping or send a distress pulse | |
+| Hold Select and press Left or Right | | Cycle wingmate panels at the Exchange |
 
 Enter an optional pilot name on the crew screen for solo or local co-op. Nightwake remembers each local pilot's name and shows it on the flight HUD, at the Exchange, and in the cargo manifest. Online flights use the names from the lobby.
 

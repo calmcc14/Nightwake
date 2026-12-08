@@ -188,6 +188,61 @@ func check_replays():
 	press(JOY_BUTTON_B)
 	check(game.state == "results", "Circle returns from a replay to results")
 
+func check_switch_nes():
+	check(game.is_switch_nes_pad("NES Controller (L)") and game.is_switch_nes_pad("Nintendo NES Controller (R)"),
+		"Both official NES controller names are recognized")
+	check(not game.is_switch_nes_pad("Nintendo SNES Controller") and not game.is_switch_nes_pad("Nintendo Switch Joy-Con (R)"),
+		"SNES and Joy-Con devices keep their standard controls")
+	game.nes_pads[PAD] = true
+	game.crew_screen(2)
+	game.pilot_pads = [2, PAD]
+	press(JOY_BUTTON_BACK)
+	check(game.controller_keyboard != null and game.controller_keyboard.owner_device == PAD, "NES Select edits its pilot name")
+	if game.controller_keyboard == null: return
+	game.controller_keyboard.field.clear()
+	root.push_input(button_event(JOY_BUTTON_BACK, PAD, true))
+	press(JOY_BUTTON_B)
+	root.push_input(button_event(JOY_BUTTON_BACK, PAD, false))
+	press(JOY_BUTTON_B)
+	press(JOY_BUTTON_START)
+	check(game.local_pilot_names[1] == "!", "NES Select+A shifts case and physical A enters the key with SDL's positional mapping")
+
+	game.launch(2)
+	game.pilot_pads = [2, PAD]
+	game.nes_pads[PAD] = false
+	game.auto_aim = false
+	Input.parse_input_event(button_event(JOY_BUTTON_DPAD_LEFT, PAD, true))
+	Input.flush_buffered_events()
+	check(game.local_direction(1) == Vector2.LEFT and game.local_aim(1) == Vector2.LEFT and game.local_aim(0) == Vector2.ZERO,
+		"The NES D-pad steers and aims only for the assigned pilot")
+	Input.parse_input_event(button_event(JOY_BUTTON_DPAD_LEFT, PAD, false))
+	Input.flush_buffered_events()
+	press(JOY_BUTTON_A)
+	press(JOY_BUTTON_B)
+	check(game.pilots[1].cool > 0 and game.pilots[1].brake > 0 and game.pilots[0].cool == 0,
+		"NES A dashes and B brakes for its pilot with SDL's labeled mapping")
+
+	game.archive.capture()
+	game.age += 1.0
+	game.archive.capture()
+	var clips: int = game.archive.clips.size()
+	root.push_input(button_event(JOY_BUTTON_BACK, PAD, true))
+	press(JOY_BUTTON_B, 2)
+	press(JOY_BUTTON_B)
+	root.push_input(button_event(JOY_BUTTON_BACK, PAD, false))
+	check(game.pilots[1].beacon_left > 0 and game.pilots[0].get("beacon_left", 0) == 0 and game.archive.clips.size() == clips,
+		"Select+B places only the NES pilot's beacon and skips the replay shortcut")
+	press(JOY_BUTTON_BACK)
+	check(game.archive.clips.size() == clips + 1, "Tapping NES Select saves a replay")
+	press(JOY_BUTTON_START)
+	check(game.state == "pause", "NES Start pauses flight")
+	press(JOY_BUTTON_START)
+	check(game.state == "flight", "NES Start resumes flight")
+	root.push_input(button_event(JOY_BUTTON_BACK, PAD, true))
+	game.pad_connection_changed(PAD, false)
+	check(not game.nes_pads.has(PAD) and not game.nes_select_held.has(PAD) and game.state == "pause",
+		"Disconnecting the NES controller clears its modifier and pauses local flight")
+
 func run_checks():
 	display = Deck.instantiate()
 	game = display.get_node("GameViewport/FlightGame")
@@ -205,6 +260,7 @@ func run_checks():
 	check_online_menus()
 	check_local_crew()
 	check_replays()
+	check_switch_nes()
 	display.free()
 	await process_frame
 	print("Controller regression checks: ", "PASS" if failures == 0 else "FAIL")

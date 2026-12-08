@@ -59,7 +59,10 @@ func _ready():
 	update_keys()
 
 	var hint := Label.new()
-	hint.text = game.localized("A Select  ·  X Shift  ·  Y Backspace  ·  LB / RB Move caret  ·  Start Done  ·  B Cancel")
+	if game.nes_pads.has(owner_device):
+		hint.text = game.localized("A Enter key  ·  Select + A Shift  ·  Select + B Backspace  ·  Start Done  ·  B Cancel")
+	else:
+		hint.text = game.localized("A Select  ·  X Shift  ·  Y Backspace  ·  LB / RB Move caret  ·  Start Done  ·  B Cancel")
 	hint.position = Vector2(156, 494)
 	hint.add_theme_font_size_override("font_size", 16)
 	add_child(hint)

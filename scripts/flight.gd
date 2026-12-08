@@ -21,6 +21,13 @@ const PILOT_BUTTONS = [JOY_BUTTON_B,JOY_BUTTON_X,JOY_BUTTON_RIGHT_SHOULDER,JOY_B
 const MENU_ARROWS = {KEY_UP: Vector2.UP, KEY_DOWN: Vector2.DOWN, KEY_LEFT: Vector2.LEFT, KEY_RIGHT: Vector2.RIGHT}
 const MENU_DPAD = {JOY_BUTTON_DPAD_UP: Vector2.UP, JOY_BUTTON_DPAD_DOWN: Vector2.DOWN,
 	JOY_BUTTON_DPAD_LEFT: Vector2.LEFT, JOY_BUTTON_DPAD_RIGHT: Vector2.RIGHT}
+const WEB_NES_GUID := "nightwake-nes"
+const NES_SELECT_SHORTCUTS = {
+	"flight": {JOY_BUTTON_A: JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_B: JOY_BUTTON_X, JOY_BUTTON_START: JOY_BUTTON_Y},
+	"keyboard": {JOY_BUTTON_A: JOY_BUTTON_X, JOY_BUTTON_B: JOY_BUTTON_Y},
+	"dock": {JOY_BUTTON_A: JOY_BUTTON_Y, JOY_BUTTON_B: JOY_BUTTON_X,
+		JOY_BUTTON_DPAD_LEFT: JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_DPAD_RIGHT: JOY_BUTTON_RIGHT_SHOULDER},
+}
 const ControllerKeyboard = preload("res://scripts/controller_keyboard.gd")
 const MAX_LOCAL_PILOTS = 4
 const PILOT_CORNERS = ["Bottom left","Bottom right","Top left","Top right"]
@@ -146,6 +153,9 @@ var audio = Synth.new()
 var buttons = []
 var crew_name_fields: Array[LineEdit] = []
 var controller_keyboard: ControllerKeyboard
+var nes_pads := {}
+var nes_select_held := {}
+var web_nes_status_callback: JavaScriptObject
 var menu_pad_device := -1
 var cancel_confirmation: Callable
 var panel_y = 0
@@ -445,7 +455,11 @@ func _ready():
 	encounter_director=Encounters.new(self)
 	contract_director=FlightContracts.new(self)
 	exchange_services=ExchangeServices.new(self)
+	if OS.has_feature("web"):
+		Input.add_joy_mapping(WEB_NES_GUID+",Nintendo NES Controller,a:b0,b:b1,leftshoulder:b4,rightshoulder:b5,back:b8,start:b9,dpup:b12,dpdown:b13,dpleft:b14,dpright:b15,",true)
 	Input.joy_connection_changed.connect(pad_connection_changed)
+	for device in Input.get_connected_joypads():
+		register_nes_pad(device)
 	load_sky()
 	settings.load(settings_path)
 	var saved_names = settings.get_value("flight","pilot_names",[])
@@ -758,7 +772,7 @@ func crew_screen(count,reset_selection=true,preserve_pads=false):
 	panel_y=539 if compact else 526
 	action("Choose difficulty  /  Pilot 01" if coop else "Choose difficulty",difficulty_screen.bind(count))
 	action("Back to hangar  /  Pilot 01" if coop else "Back to hangar",hangar)
-	caption("Pad X / Square  ·  Edit your pilot name",Vector2(850,218),13,MUTED)
+	caption("X / Square / NES Select  ·  Edit pilot name",Vector2(819,218),13,MUTED)
 	if not coop:
 		setup_spatial_menu([crew_name_fields[0]])
 		return
@@ -1145,11 +1159,11 @@ func guide():
 	var inputs="P1     WASD to fly  /  Space to dash\nP2     Arrow keys to fly  /  Enter to dash\nPad   Left stick to fly  /  Right stick to aim  /  Cross (A) to dash\nEsc or Options    Pause or resume"
 	var input_text=wrapped_caption(inputs,Vector2(76,200),392,17,WHITE)
 	input_text.add_theme_constant_override("line_spacing",8)
-	wrapped_caption("In solo and online, either keyboard layout works.",Vector2(76,357),392,16,MUTED)
+	wrapped_caption("Switch NES: D-pad to fly, A to dash, Start to pause. Hold Select with A for cannon, B for beacon, or Start to ping.",Vector2(76,344),392,15,WHITE)
 	wrapped_caption("Brake / recall / cannon / ping\nP1 Q E F G · P2 , . / 0 · Pad B X RB Y",Vector2(76,408),392,14,WHITE)
 	caption("F11   /   Fullscreen",Vector2(76,475),15,MUTED)
-	caption("F8 or Back / View   /   Save recent replay",Vector2(76,506),15,MUTED)
-	var combat="Hold the right stick to aim and fire the rail.\nAuto Aim leads enemies in clear lanes, then looks for ore.\nWith Auto Aim off, keyboard movement aims and fires the rail.\nBreak gold ore and fly close to collect scrap for the Exchange.\nStay near a downed pilot for two seconds to revive them."
+	caption("F8 / Back / View / NES Select   ·   Save replay",Vector2(76,506),15,MUTED)
+	var combat="Hold the right stick to aim and fire the rail.\nAuto Aim leads enemies in clear lanes, then looks for ore.\nWith Auto Aim off, keyboard movement and the NES D-pad aim and fire the rail.\nBreak gold ore and fly close to collect scrap for the Exchange.\nStay near a downed pilot for two seconds to revive them."
 	var combat_text=wrapped_caption(combat,Vector2(528,200),548,16,WHITE)
 	combat_text.add_theme_constant_override("line_spacing",1)
 	wrapped_caption("Pick up green repair caches mid-wave or patch your hull at the Exchange.",Vector2(528,438),548,16,REPAIR_TINT)
@@ -1179,13 +1193,24 @@ func options():
 	for i in keys.size():
 		button(localized(labels[i])+"     "+localized(values[i]),
 			Vector2(535,161+52*i),524,toggle_secondary_setting.bind(keys[i],buttons.size()))
+	var can_connect_nes := OS.has_feature("web") and JavaScriptBridge.get_interface("NightwakeNES")!=null
 	wrapped_caption("Touch and drag to steer.\nIn local co-op, P1 and P2 use the lower corners. P3 and P4 use the upper corners.",
-		Vector2(538,420),518,15,MUTED)
+		Vector2(538,420),254 if can_connect_nes else 518,15,MUTED)
+	if can_connect_nes:
+		var connect_nes: Button = button("Connect NES controller",Vector2(813,441),246,request_web_nes)
+		connect_nes.tooltip_text="Pair the NES controller over Bluetooth first, then give the browser access."
 	button(localized("VHS and CRT display")+"     "+localized("On" if tape_display_enabled else "Off"),
 		Vector2(535,497),524,toggle_secondary_setting.bind("tape_display",buttons.size()))
 	button(localized("Tape music effects")+"     "+localized("On" if audio.tape_enabled else "Off"),
 		Vector2(535,547),524,toggle_secondary_setting.bind("tape_music",buttons.size()))
 	setup_spatial_menu()
+
+func request_web_nes():
+	var control := get_viewport().gui_get_focus_owner() as Button
+	web_nes_status_callback=JavaScriptBridge.create_callback(func(args):
+		if is_instance_valid(control): control.text=localized(str(args[0]))
+	)
+	JavaScriptBridge.get_interface("NightwakeNES").request(web_nes_status_callback)
 
 func toggle_secondary_setting(key: String, index: int):
 	match key:
@@ -1576,6 +1601,7 @@ func resume():
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
 		clear_touch_sticks()
+		nes_select_held.clear()
 		if state=="flight" and not online.running: pause_run()
 	elif what==NOTIFICATION_WM_CLOSE_REQUEST:
 		save_flight()
@@ -1593,11 +1619,14 @@ func _input(event):
 			return
 	if event is InputEventJoypadMotion:
 		if state!="flight": get_viewport().set_input_as_handled()
-		if event.axis==JOY_AXIS_LEFT_Y or event.axis==JOY_AXIS_LEFT_X: navigate_menu_stick(event)
+		if not nes_pads.has(event.device) and event.axis in [JOY_AXIS_LEFT_Y,JOY_AXIS_LEFT_X]:
+			navigate_menu_stick(event)
 		return
 	if event is InputEventJoypadButton:
 		get_viewport().set_input_as_handled()
-		if event.pressed and menu_pad_allowed(event.device):
+		if nes_pads.has(event.device):
+			handle_nes_pad_button(event.device,event.button_index,event.pressed)
+		elif event.pressed and menu_pad_allowed(event.device):
 			handle_pad_button(event.device,event.button_index)
 		return
 	if controller_keyboard!=null:
@@ -1646,6 +1675,29 @@ func _input(event):
 						request_flight_action(0 if squad==1 or online.running else i,FLIGHT_ACTIONS[key])
 						get_viewport().set_input_as_handled()
 						break
+func handle_nes_pad_button(device: int, control: int, pressed: bool):
+	var context: String = "keyboard" if controller_keyboard!=null else ("dock" if at_dock() else state)
+	var allowed: bool = menu_pad_allowed(device)
+	if control==JOY_BUTTON_BACK:
+		if pressed:
+			if allowed: nes_select_held[device]=context
+		else:
+			var started_in = nes_select_held.get(device,"")
+			nes_select_held.erase(device)
+			if allowed and started_in==context:
+				if context=="flight": handle_pad_button(device,JOY_BUTTON_BACK)
+				elif context=="crew": handle_pad_button(device,JOY_BUTTON_X)
+		return
+	if not pressed or not allowed: return
+	if nes_pads[device] and control in [JOY_BUTTON_A,JOY_BUTTON_B]:
+		control=JOY_BUTTON_B if control==JOY_BUTTON_A else JOY_BUTTON_A
+	if nes_select_held.has(device):
+		var shortcuts: Dictionary = NES_SELECT_SHORTCUTS.get(context,{})
+		if shortcuts.has(control):
+			nes_select_held[device]=""
+			control=shortcuts[control]
+	handle_pad_button(device,control)
+
 func handle_pad_button(device: int, control: int):
 	if controller_keyboard!=null:
 		if MENU_DPAD.has(control): controller_keyboard.move(MENU_DPAD[control])
@@ -1889,15 +1941,18 @@ func local_direction(i):
 	var v=keyboard_direction(i)+touch_direction(i)
 	var pad=local_pad(i)
 	if pad>=0:
-		var stick=Vector2(Input.get_joy_axis(pad,JOY_AXIS_LEFT_X),Input.get_joy_axis(pad,JOY_AXIS_LEFT_Y))
+		var stick=Vector2.ZERO if nes_pads.has(pad) else Vector2(Input.get_joy_axis(pad,JOY_AXIS_LEFT_X),Input.get_joy_axis(pad,JOY_AXIS_LEFT_Y))
 		var strength=stick.length()
 		if strength>.19: v+=stick.normalized()*clampf((strength-.19)/.81,0,1)
 		else:
-			var dpad := Vector2.ZERO
-			for control in MENU_DPAD:
-				if Input.is_joy_button_pressed(pad,control): dpad+=MENU_DPAD[control]
-			v+=dpad.limit_length(1)
+			v+=pad_direction(pad)
 	return v.limit_length(1)
+
+func pad_direction(device: int) -> Vector2:
+	var direction := Vector2.ZERO
+	for control in MENU_DPAD:
+		if Input.is_joy_button_pressed(device,control): direction+=MENU_DPAD[control]
+	return direction.limit_length(1)
 
 func keyboard_direction(i) -> Vector2:
 	var x=0.0
@@ -1916,10 +1971,12 @@ func local_pad(i):
 
 func local_aim(i) -> Vector2:
 	var pad=local_pad(i)
-	if pad>=0:
+	if pad>=0 and not nes_pads.has(pad):
 		var stick=Vector2(Input.get_joy_axis(pad,JOY_AXIS_RIGHT_X),Input.get_joy_axis(pad,JOY_AXIS_RIGHT_Y))
 		if stick.length()>RAIL_AIM_DEADZONE: return stick
-	return Vector2.ZERO if auto_aim else (keyboard_direction(i)+touch_direction(i)).limit_length(1)
+	if auto_aim: return Vector2.ZERO
+	var dpad := pad_direction(pad) if nes_pads.has(pad) else Vector2.ZERO
+	return (keyboard_direction(i)+touch_direction(i)+dpad).limit_length(1)
 
 func pilot_aim(pilot: int) -> Vector2:
 	if online.running and pilot>0:
@@ -2117,8 +2174,36 @@ func record_tandem_dash(q: Dictionary, pilot: int):
 		return
 
 
+func is_switch_nes_pad(name_on_os: String) -> bool:
+	var name := name_on_os.to_lower().replace("-"," ")
+	return (" "+name).contains(" nes controller") and (
+		name.contains("nintendo nes controller") or name.contains("nes controller (l)") or name.contains("nes controller (r)"))
+
+func register_nes_pad(device: int):
+	var guid := Input.get_joy_guid(device)
+	if guid==WEB_NES_GUID:
+		nes_pads[device]=false
+		return
+	var mapped_name := Input.get_joy_name(device)
+	var info := Input.get_joy_info(device)
+	if not is_switch_nes_pad(mapped_name) and not is_switch_nes_pad(info.get("raw_name","")): return
+	var linux_evdev := OS.has_feature("linux") and guid.begins_with("0500") and guid.ends_with("7e0500000720000001800000")
+	var swap_face_buttons := false
+	if linux_evdev:
+		if info.get("mapping_handled",false):
+			# SDL's positional evdev mapping reverses the labels on these two NES buttons.
+			swap_face_buttons=mapped_name.begins_with("Nintendo NES Controller")
+		else:
+			# Match the Linux kernel's NES hat and button order on older SDL builds.
+			Input.add_joy_mapping(guid+",Nintendo NES Controller,a:b0,b:b1,back:b4,start:b5,leftshoulder:b2,rightshoulder:b3,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,",true)
+	nes_pads[device]=swap_face_buttons
+
 func pad_connection_changed(device,connected):
-	if not connected:
+	if connected:
+		register_nes_pad(device)
+	else:
+		nes_pads.erase(device)
+		nes_select_held.erase(device)
 		menu_stick_held.erase(device)
 		if menu_pad_device==device: menu_pad_device=-1
 		if controller_keyboard!=null and controller_keyboard.owner_device==device:
