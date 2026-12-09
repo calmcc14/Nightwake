@@ -8,6 +8,7 @@ const OnlineSession = preload("res://scripts/online_session.gd")
 const OnlineMenu = preload("res://scripts/online_menu.gd")
 const FlightNetwork = preload("res://scripts/flight_network.gd")
 const FlightSave = preload("res://scripts/flight_save.gd")
+const ScoreRace = preload("res://scripts/score_race.gd")
 const ExchangeServices = preload("res://scripts/exchange_services.gd")
 const PilotArchive = preload("res://scripts/pilot_archive.gd")
 const DOCK_OFFER_LIMIT = 4
@@ -657,15 +658,26 @@ func hangar():
 		button("Wi-Fi & online co-op",Vector2(56,y+96),430,open_online)
 	button("Flight controls",Vector2(56,y+144),430,guide)
 	button("Settings",Vector2(56,y+192),430,options)
-	var quick_flight: Button = button("Quick Flight",Vector2(775,503),315,func():
+	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
 		crew_screen(1))
 	quick_flight.tooltip_text=localized("Eight 22-second waves, then the Warden.")
+	button("Local Versus",Vector2(775,503),315,launch_versus,true)
 	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
 	button("Pilot archive",Vector2(775,593),315,archive.show)
 	setup_spatial_menu()
 	var best_label=caption("PERSONAL BEST",Vector2(56,594),13,MUTED)
 	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,590) if polish_nightmare else Vector2(179,590),19,ICE)
+
+func launch_versus():
+	state="versus"
+	clear_ui()
+	var race = ScoreRace.new()
+	race.name="ScoreRace"
+	race.preferred_pad=menu_pad_device
+	race.return_requested.connect(hangar)
+	race.cue_requested.connect(cue)
+	ui.add_child(race)
 
 func open_online():
 	online_refresh_loadout(false)
@@ -1581,7 +1593,7 @@ func _notification(what):
 		save_flight()
 
 func _input(event):
-	if is_queued_for_deletion(): return
+	if is_queued_for_deletion() or state=="versus": return
 	if state=="flight" and mobile_flight_buttons and event is InputEventScreenTouch:
 		if handle_mobile_flight_button(event):
 			get_viewport().set_input_as_handled()

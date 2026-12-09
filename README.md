@@ -1,6 +1,23 @@
 # Nightwake
 A native Godot 4 arcade survival game with solo play and co-op for up to four pilots, locally or online. Windows defaults to Direct3D 12 with Godot's Mobile renderer. Other platforms use the Compatibility renderer.
 
+## Local Versus
+Choose **Local Versus** from the hangar. Two pilots play at the same time in
+separate arenas. You each have 60 seconds after the countdown to score.
+The trailing pilot gets earlier and more numerous enemies: Surge 1 when
+behind at all, 2 at 40 points behind, 3 at 80, and 4 at 120. A downed pilot
+respawns after two seconds and keeps their points. Ties are draws. A match
+does not touch existing solo/co-op saves.
+
+- Keyboard: Pilot 1 uses **WASD + Space**, Pilot 2 uses **arrows + Enter**.
+- Controllers: left stick/D-pad moves, right stick aims, and Cross/A or
+  R1/RB dashes. Neutral aim uses the nearest target. Press Start to pause.
+- Touch: each player drags inside their own side of the screen to move.
+  The Dash button below each arena boosts that pilot. Touch and keyboard
+  auto-fire at targets. Esc or the on-screen Pause button pauses both sides.
+- This mode is local. The existing online co-op mode is unchanged.
+
+
 ## Play
 
 - [Play in your browser](https://calmcc14.github.io/Nightwake/) for solo and local co-op.
