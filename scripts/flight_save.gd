@@ -86,12 +86,30 @@ static func restore(game, data: Dictionary):
 		game.set(field, restored[field])
 	for pilot in game.pilots:
 		pilot.gear_modifiers=game.Catalog.modifiers(pilot.cargo)
+		game.refresh_fittings(pilot)
 	for field in EXPANSION_FIELDS:
 		if restored.has(field):
 			game.set(field,restored[field])
 		else:
 			var fallback = EXPANSION_FIELDS[field]
 			game.set(field,fallback.duplicate() if fallback is Array or fallback is Dictionary else fallback)
+	if game.pets_allowed():
+		var online: bool = not restored.get("crew",[]).is_empty()
+		var local_slots: Array = [0] if online else range(game.pilots.size())
+		for slot in local_slots:
+			var pilot: Dictionary = game.pilots[slot]
+			if not pilot.has("unlocked_pets"): pilot.unlocked_pets=game.archive.unlocked_pets()
+			if not pilot.has("pet_owned"):
+				var pet: String = pilot.get("pet","")
+				pilot.pet_owned=[pet] if not pet.is_empty() else []
+		if online:
+			for slot in range(1,game.pilots.size()):
+				var pilot: Dictionary = game.pilots[slot]
+				var remote: Dictionary=game.online.member(game.online.flight_peers[slot])
+				if not pilot.has("unlocked_pets"): pilot.unlocked_pets=remote.get("preferences",{}).get("unlocked_pets",[])
+				if not pilot.has("pet_owned"):
+					var pet: String=pilot.get("pet","")
+					pilot.pet_owned=[pet] if not pet.is_empty() else []
 	game.rng.seed = restored.rng_seed
 	game.rng.state = restored.rng_state
 	game.rounds = restored.rounds

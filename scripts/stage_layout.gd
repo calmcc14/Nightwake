@@ -11,7 +11,9 @@ const STAGES := {
 	"Twin Gates": ["Pilots and enemies can both use paired jump gates.", Color("#94afff")],
 	"Solar Tide": ["Bands of solar wind push ships sideways.", Color("#ffbe77")],
 	"Broken Moon": ["New cracks open paths through the rock each wave.", Color("#d7af9a")],
-	"Aurora Veil": ["Moving ribbons throw off enemy and pilot targeting.", Color("#89e3be")]
+	"Aurora Veil": ["Moving ribbons throw off enemy and pilot targeting.", Color("#89e3be")],
+	"Frostline": ["Ice prisms split shots. Crosswind pours between the floes.", Color("#94e8ff")],
+	"Cinder Vault": ["Slalom through the vault walls and watch for erupting vents.", Color("#ff9569")]
 }
 
 static func layout(stage: String, size: Vector2, wave: int) -> Array:
@@ -71,6 +73,24 @@ static func layout(stage: String, size: Vector2, wave: int) -> Array:
 		"Aurora Veil":
 			for row in 3:
 				sites.append(site("aurora",Vector2(size.x*.5,size.y*(row+1)/4.0),59.0,row))
+		"Frostline":
+			for row in 4:
+				for column in 6:
+					if (row+column)%3==1: continue
+					var position := size*Vector2((column+.55+(row%2)*.25)/6.25,(row+.57)/4.1)
+					sites.append(site("prism" if (row+column)%2==0 else "wreck",position,37.0+float(column%3)*7.0,sites.size()))
+			for row in 3: sites.append(site("tide",Vector2(size.x*.5,size.y*(row+1)/4.0),59.0,row))
+		"Cinder Vault":
+			for column in 3:
+				for row in 12:
+					if posmod(row+column*3+wave,6) in [0,1,2]: continue
+					var position := size*Vector2((column+1)/4.0,(row+1)/13.0)
+					for step in [-1,0,1]: sites.append(site("wreck",position+Vector2(14.0,step*41.0),37.0,sites.size()))
+			for row in 5:
+				for column in 4:
+					var position := size*Vector2((column+.5)/4.0,(row+.62)/5.0)
+					if position.distance_squared_to(size*.5)>195.0*195.0:
+						sites.append(site("vent",position,73.0,sites.size()))
 	return sites
 
 static func site(kind: String, position: Vector2, radius: float, index: int) -> Dictionary:

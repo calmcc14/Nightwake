@@ -111,6 +111,7 @@ func _run_checks():
 	var stage_label: String = guest.localized("Planned stage  /  %s") % guest.localized(host.selected_map)
 	check(await wait_for(func(): return guest.ui.get_children().any(func(control): return control is Label and control.text == stage_label)),
 		"The guest sees the host's live stage selection in their own language")
+	guest.archive.profile.unlocks["pet/Emberling"]=true
 	guest.buttons[3].grab_focus()
 	press_pad(guest, JOY_BUTTON_A)
 	check(await wait_for(host.online_can_launch), "Host can launch once the guest has a valid ready loadout")
@@ -183,7 +184,7 @@ func _run_checks():
 	wing_reward.pressed.emit()
 	check(await wait_for(func(): return guest.state == "shop"), "Concurrent choices both resolve and open the exchange")
 	check(host.pilots[1].modules.get(module, 0) == rank + 1, "Guest reward updates the authoritative guest loadout")
-	var reservation = guest.dock[1].stock[1]
+	var reservation = guest.dock[1].stock.filter(func(key): return not guest.Collection.PETS.has(key))[1]
 	var wing_lock = guest.buttons.filter(func(b): return b.get_meta("shop_lock", []) == [1, reservation])[0]
 	var lead_lock = guest.buttons.filter(func(b): return b.get_meta("shop_lock", []).size() > 0)[0]
 	var scrap = guest.pilots[1].wallet
@@ -202,10 +203,10 @@ func _run_checks():
 		patch.pressed.emit()
 		check(await wait_for(func(): return guest.pilots[1].hp == hull), "Each guest repair updates the guest's hull")
 	check(guest.pilots[1].wallet == 94, "Two guest repairs sync their full scrap cost")
-	var item = guest.dock[1].stock[0]
+	var item = guest.dock[1].stock.filter(func(key): return not guest.Collection.PETS.has(key))[0]
 	var wallet = guest.pilots[1].wallet
 	var price = guest.price_for(item, 1)
-	guest.buttons.filter(func(b): return b.position.x > 580)[0].pressed.emit()
+	guest.buttons.filter(func(b): return b.get_meta("dock_action",[])==[1,"buy",item])[0].pressed.emit()
 	check(await wait_for(func(): return guest.pilots[1].cargo.has(item)), "Guest can purchase equipment through the exchange UI")
 	check(guest.pilots[1].wallet == wallet - price and not host.pilots[0].cargo.has(item), "The purchase updates only the guest's wallet and hold")
 	guest.flight_network.dock_action("reroll", "", 1)
@@ -222,6 +223,17 @@ func _run_checks():
 	host.restore_flight(host.online_checkpoint())
 	check(await wait_for(func(): return guest.state == "shop" and guest.dock[0].ready and guest.dock[1].cost == 6), "Online resume restores both exchange states")
 	check(guest.pilots[1].locked_items == [reservation], "Online resume restores the guest's reservation")
+	var buyer_scrap: int = guest.pilots[1].wallet
+	var lead_scrap: int = host.pilots[0].wallet
+	host.pilots[1].pet_stock_seen=false
+	host.restock(1)
+	host.show_shop()
+	host.flight_network.sync_phase()
+	var guest_dock_revision: int=host.flight_network._dock_revisions.get(host.online.flight_peers[1],0)
+	check(await wait_for(func(): return guest.flight_network._guest_dock_revision==guest_dock_revision and "Emberling" in guest.dock[1].stock),"Guest sees the earned pet in synchronized regular stock")
+	guest.flight_network.dock_action("buy","Emberling",1)
+	check(await wait_for(func(): return guest.pilots[1].get("pet","")=="Emberling"),"Guest pet purchase syncs from the host")
+	check(host.pilots[1].get("pet","")=="Emberling" and guest.pilots[1].wallet==buyer_scrap-8 and host.pilots[0].wallet==lead_scrap,"Only the guest pays and the host equips their pet")
 	guest.flight_network.dock_action("leave", "", 1)
 	check(await wait_for(func(): return guest.state == "flight"), "Leaving the exchange resumes flight on both peers")
 	host.rift_mines.clear()

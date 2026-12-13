@@ -10,7 +10,7 @@ const HUD_FIELDS = ["age", "score", "xp", "level", "chain", "chain_left", "boss_
 const StageLayout = preload("res://scripts/stage_layout.gd")
 const DRAW_FIELDS = {
 	"pilots": ["p", "a", "hp", "maxhp", "wallet", "cool", "boost", "shield", "revive", "reach", "blade", "rig", "color",
-		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail", "fog_left"],
+		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail", "fog_left", "fittings", "companions", "pet_reach_until"],
 	"swarm": ["p", "face", "kind", "r", "flash", "warn", "phase", "pattern", "aim", "hp", "maxhp", "shift", "charge_to", "bounty",
 		"remix", "birth", "encounter", "jumps", "open_after", "sweep", "sweep_angle", "sweep_active", "vents", "hot", "turn_soon", "ping"],
 	"rounds": ["p", "v", "color"],

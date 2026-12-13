@@ -26,5 +26,10 @@ static func build(goods, modules, catalog):
 	for family in catalog.MASTERY_SETS:
 		for piece in family[2].split("|"):
 			icons[piece]=icons.get(family[1],icons["Ion core"])
+	var collection_art := {"Sunspike":"Ion core","Doubletap":"Split rail","Ghost plating":"Ballast plate",
+		"Harvest net":"Tractor array","Slipstream vane":"Afterburner","Pulse jewel":"Pulse emitter",
+		"Relay drone":"Patch drone","Ember reactor":"Lance beam","Jackpot spool":"Scrap prism","Thorn engine":"Shard fan"}
+	for key in collection_art:
+		if goods.has(key): icons[key]=icons[collection_art[key]]
 	assert(icons.size() == goods.size() + modules.size())
 	return icons

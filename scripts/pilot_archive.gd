@@ -1,7 +1,8 @@
 extends RefCounted
 ## Local pilot records, cosmetics, and short flight recordings.
 
-const TABS := ["Flight log","Hull mastery","Field guide","Paint shop","Transmissions","Trophies","Replays"]
+const TABS := ["Flight log","Hull mastery","Field guide","Paint shop","Transmissions","Achievements","Replays","Pets"]
+const Collection := preload("res://scripts/flight_collection.gd")
 const RECORD_SECONDS := 8
 const RECORD_STEP := .12
 const GHOST_STEP := .25
@@ -15,12 +16,16 @@ const MASTERY := {
 const PAINTS := {
 	"Squad colors": [Color.WHITE,""],"Copper": [Color("#f5ad75"),"First win"],
 	"Sea glass": [Color("#8ef3cf"),"First revive"],"Amethyst": [Color("#d8aaff"),"First Nightmare clear"],
-	"White gold": [Color("#f9edba"),"First hull mastery"]
+	"White gold": [Color("#f9edba"),"First hull mastery"],
+	"Deep Space": [Color("#7386ff"),"Long haul"],"Frostfire":[Color("#75fff0"),"Icebreaker"],
+	"Molten Copper":[Color("#ff7442"),"Still standing"],"Event Horizon":[Color("#ef79e7"),"Beyond the veil"]
 }
 const TRAILS := {
 	"Squad glow": [Color.WHITE,""],"Tangerine": [Color("#fa9469"),"First win"],
 	"Ice blue": [Color("#a5d7fa"),"First revive"],"Ember violet": [Color("#df8aff"),"First Nightmare clear"],
-	"Starlight": [Color("#fff3ad"),"First hull mastery"]
+	"Starlight": [Color("#fff3ad"),"First hull mastery"],
+	"Winglight":[Color("#b5ff73"),"Power in numbers"],"Prism Wake":[Color("#83a5ff"),"Clean sheet"],
+	"Sunflare":[Color("#ffd26d"),"Warden hunter"]
 }
 const TRANSMISSIONS := [
 	["Salvage tug 14","They switched off the lamps on Darkside one by one. We left ours on for the next crew."],
@@ -64,6 +69,8 @@ var next_route := 0.0
 var session_key := ""
 var resumed := false
 var paint_pilot := 0
+var pet_pilot := 0
+var new_rewards: Array[String] = []
 var replay_index := -1
 var replay_clock := 0.0
 var replay_paused := false
@@ -76,7 +83,7 @@ func _init(flight):
 	game=flight
 	var saved = game.settings.get_value("archive","pilot",{})
 	profile=saved.duplicate(true) if saved is Dictionary else {}
-	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts"]:
+	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts","achievements","unlocks","totals","pets"]:
 		if not profile.get(field) is Dictionary: profile[field]={}
 	if not profile.get("log") is Array: profile.log=[]
 	var source := FileAccess.open(clip_path(),FileAccess.READ)
@@ -128,7 +135,7 @@ func capture():
 	var bullets: Array = []
 	var learned := false
 	for q in game.pilots:
-		ships.append([q.p,q.a,q.get("paint",q.color),q.rig,q.hp])
+		ships.append([q.p,q.a,q.get("paint",q.color),q.rig,q.hp,q.get("fittings",[]),q.get("companions",[])])
 	for enemy in game.swarm:
 		if enemy.p.distance_squared_to(focus)>820.0*820.0: continue
 		if FIELD_NOTES.has(enemy.kind) and not profile.seen.has(enemy.kind):
@@ -173,13 +180,14 @@ func collect_transmission(number: int):
 	commit()
 
 func result(won: bool, pilot: int):
+	new_rewards.clear()
 	if game.pilots.is_empty() or game.run_mode=="Test Range": return
 	var lead: Dictionary = game.pilots[pilot]
 	var cleared_hulls: Array = []
 	var pilots: Array = game.pilots if game.online_pilot<0 else [lead]
 	for q in pilots:
 		if q.get("revives_done",0)>0: trophy("First revive")
-		if game.run_mode!="Bounty Board" and won and q.get("mastery",0)>=MASTERY[q.rig][0] and not profile.mastery.has(q.rig):
+		if game.run_mode!="Bounty Board" and won and MASTERY.has(q.rig) and q.get("mastery",0)>=MASTERY[q.rig][0] and not profile.mastery.has(q.rig):
 			profile.mastery[q.rig]=true
 			cleared_hulls.append(q.rig)
 			trophy("First hull mastery")
@@ -195,6 +203,7 @@ func result(won: bool, pilot: int):
 		"score":game.score,"kills":game.kills,"contracts":game.contracts_cleared,"boss_time":boss_time,
 		"gear":lead.cargo.duplicate(),"modules":lead.modules.duplicate(),"damage":lead.get("damage_sources",{}).duplicate(),
 		"last_hits":lead.get("last_hits",[]).duplicate(true),"mastery":cleared_hulls}
+	update_achievements(won,pilots)
 	profile.log.push_front(result_record)
 	while profile.log.size()>24: profile.log.pop_back()
 	if not session_key.is_empty() and route.size()>1:
@@ -209,22 +218,27 @@ func show(tab := "Flight log", page := 0, selected := 0):
 	game.state="archive"
 	game.draw_menu_background(.94)
 	game.caption("Pilot archive",Vector2(53,36),51)
+	var tab_x := 56
+	var tab_widths := [107,129,112,115,148,147,108,102]
 	for index in TABS.size():
 		var name_key: String = TABS[index]
-		game.button(name_key,Vector2(56+index*149,110),142,show.bind(name_key),name_key==tab)
+		game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab)
 		game.buttons.back().add_theme_font_size_override("font_size",14)
+		tab_x+=tab_widths[index]+7
 	game.menu_card(Rect2(56,169,1040,365),game.ICE)
 	match tab:
 		"Flight log": draw_log(page,selected)
 		"Hull mastery": draw_mastery()
 		"Field guide": draw_guide(page,selected)
-		"Paint shop": draw_paint()
+		"Paint shop": draw_paint(page)
 		"Transmissions": draw_transmissions(page,selected)
-		"Trophies": draw_trophies()
+		"Achievements": draw_achievements(page)
+		"Legacy trophies": draw_legacy_trophies()
+		"Pets": draw_pets(page)
 		"Replays": draw_clips()
 	game.button("Return to hangar",Vector2(56,560),253,game.hangar)
 	game.setup_spatial_menu()
-	game.buttons[TABS.find(tab)].grab_focus()
+	game.buttons[TABS.find(tab) if tab in TABS else TABS.find("Achievements")].grab_focus()
 	game.focus_spatial_menu_at(previous_position)
 
 func draw_log(page: int, selected: int):
@@ -337,34 +351,37 @@ func draw_attack_preview(canvas: Control, kind: String):
 func enemy_name(kind: String) -> String:
 	return game.Encounters.ENEMIES.get(kind,[kind.capitalize()])[0]
 
-func draw_paint():
+func draw_paint(page: int):
 	var selection := appearance(paint_pilot)
 	game.button("Pilot %d" % (paint_pilot+1),Vector2(78,190),125,switch_paint_pilot)
 	game.caption("Hull paint",Vector2(78,240),21,game.ICE)
 	game.caption("Engine trail",Vector2(589,240),21,game.ICE)
+	var paint_pages := 3
 	for column in 2:
 		var choices: Dictionary = PAINTS if column==0 else TRAILS
 		var paint_kind := "paint" if column==0 else "trail"
 		var index := 0
-		for name_key in choices:
-			var unlocked: bool = choices[name_key][1].is_empty() or profile.trophies.has(choices[name_key][1])
+		for name_key in choices.keys().slice(page*4,page*4+4):
+			var unlocked: bool = paint_available(paint_kind,name_key)
 			var mark := "✓  " if selection[paint_kind]==name_key else "   "
 			var position := Vector2(78+column*511,274+index*47)
-			game.button(mark+name_key,position,267,choose_paint.bind(paint_kind,name_key),selection[paint_kind]==name_key)
+			game.button(mark+name_key,position,267,choose_paint.bind(paint_kind,name_key,page),selection[paint_kind]==name_key)
 			game.buttons.back().disabled=not unlocked
 			game.caption("Unlocked" if unlocked else choices[name_key][1],position+Vector2(280,10),14,choices[name_key][0])
 			index+=1
+	collection_pages("Paint shop",page,paint_pages)
 
 func switch_paint_pilot():
-	paint_pilot=1-paint_pilot
+	paint_pilot=(paint_pilot+1)%4
 	show("Paint shop")
 
-func choose_paint(field: String, name_key: String):
+func choose_paint(field: String, name_key: String, page := 0):
+	if not paint_available(field,name_key): return
 	var selection := appearance(paint_pilot).duplicate()
 	selection[field]=name_key
 	profile.appearance[paint_pilot]=selection
 	commit()
-	show("Paint shop")
+	show("Paint shop",page)
 
 func draw_transmissions(page: int, selected: int):
 	var known: Array = profile.transmissions.keys()
@@ -381,7 +398,100 @@ func draw_transmissions(page: int, selected: int):
 	game.wrapped_caption(selected_message[1],Vector2(451,253),584,23,game.WHITE)
 	page_buttons("Transmissions",page,known.size())
 
-func draw_trophies():
+func has_unlock(kind: String, name_key: String) -> bool:
+	return profile.unlocks.has(Collection.reward_key(kind,name_key))
+
+func unlocked_pets() -> Array:
+	return Collection.PETS.keys().filter(func(key): return has_unlock("pet",key))
+
+func equipped_pet(slot: int) -> String:
+	var pet: String = profile.pets.get(slot,"")
+	return pet if has_unlock("pet",pet) else ""
+
+func paint_available(kind: String, name_key: String) -> bool:
+	var choices: Dictionary = PAINTS if kind=="paint" else TRAILS
+	if not choices.has(name_key): return false
+	var gate: String = choices[name_key][1]
+	return gate.is_empty() or profile.trophies.has(gate) or has_unlock(kind,name_key)
+
+func update_achievements(won: bool, participating: Array):
+	var totals: Dictionary = profile.totals
+	for key in ["kills","contracts","clean"]:
+		var fields := {"kills":"kills","contracts":"contracts_cleared","clean":"clean_contracts"}
+		totals[key]=int(totals.get(key,0))+game.get(fields[key])
+	for key in ["crystals","dashes","hits","purchases","revives"]:
+		var amount := 0
+		for q in participating:
+			amount+=int(q.get("collection_stats",{}).get(key,0))
+		totals[key]=int(totals.get(key,0))+amount
+	totals.runs=int(totals.get("runs",0))+1
+	totals.score=maxi(totals.get("score",0),game.score)
+	totals.chain=maxi(totals.get("chain",0),game.best_chain)
+	if game.run_mode not in ["Bounty Board","Boss Circuit"]:
+		var completed: int = clampi(floori((game.age-game.wave_delay)/game.wave_length()),0,game.active_round)
+		if won: completed=mini(game.active_round,game.survival_waves())
+		totals.wave=maxi(totals.get("wave",0),completed)
+	if won:
+		for key in ["wins","wins_"+game.run_map]:
+			totals[key]=int(totals.get(key,0))+1
+		if game.squad>1: totals.coop_wins=int(totals.get("coop_wins",0))+1
+		if game.run_danger==6 and game.boss_arrived: totals.nightmare=int(totals.get("nightmare",0))+1
+	for row in Collection.ACHIEVEMENTS:
+		if int(totals.get(row[1],0))>=row[2] and not profile.achievements.has(row[0]):
+			profile.achievements[row[0]]=Time.get_date_string_from_system()
+			profile.unlocks[Collection.reward_key(row[4],row[5])]=true
+			new_rewards.append("%s (%s)"%[row[5],row[4]])
+
+func collection_pages(tab: String, page: int, pages: int):
+	if pages<=1: return
+	game.button("Previous",Vector2(630,556),130,show.bind(tab,posmod(page-1,pages)))
+	game.caption("%d / %d"%[page+1,pages],Vector2(780,566),15,game.MUTED)
+	game.button("Next",Vector2(863,556),130,show.bind(tab,posmod(page+1,pages)))
+
+func draw_achievements(page: int):
+	var all: Array = Collection.ACHIEVEMENTS
+	game.caption("%d / %d unlocked  /  Progress is counted when a flight ends."%[profile.achievements.size(),all.size()],Vector2(78,184),18,game.ICE)
+	var index := 0
+	for row in all.slice(page*8,page*8+8):
+		var position := Vector2(78+511*(index%2),220+int(index/2)*74)
+		var earned: bool = profile.achievements.has(row[0])
+		game.caption(row[0]+("  [UNLOCKED]" if earned else "  %d/%d"%[mini(profile.totals.get(row[1],0),row[2]),row[2]]),position,19,game.GOLD if earned else game.WHITE)
+		game.caption(row[3],position+Vector2(0,23),15,game.MUTED)
+		game.caption("Reward: %s (%s)"%[row[5],row[4]],position+Vector2(0,44),15,game.ICE)
+		index+=1
+	game.button("Legacy trophies",Vector2(338,556),210,show.bind("Legacy trophies"))
+	collection_pages("Achievements",page,ceili(all.size()/8.0))
+
+func draw_pets(page: int):
+	game.button("Pilot %d  /  %s" % [pet_pilot+1,equipped_pet(pet_pilot) if not equipped_pet(pet_pilot).is_empty() else "No pet"],Vector2(78,181),275,switch_pet_pilot.bind(page))
+	game.button("Unequip",Vector2(370,181),125,equip_pet.bind("",page))
+	game.caption("One pet per pilot. Pets sit out Daily, Seeded & Bounty flights.",Vector2(514,194),15,game.MUTED)
+	var names := Collection.PETS.keys()
+	var index := 0
+	for pet in names.slice(page*6,page*6+6):
+		var position := Vector2(78+511*(index%2),235+int(index/2)*94)
+		var info: Array = Collection.PETS[pet]
+		var earned := has_unlock("pet",pet)
+		var selected: bool = equipped_pet(pet_pilot)==pet
+		var label: String = pet+("  [equipped]" if selected else "  [locked]" if not earned else "")
+		var control: Button = game.button(label,position,390,equip_pet.bind(pet,page))
+		control.disabled=not earned
+		game.caption(info[1],position+Vector2(0,46),15,Collection.tint(info[0]))
+		index+=1
+	collection_pages("Pets",page,ceili(names.size()/6.0))
+
+func switch_pet_pilot(page: int):
+	pet_pilot=(pet_pilot+1)%4
+	show("Pets",page)
+
+func equip_pet(pet: String, page: int):
+	if not pet.is_empty() and not has_unlock("pet",pet): return
+	profile.pets[pet_pilot]=pet
+	commit()
+	show("Pets",page)
+
+func draw_legacy_trophies():
+	game.button("Achievements",Vector2(340,556),200,show.bind("Achievements"))
 	if profile.trophies.is_empty():
 		game.caption("Your flight milestones will appear here.",Vector2(78,197),18,game.MUTED)
 		return

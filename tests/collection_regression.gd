@@ -1,0 +1,176 @@
+extends SceneTree
+const Scene = preload("res://FlightGame.tscn")
+var game
+var failed := 0
+
+func _initialize():
+	call_deferred("run")
+
+func check(ok: bool, name_key: String):
+	if not ok:
+		push_error(name_key)
+		failed+=1
+
+func run():
+	game=Scene.instantiate()
+	game.settings_path="user://collection-qa.cfg"
+	root.add_child(game)
+	game.set_process(false)
+	game.set_physics_process(false)
+	var C = game.Collection
+	check(C.PETS.size()==C.STATS.size() and C.ACHIEVEMENTS.size()==36,"Collection has a pet for each category and 36 achievements")
+	var represented: Array = []
+	var rewards: Dictionary = {}
+	for pet in C.PETS:
+		represented.append(C.PETS[pet][0])
+	for category in C.STATS:
+		check(represented.count(category)==1,"Exactly one pet for "+category)
+	for row in C.ACHIEVEMENTS:
+		var key: String = C.reward_key(row[4],row[5])
+		check(not rewards.has(key),"Each achievement gives a distinct reward")
+		rewards[key]=true
+	check(game.available_maps().size()==10 and not "Firefly" in game.cart_hulls(),"Preserve ten existing maps and gate new hulls")
+	game.launch(1)
+	var q: Dictionary = game.pilots[0]
+	check(not game.equipment_available("Relay drone",0),"Achievement item locked before earning")
+	for gear in game.GOODS:
+		var fitted: Array = C.fittings({gear:1},game.GOODS)
+		check(fitted.size()==1,"A visible ship fitting exists for "+gear)
+		check(C.fittings({gear:2},game.GOODS)!=fitted,"Second copy adds to the fitting "+gear)
+	game.start_exchange()
+	q.wallet=105
+	game.dock[0].stock=["Patch drone","Suture bot","Escort drone","Guardian drone","Survey drone","Queen uplink","Relay drone","Glass lens"]
+	game.buy("Relay drone")
+	check(not q.cargo.has("Relay drone"), "Cannot buy locked gear, even in restored stock")
+	for key in ["Patch drone","Suture bot","Escort drone","Guardian drone","Survey drone","Queen uplink","Glass lens"]:
+		game.buy(key)
+	check(q.cargo.size()==7 and q.fittings.size()==7 and q.companions.size()==6,"Real purchases install fittings and six independent companions")
+	var point: Vector2 = q.p
+	var target: Dictionary = game.spawn_enemy("drone")
+	target.p=point+Vector2(65,0)
+	target.hp=100.0
+	game.salvage=[{"p":point+Vector2(140,0),"used":false}]
+	q.hp=1
+	game.age=20
+	game.update_companions(0)
+	check(q.hp>=3 and q.shield>=.8 and q.pet_rate_until>game.age,"Repair and defense drones work")
+	check(game.rounds.size()==3 and game.salvage[0].p.distance_to(point)<18,"Queen fires a fan; Survey retrieves crystals")
+	game.trade_in("Patch drone",0)
+	check(q.companions.size()==5 and q.fittings.size()==6 and not q.companion_due.has("Patch drone:0"),"Selling removes art and drone")
+	check(game.save_flight(),"Checkpoint saved")
+	var checkpoint: Dictionary = game.FlightSave.read(game.settings_path,false)
+	check(not checkpoint.is_empty(),"Read saved checkpoint")
+	game.restore_flight(checkpoint)
+	q=game.pilots[0]
+	check(q.companions.size()==5 and q.fittings.size()==6,"Save restores fittings and drone state")
+	game.kills=350
+	game.score=3400
+	game.best_chain=25
+	game.active_round=20
+	game.age=610
+	game.contracts_cleared=5
+	game.clean_contracts=1
+	q.collection_stats={"purchases":25,"dashes":150,"crystals":250,"hits":20,"revives":0}
+	game.finish(true)
+	check(game.archive.has_unlock("pet","Mender") and game.archive.has_unlock("hull","Firefly"),"First completed run unlocks a pet and earned hull")
+	check("Frostline" in game.available_maps() and "Cinder Vault" in game.available_maps(),"Both maps can be earned and selected")
+	check(game.archive.has_unlock("item","Relay drone") and game.archive.has_unlock("paint","Deep Space"),"Achievement rewards include usable gear and paint")
+	var progress: int = game.archive.profile.totals.kills
+	game.finish(true)
+	check(game.archive.profile.totals.kills==progress,"Result cannot award progress twice")
+	for page in 5: game.archive.show("Achievements",page)
+	for page in 3: game.archive.show("Pets",page)
+	for page in 3: game.archive.show("Paint shop",page)
+	game.archive.show("Legacy trophies")
+	game.archive.pet_pilot=1
+	game.archive.equip_pet("Coin Mite",1)
+	game.archive.pet_pilot=2
+	game.archive.equip_pet("Shellback",2)
+	game.archive.pet_pilot=3
+	game.archive.equip_pet("Mender",0)
+	game.archive.pet_pilot=0
+	game.archive.equip_pet("Emberling",0)
+	game.archive.equip_pet("Bristleback",0)
+	check(game.archive.equipped_pet(0)=="Bristleback","Per-pilot selection can change to a different earned pet")
+	game.archive.equip_pet("Never unlocked",0)
+	check(game.archive.equipped_pet(0)=="Bristleback","Unknown pet cannot be equipped")
+	game.selected_map="Frostline"
+	game.set_local_hull(0,"Firefly")
+	game.launch(4)
+	check(game.pilots[0].rig=="Firefly" and game.pilots[0].get("pet")=="Bristleback" and game.pilots[3].get("pet")=="Mender","Four-player loadouts get their own pets and new hull")
+	check(game.equipment_available("Relay drone",0),"Unlocked item joins the shop pool")
+	game.start_exchange()
+	var trader: Dictionary = game.pilots[0]
+	var wing_pet: String = game.pilots[1].get("pet","")
+	var other_wallet: int = game.pilots[1].wallet
+	trader.wallet=1
+	var pet_offers: Array = game.dock[0].stock.filter(func(key): return C.PETS.has(key))
+	check(pet_offers.size()==1 and game.dock[0].stock.size()==4,"The first eligible roll mixes a pet into the four normal offers")
+	check(not game.buttons.any(func(b): return b.get_meta("dock_action",[])==[0,"service","pets"]),"There is no separate Pets shelf")
+	trader.unlocked_pets.erase("Shellback")
+	game.dock[0].stock=["Glass lens","Emberling","Shellback"]
+	game.show_shop()
+	game.flight_network.dock_action("buy","Emberling",0)
+	check(trader.wallet==1 and trader.pet=="Bristleback","Insufficient funds cannot buy pets")
+	trader.wallet=30
+	game.flight_network.dock_action("buy","Shellback",0)
+	check(trader.wallet==30 and trader.pet=="Bristleback","Locked pets cannot be bought by bypassing the UI")
+	game.dock[0].stock.erase("Shellback")
+	game.flight_network.dock_action("buy","Scissorling",0)
+	check(trader.wallet==30 and trader.pet=="Bristleback","Unlocked pets cannot be bought when absent from this roll")
+	game.show_shop()
+	var buy_button: Button = game.buttons.filter(func(b): return b.get_meta("dock_action",[])==[0,"buy","Emberling"])[0]
+	check(buy_button.icon!=null and buy_button.text.contains("PET"),"Mixed offer uses an icon and the normal stock button")
+	buy_button.pressed.emit()
+	check(trader.wallet==22 and trader.pet=="Emberling" and trader.companions[0][0]=="Emberling","Buying through regular stock spends scrap and equips immediately")
+	check("Emberling" not in game.dock[0].stock and "Glass lens" in game.dock[0].stock,"Pet purchase removes only its stock offer")
+	check(game.pilots[1].get("pet","")==wing_pet and game.pilots[1].wallet==other_wallet,"Another pilot's pet and wallet are unaffected")
+	game.dock[0].stock.append("Bristleback")
+	game.flight_network.dock_action("buy","Bristleback",0)
+	game.dock[0].stock.append("Emberling")
+	game.flight_network.dock_action("buy","Emberling",0)
+	check(trader.wallet==22 and trader.pet=="Emberling","Owned pets appearing as stock can be re-equipped free")
+	var shop_save: Dictionary = game.FlightSave.read(game.settings_path,false)
+	shop_save.dock[0].service="pets"
+	game.restore_flight(shop_save)
+	check(not game.dock[0].has("service"),"Old pet shelf checkpoints reopen in regular stock")
+	check(game.pilots[0].pet=="Emberling" and game.pet_price("Bristleback",0)==0,"Shop purchases persist on resume")
+	check(game.archive.equipped_pet(0)=="Bristleback","Shop purchases do not replace the archive choice")
+	game.dock[0].stock.append("Bristleback")
+	game.dock[0].ready=true
+	game.flight_network.dock_action("buy","Bristleback",0)
+	check(game.pilots[0].pet=="Emberling","Readied pilots cannot change pets")
+	check(game.stage_sites.any(func(site): return site.kind=="prism") and game.stage_sites.any(func(site): return site.kind=="tide"),"Frostline combines prisms and wind bands")
+	game.selected_map="Cinder Vault"
+	game.launch(1)
+	check(game.stage_sites.any(func(site): return site.kind=="wreck") and game.stage_sites.any(func(site): return site.kind=="vent"),"Cinder Vault has walls and lava vents")
+	q=game.pilots[0]
+	q.shield=0
+	game.damage(q,.5)
+	check(game.rounds.size()>=10,"Reprisal pet fires after hull damage")
+	game.archive.equip_pet("Geode Pup",0)
+	game.hangar()
+	game.launch(1)
+	q=game.pilots[0]
+	for i in 4: game.salvage.append({"p":q.p,"used":false})
+	check(game.collect(.016) and q.pet_charge==0 and q.collection_stats.crystals==4,"Crystal pet pulses on the fourth real pickup")
+	game.archive.equip_pet("Streakfox",0)
+	game.hangar()
+	game.launch(1)
+	game.weapon_traces.clear()
+	game.dash(0)
+	check(game.weapon_traces.any(func(trace):return trace.has("path")), "Dash pet fires a lance on a real dash")
+	game.selected_mode="Daily Flight"
+	game.launch(1)
+	check(not game.pilots[0].has("pet") and not game.equipment_available("Relay drone",0),"Daily competition ignores account boosts")
+	game.start_exchange()
+	check(not game.dock[0].stock.any(func(key): return C.PETS.has(key)), "Daily flight stock contains no pets")
+	var reloaded = Scene.instantiate()
+	reloaded.settings_path=game.settings_path
+	root.add_child(reloaded)
+	check(reloaded.archive.equipped_pet(0)=="Streakfox" and reloaded.archive.has_unlock("map","Frostline") and reloaded.archive.profile.totals.kills==progress,"Achievements, map rewards and equipment persist after restart")
+	game.queue_free()
+	reloaded.queue_free()
+	await process_frame
+	print("Collection regression: %d failures"%failed)
+	quit(failed)

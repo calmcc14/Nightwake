@@ -91,7 +91,7 @@ var GOODS = {
 	"Static spool": [10, "+15% chance per shot to deal double damage."],
 	"Wake battery": [10, "Dash recharges 18% faster."],
 	"Scrap prism": [8, "+25% scrap income per copy. Maximum 2 copies."],
-	"Patch drone": [15, "Repair 1 hull per copy every 14 seconds."],
+	"Patch drone": [15, "Deploys a drone that repairs 1 hull every 14s."],
 	"Salvage tether": [7, "+45 crystal pickup range."]
 }
 const Catalog = preload("res://scripts/item_catalog.gd")
@@ -107,6 +107,12 @@ const SIGNATURE_FUSIONS = {
 }
 const Icons = preload("res://scripts/equipment_icons.gd")
 var icons = {}
+const PET_ICON_BY_CATEGORY := {
+	"power":"Ion core","rate":"Pulse drive","reach":"Long lens","pierce":"Piercing rail",
+	"spread":"Split rail","hull":"Patch drone","pull":"Tractor array","speed":"Slip fins",
+	"recovery":"Wake battery","blade":"Orbit blades","shield":"Repair bay","income":"Scrap prism",
+	"dash_lance":"Lance beam","crystal_burst":"Pulse emitter","reprisal":"Shard fan"
+}
 const HARDPOINTS = {
 	"Arc coil":"Lightning jumps between nearby enemies.",
 	"Seeker rack":"Homing missiles burst on impact.",
@@ -142,7 +148,9 @@ const CREW = {
 	"Interceptor": [4,200,222,.33,1,0,74,1.65,"Rapid fire with a light hull."],
 	"Anvil": [8,175,168,.70,2,0,74,2.15,"Heavy double-damage rail."],
 	"Needle": [3,320,214,.66,2,0,60,1.85,"Long reach and fragile armor."],
-	"Moth": [5,150,226,.53,1,1,105,1.40,"Orbit blade and quick dash."]
+	"Moth": [5,150,226,.53,1,1,105,1.40,"Orbit blade and quick dash."],
+	"Firefly": [4,190,244,.41,1,0,84,1.30,"Fast salvage skiff with a short dash cooldown."],
+	"Bastion": [9,187,154,.76,2,1,68,2.30,"Heavy escort shell with an orbit blade."]
 }
 var wing_rig = "Scout"
 var extra_rigs: Array[String] = ["Scout","Scout"]
@@ -245,7 +253,7 @@ const HUD_LAYOUTS = ["Classic","Centered","Lower edge"]
 func nightmare_progress():
 	var total=0
 	for character in CREW:
-		for map_name in MAPS:
+		for map_name in MAPS+Collection.MAPS:
 			if danger5_clears.get(character+"|"+map_name,false): total+=1
 	return total
 
@@ -257,7 +265,7 @@ func load_progress():
 	var saved=settings.get_value("progress","danger5_clears",{})
 	danger5_clears=saved if saved is Dictionary else {}
 	selected_map=settings.get_value("flight","map",MAPS[0])
-	if selected_map not in MAPS: selected_map=MAPS[0]
+	if selected_map not in MAPS+Collection.MAPS: selected_map=MAPS[0]
 	selected_danger=clampi(int(settings.get_value("flight","danger",0)),0,6)
 	selected_remix=clampi(int(settings.get_value("flight","remix",0)),0,2)
 	if not danger_unlocked(selected_danger): selected_danger=0
@@ -394,7 +402,7 @@ func boss_start_time() -> int:
 	return survival_waves()*wave_length()+wave_delay
 
 func route_options(number: int) -> Array:
-	var location := MAPS.find(run_map)
+	var location := (MAPS+Collection.MAPS).find(run_map)
 	var relay_map: String = MAPS[posmod(location+1+number%3,MAPS.size())]
 	var salvage_map: String = MAPS[posmod(location+5+number%4,MAPS.size())]
 	return [relay_map,salvage_map]
@@ -450,6 +458,7 @@ var difficulty_crew = 1
 func _ready():
 	if polish_nightmare: get_window().title=PolishNightmare.TITLE
 	GOODS.merge(Catalog.build())
+	GOODS.merge(Collection.GOODS)
 	icons = Icons.build(GOODS, MODULES, Catalog)
 	rng.randomize()
 	encounter_director=Encounters.new(self)
@@ -469,14 +478,15 @@ func _ready():
 				local_pilot_names[i]=clean_local_pilot_name(saved_names[i])
 	load_progress()
 	archive=PilotArchive.new(self)
+	if selected_map not in available_maps(): selected_map=MAPS[0]
 	best = int(settings.get_value("flight","best",0))
 	rig = settings.get_value("flight","rig","Scout")
 	wing_rig = settings.get_value("flight","wing_rig","Scout")
-	if not CREW.has(rig) or (rig=="Interceptor" and best<750): rig="Scout"
-	if not CREW.has(wing_rig) or (wing_rig=="Interceptor" and best<750): wing_rig="Scout"
+	if not CREW.has(rig) or (rig=="Interceptor" and best<750) or (rig in Collection.RIGS and not archive.has_unlock("hull",rig)): rig="Scout"
+	if not CREW.has(wing_rig) or (wing_rig=="Interceptor" and best<750) or (wing_rig in Collection.RIGS and not archive.has_unlock("hull",wing_rig)): wing_rig="Scout"
 	for slot in extra_rigs.size():
 		var hull = settings.get_value("flight","pilot_%d_rig"%(slot+3),"Scout")
-		if CREW.has(hull) and (hull!="Interceptor" or best>=750): extra_rigs[slot]=hull
+		if CREW.has(hull) and (hull!="Interceptor" or best>=750) and (hull not in Collection.RIGS or archive.has_unlock("hull",hull)): extra_rigs[slot]=hull
 	sound = settings.get_value("audio","effects",true)
 	music = settings.get_value("audio","music",true)
 	audio.tape_enabled = settings.get_value("audio","tape_music",true)
@@ -687,7 +697,8 @@ func open_online():
 
 func online_refresh_loadout(ready):
 	online.set_loadout([rig,tracks[0],hardpoints[0]],ready,{"blueprints":archive.unlocked_blueprints(),
-		"appearance":archive.appearance(0),"wishlist":settings.get_value("exchange","wishlist_0",[])})
+		"appearance":archive.appearance(0),"wishlist":settings.get_value("exchange","wishlist_0",[]),
+		"pet":archive.equipped_pet(0),"collection_items":earned_gear(),"unlocked_pets":archive.unlocked_pets()})
 
 func online_changed():
 	if state in ["online","online_lobby"]: online_menu.refresh()
@@ -904,7 +915,7 @@ func difficulty_screen(count):
 			control.alignment=HORIZONTAL_ALIGNMENT_CENTER
 			control.add_theme_font_size_override("font_size",23)
 		caption(map_name,Vector2(133,385),23,stage_tint)
-		var stage_index: Label = caption("%02d / %02d"%[MAPS.find(map_name)+1,MAPS.size()],Vector2(374,400),14,MUTED)
+		var stage_index: Label = caption("%02d / %02d"%[available_maps().find(map_name)+1,available_maps().size()],Vector2(374,400),14,MUTED)
 		stage_index.size.x=74
 		stage_index.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	wrapped_caption(StageLayout.STAGES[map_name][0],Vector2(72,433 if not fixed_map else 423),430,15,MUTED)
@@ -993,7 +1004,7 @@ func cycle_bounty():
 	focus_menu_control("next_bounty",true)
 
 func use_seed_code(input: LineEdit, feedback: Label):
-	var parsed := FlightModes.parse_code(input.text,MAPS,CREW,PATHS,HARDPOINTS)
+	var parsed := FlightModes.parse_code(input.text,MAPS+Collection.MAPS,CREW,PATHS,HARDPOINTS)
 	var error := ""
 	if parsed.is_empty():
 		error="Enter a valid Nightwake flight code."
@@ -1025,7 +1036,7 @@ func pick_mode(format: String):
 		draft_pool=daily.loadout
 	elif format=="Draft Flight":
 		draft_seed=rng.randi()
-		draft_pool=FlightModes.draft(draft_seed,CREW.keys(),PATHS.keys(),HARDPOINTS.keys())
+		draft_pool=FlightModes.draft(draft_seed,cart_hulls(),PATHS.keys(),HARDPOINTS.keys())
 	elif format=="Bounty Board":
 		selected_map=FlightModes.BOUNTIES[selected_bounty][4]
 	else:
@@ -1093,7 +1104,8 @@ func supported_share() -> bool:
 
 func cycle_map(step := 1):
 	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
-	selected_map=MAPS[posmod(MAPS.find(selected_map)+step,MAPS.size())]
+	var choices := available_maps()
+	selected_map=choices[posmod(choices.find(selected_map)+step,choices.size())]
 	save_settings()
 	difficulty_screen(difficulty_crew)
 	focus_menu_control("stage_step",step)
@@ -1121,8 +1133,23 @@ func cycle_track(index,count):
 	tracks[index]=names[(names.find(tracks[index])+1)%names.size()]
 	refresh_crew_choice(index,count,1)
 
+func available_maps() -> Array:
+	var choices := MAPS.duplicate()
+	for map_name in Collection.MAPS:
+		if archive.has_unlock("map",map_name): choices.append(map_name)
+	return choices
+
+func cart_hulls() -> Array:
+	var names := CREW.keys()
+	for hull_name in Collection.RIGS:
+		if not archive.has_unlock("hull",hull_name): names.erase(hull_name)
+	return names
+
+func earned_gear() -> Array:
+	return Collection.GOODS.keys().filter(func(key): return archive.has_unlock("item",key))
+
 func next_rig(current):
-	var names=draft_pool[0].duplicate() if uses_draft() else CREW.keys()
+	var names=draft_pool[0].duplicate() if uses_draft() else cart_hulls()
 	if best<750 and not uses_draft(): names.erase("Interceptor")
 	return names[(names.find(current)+1)%names.size()]
 
@@ -1431,6 +1458,15 @@ func launch(count,preserve_pads=false):
 		var preferences: Dictionary = remote.get("preferences",{})
 		q.wishlist=(settings.get_value("exchange","wishlist_%d"%i,[]) if remote.is_empty() else preferences.get("wishlist",[])).duplicate()
 		q.blueprints=archive.unlocked_blueprints() if remote.is_empty() else preferences.get("blueprints",[])
+		q.collection_items=earned_gear() if remote.is_empty() else preferences.get("collection_items",[])
+		if pets_allowed():
+			q.unlocked_pets=archive.unlocked_pets() if remote.is_empty() else preferences.get("unlocked_pets",[])
+			var pet: String = archive.equipped_pet(i) if remote.is_empty() else preferences.get("pet","")
+			q.pet_owned=[]
+			if pet in q.unlocked_pets:
+				q.pet=pet
+				q.pet_owned.append(pet)
+		refresh_fittings(q)
 		archive.assign_appearance(q,archive.appearance(i) if remote.is_empty() else preferences.get("appearance",{}))
 		fit_module(q,PATHS[build][0])
 		q.hardpoint=weapon
@@ -2132,6 +2168,10 @@ func dash(i):
 	q.dodge_armed=q.shield<=0
 	q.shield=maxf(q.shield,.38+q.get("dash_shield",0.0))
 	q.cool=dash_interval(q)
+	collection_count(q,"dashes")
+	if q.get("pet","")=="Streakfox":
+		var pet_position := Collection.orbit_position(q,0,age if not reduced_motion else 0.0)
+		fire_lance(pet_position,pet_position+Vector2.from_angle(q.a),174.0,2.0,0.0,Collection.tint("dash_lance"),"Streakfox")
 	record_tandem_dash(q,i)
 	burst(q.p,q.color,8)
 	weapon_traces.append({"p":q.p,"radius":34.0,"life":.23,"color":q.color})
@@ -2432,7 +2472,9 @@ func advance(dt):
 		if endless_started: spawn_timer=maxf(.24,spawn_timer/(1.0+(active_round-survival_waves())*.13))
 		if round_event=="horde": spawn_timer*=HORDE_INTERVAL_FACTOR
 		if run_mode=="Route Map" and active_round>1 and queued_route==1: spawn_timer*=.78
-	for i in pilots.size(): move_pilot(i,dt)
+	for i in pilots.size():
+		move_pilot(i,dt)
+		update_companions(i)
 	move_swarm(dt)
 	update_ore_deposits(dt)
 	move_ammo(dt)
@@ -2447,11 +2489,7 @@ func advance(dt):
 			if q.hp>0 and q.p.distance_squared_to(contract.site)<=RELAY_RADIUS*RELAY_RADIUS:
 				update_contract("relay",dt)
 				break
-	repair_clock+=dt
-	if repair_clock>=14:
-		repair_clock-=14
-		for q in pilots:
-			if q.hp>0: q.hp=minf(q.maxhp,q.hp+repair_strength(q,q.cargo.get("Patch drone",0)))
+
 	for f in dust:
 		f.p+=f.v*dt
 		f.v*=maxf(0,1-dt*2)
@@ -2573,7 +2611,9 @@ func move_pilot(i,dt):
 			q.hp=minf(2,q.maxhp)
 			q.shield=2
 			q.revive=0
-			if friend!=null: friend.revives_done=friend.get("revives_done",0)+1
+			if friend!=null:
+				friend.revives_done=friend.get("revives_done",0)+1
+				collection_count(friend,"revives")
 			var bonus: int = q.modules.get("Wing Rescue",0)
 			if bonus>0:
 				q.wallet+=bonus
@@ -2615,7 +2655,7 @@ func move_pilot(i,dt):
 			q.drift_turning=absf(turn)>.56
 			q.a=lerp_angle(q.a,v.angle(),minf(1,dt*(7 if has_latch else 10 if flying_with_cargo else 20)))
 	var drift := StageLayout.wind(stage_sites,q.p,age)
-	var speed: float = q.speed*pow(1.12,q.cargo.get("Slip fins",0))
+	var speed: float = q.speed*pow(1.12,q.cargo.get("Slip fins",0))*(1.18 if q.get("pet_speed_until",0.0)>age else 1.0)
 	var intended: Vector2 = q.p+(v*speed+drift)*dt
 	if flying_with_cargo:
 		intended=q.p+(intended-q.p)*.66
@@ -2714,10 +2754,117 @@ func rail_solution(origin: Vector2, target: Dictionary, reach: float) -> Vector2
 	return heading
 
 func rail_interval(q: Dictionary) -> float:
-	return maxf(.1,q.rate*gear_modifier(q,"rail_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q)))
+	return maxf(.1,q.rate*gear_modifier(q,"rail_interval",1.0)*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q))*(.76 if q.get("pet_rate_until",0.0)>age else 1.0))
 
 func secondary_interval(q: Dictionary, base: float) -> float:
 	return base*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q))
+
+func pets_allowed() -> bool:
+	return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board"]
+
+func pet_price(key: String, pilot: int) -> int:
+	var q: Dictionary = pilots[pilot]
+	if key in q.get("pet_owned",[]) or q.get("pet","")==key: return 0
+	return Collection.pet_price(key)
+
+func buy_pet(key: String, pilot: int):
+	if state!="shop" or not pets_allowed() or pilot<0 or pilot>=dock.size(): return
+	var q: Dictionary = pilots[pilot]
+	var entry: Dictionary = dock[pilot]
+	if entry.ready or key not in entry.stock or not Collection.PETS.has(key): return
+	if key not in q.get("unlocked_pets",[]) or q.get("pet","")==key: return
+	var price := pet_price(key,pilot)
+	if q.wallet<price: return
+	q.wallet-=price
+	entry.stock.erase(key)
+	q.get("locked_items",[]).erase(key)
+	var owned: Array = q.get("pet_owned",[])
+	if key not in owned: owned.append(key)
+	q.pet_owned=owned
+	q.pet=key
+	q.pet_charge=0
+	var clocks: Dictionary = q.get("companion_due",{})
+	clocks.erase(key+":0")
+	refresh_fittings(q)
+	entry.note="%s equipped%s"%[key,"  /  %d scrap spent"%price if price>0 else ""]
+	cue("select")
+	show_shop()
+
+func collection_count(q: Dictionary, key: String):
+	var stats: Dictionary = q.get("collection_stats",{})
+	stats[key]=int(stats.get(key,0))+1
+	q.collection_stats=stats
+
+func refresh_fittings(q: Dictionary):
+	q.fittings=Collection.fittings(q.cargo,GOODS)
+	q.companions=Collection.companion_slots(q.cargo,q.get("pet",""))
+	var previous: Dictionary = q.get("companion_due",{})
+	var clocks := {}
+	for buddy in q.companions:
+		var key := "%s:%d"%[buddy[0],buddy[3]]
+		var config: Array = Collection.PETS[buddy[0]] if buddy[2] else Collection.DRONES[buddy[0]]
+		var interval: float = config.back()
+		clocks[key]=previous.get(key,age+interval)
+	q.companion_due=clocks
+
+func update_companions(pilot: int):
+	var q: Dictionary = pilots[pilot]
+	if q.hp<=0: return
+	for index in q.get("companions",[]).size():
+		var buddy: Array = q.companions[index]
+		var key := "%s:%d"%[buddy[0],buddy[3]]
+		if age<q.companion_due[key]: continue
+		var config: Array = Collection.PETS[buddy[0]] if buddy[2] else Collection.DRONES[buddy[0]]
+		var interval: float = config.back()
+		if interval<=0.0: continue
+		var point := Collection.orbit_position(q,index,age if not reduced_motion else 0.0)
+		if companion_action(q,pilot,buddy,point): q.companion_due[key]=age+interval
+
+func companion_action(q: Dictionary, pilot: int, buddy: Array, point: Vector2) -> bool:
+	var stat: String = buddy[1]
+	var tint := Collection.tint(stat)
+	match stat:
+		"hull":
+			if q.hp>=q.maxhp: return false
+			repair_hull(q,1)
+		"shield":
+			q.shield=maxf(q.shield,.8)
+		"rate":
+			q.pet_rate_until=age+1.9
+		"reach":
+			q.pet_reach_until=age+2.2
+		"speed":
+			q.pet_speed_until=age+1.9
+		"recovery":
+			if q.cool<=.25: return false
+			q.cool=maxf(0,q.cool-.75)
+		"income":
+			q.wallet+=1
+		"pull":
+			var moved := false
+			for pickup in salvage:
+				if pickup.used or pickup.get("repair",false) or pickup.get("key",false) or pickup.has("transmission"): continue
+				if pickup.p.distance_squared_to(point)>205.0*205.0: continue
+				pickup.p=pickup.p.move_toward(q.p,160.0)
+				moved=true
+			if not moved: return false
+		"power","pierce","spread","blade":
+			var target = nearest(point,swarm)
+			if target==null: return false
+			var distance: float = point.distance_to(target.p)
+			if stat=="blade":
+				if distance>82.0: return false
+				radial_hit(point,82.0,1.7,tint,buddy[0])
+			else:
+				if distance>325.0: return false
+				for angle in ([-.16,0.0,.16] if stat=="spread" else [0.0]):
+					var heading := point.direction_to(target.p).rotated(angle)
+					rounds.append({"p":point,"v":heading*470.0,"left":.76,
+						"power":3.0 if stat=="power" else 1.8 if stat=="pierce" else 1.15,
+						"color":tint,"pierce":2 if stat=="pierce" else 0,"pilot":pilot,"weapon":buddy[0],"hit":[]})
+		_: return false
+	weapon_traces.append({"p":point,"radius":18.0,"life":.25,"color":tint})
+	return true
 
 func fire_secondary(q,dt):
 	q.secondary_clock-=dt
@@ -3240,6 +3387,7 @@ func update_edge_fog(pilot: Dictionary, dt: float):
 func damage(q,impact=1.0,source := "Impact",icon := "•",fatal := false):
 	if q.hp<=0 or (not fatal and (q.shield>0 or run_mode=="Test Range")): return
 	var previous: float = q.hp
+	collection_count(q,"hits")
 	q.hp=0.0 if fatal else maxf(0.0,q.hp-DANGERS[run_danger][5]*impact)
 	if q.hp<=0: q.fog_left=0.0
 	if q.rig=="Anvil": q.mastery=q.get("mastery",0)+1
@@ -3266,6 +3414,12 @@ func damage(q,impact=1.0,source := "Impact",icon := "•",fatal := false):
 	weapon_traces.append({"p":q.p,"radius":42.0,"life":.24,"color":ROSE})
 	cue("hit")
 	var reprisal_power=q.get("reprisal",0)
+	if q.hp>0 and q.get("pet","")=="Bristleback":
+		var pet_position := Collection.orbit_position(q,0,age if not reduced_motion else 0.0)
+		for shard in 10:
+			var heading := Vector2.from_angle(q.a+shard*TAU/10)
+			rounds.append({"p":pet_position+heading*5,"v":heading*440,"left":.32,
+				"power":1.5,"color":Collection.tint("reprisal"),"pierce":0,"weapon":"Bristleback","hit":[]})
 	if reprisal_power>0:
 		for shard in 10:
 			var heading=Vector2.from_angle(q.a+shard*TAU/10)
@@ -3618,6 +3772,13 @@ func collect(dt) -> bool:
 			var ore_scrap=g.get("scrap",false)
 			if not ore_scrap:
 				xp+=1
+				collection_count(q,"crystals")
+				if q.get("pet","")=="Geode Pup":
+					q.pet_charge=(q.get("pet_charge",0)+1)%4
+					if q.pet_charge==0:
+						radial_hit(Collection.orbit_position(q,0,age if not reduced_motion else 0.0),
+							100.0,2.5,Collection.tint("crystal_burst"),"Geode Pup")
+						pulsed=true
 				update_contract("crystals",1)
 				q.cool=maxf(0.0,q.cool-gear_modifier(q,"crystal_dash"))
 				var burst_power=q.get("crystal_burst",0)
@@ -3780,6 +3941,7 @@ func has_future_exchange() -> bool:
 	return (endless_started or planned_round()<=survival_waves()) and run_mode not in ["Boss Circuit","Bounty Board","Test Range"]
 
 func price_for(key,pilot=0):
+	if Collection.PETS.has(key): return pet_price(key,pilot)
 	var q: Dictionary = pilots[pilot]
 	var discount := 0
 	if pilot<dock.size() and key==dock[pilot].get("discount_item",""): discount=4
@@ -3798,7 +3960,15 @@ func restock(pilot=0):
 	stock.clear()
 	var q=pilots[pilot]
 	var locked_items=q.get("locked_items",[])
+	locked_items=locked_items.filter(func(key): return not Collection.PETS.has(key) or (pets_allowed() and key!=q.get("pet","") and key in q.get("unlocked_pets",[])))
+	q.locked_items=locked_items
 	stock.append_array(locked_items)
+	var pet_offer := ""
+	if pets_allowed() and stock.size()<DOCK_OFFER_LIMIT and not stock.any(func(key): return Collection.PETS.has(key)):
+		var options: Array = q.get("unlocked_pets",[]).filter(func(key): return Collection.PETS.has(key) and key!=q.get("pet",""))
+		if not options.is_empty() and (not q.get("pet_stock_seen",false) or rng.randf()<.52):
+			pet_offer=options[rng.randi_range(0,options.size()-1)]
+			q.pet_stock_seen=true
 	var pool=GOODS.keys().filter(func(key): return q.cargo.get(key,0)<2 and key not in locked_items and equipment_available(key,pilot))
 	if q.get("order_dock",999)<=planned_round():
 		var matches := pool.filter(func(key):return GOODS[key].size()>3 and GOODS[key][3]==q.gear_order)
@@ -3816,7 +3986,7 @@ func restock(pilot=0):
 	if run_mode=="Daily Flight" and entry.cost==4 and planned_round() in [2,3,4]:
 		var daily_rng := RandomNumberGenerator.new()
 		daily_rng.seed=run_seed+4501
-		var common := GOODS.keys().filter(func(key):return GOODS[key].size()<4 or not Catalog.MASTERY_HULLS.has(GOODS[key][3]))
+		var common := GOODS.keys().filter(func(key):return GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key)))
 		var daily_items := FlightModes.sample(daily_rng,common,12)
 		var start := (planned_round()-2)*4
 		for key in daily_items.slice(start,start+4):
@@ -3824,7 +3994,15 @@ func restock(pilot=0):
 			if key in pool:
 				stock.append(key)
 				pool.erase(key)
-	for slot in mini(DOCK_OFFER_LIMIT-stock.size(),pool.size()):
+	var gear_limit := DOCK_OFFER_LIMIT-(0 if pet_offer.is_empty() else 1)
+	# Give earned equipment a reliable shop slot without changing the old pool for new pilots.
+	if entry.cost==4 and stock.size()<gear_limit:
+		var earned := pool.filter(func(key): return Collection.GOODS.has(key) and not q.cargo.has(key))
+		if not earned.is_empty():
+			var featured = earned[posmod(planned_round()-2,earned.size())]
+			stock.append(featured)
+			pool.erase(featured)
+	for slot in mini(gear_limit-stock.size(),pool.size()):
 		var preferred=[]
 		var rare: bool = slot==0 and q.get("rare_offer",false)
 		if rare:
@@ -3835,6 +4013,7 @@ func restock(pilot=0):
 			for key in pool:
 				if GOODS[key].size()<3 or q.cargo.has(key): continue
 				var family=GOODS[key][3]
+				if family=="Collection": continue
 				if (slot==0 and set_count(family,pilot)>0) or (slot==1 and family in PATHS[q.track]):
 					preferred.append(key)
 		elif slot==2 and not stock.any(func(key): return key in Catalog.FEATURED_ITEMS):
@@ -3844,16 +4023,25 @@ func restock(pilot=0):
 		if rare: q.rare_offer=false
 		stock.append(key)
 		pool.erase(key)
+	if not pet_offer.is_empty() and stock.size()<DOCK_OFFER_LIMIT:
+		stock.insert(rng.randi_range(locked_items.size(),stock.size()),pet_offer)
 	entry.discount_item=""
-	if not entry.get("discount_used",false) and q.hp>0 and q.hp<=1.0 and not stock.is_empty():
-		entry.discount_item=stock[0]
+	if not entry.get("discount_used",false) and q.hp>0 and q.hp<=1.0:
+		for key in stock:
+			if not Collection.PETS.has(key):
+				entry.discount_item=key
+				break
 
 func equipment_available(key: String, pilot: int) -> bool:
+	if Collection.GOODS.has(key):
+		return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board"] and key in pilots[pilot].get("collection_items",[])
 	if GOODS[key].size()<4: return true
 	var hull_name: String = Catalog.MASTERY_HULLS.get(GOODS[key][3],"")
 	return hull_name.is_empty() or hull_name in pilots[pilot].get("blueprints",[])
 
 func show_shop():
+	for entry in dock:
+		if entry.get("service","")=="pets": entry.erase("service")
 	state="shop"
 	draw_dock()
 
@@ -3974,21 +4162,25 @@ func draw_dock():
 		for row in items.size():
 			var key=items[row]
 			var price=price_for(key,i) if shopping else 0
+			var is_pet: bool = shopping and Collection.PETS.has(key)
+			var price_label: String = "Equip (owned)  /  "+key if is_pet and price==0 else ""
 			var y=258+row*64
 			var label=localized("%d scrap  /  %s")%[price,localized(key)] if shopping else localized(key)
-			if shopping and GOODS[key].size()>3: label+="  ·  %d/5"%set_count(GOODS[key][3],i)
+			if not price_label.is_empty(): label=price_label
+			if is_pet: label+="   /   PET"
+			if shopping and not is_pet and GOODS[key].size()>3: label+="  ·  %d/5"%set_count(GOODS[key][3],i)
 			var wishlisted: bool = shopping and key in q.get("wishlist",[])
 			if wishlisted: label="★  "+label
 			var offer=dock_button(label,Vector2(x+16,y),width-(136 if shopping else 32),"buy" if shopping else "module",i,key,wishlisted)
-			offer.icon=icons[key]
+			offer.icon=icons[PET_ICON_BY_CATEGORY[Collection.PETS[key][0]]] if is_pet else icons[key]
 			offer.disabled=inactive or (shopping and q.wallet<price)
 			offer.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			var description: String
 			var tooltip: String
 			if shopping:
 				var extras := Catalog.extras(key)
-				description=item_benefits(key,extras,true)
-				tooltip=item_description(key,i)
+				description=Collection.PETS[key][1] if is_pet else item_benefits(key,extras,true)
+				tooltip=description+"\nEquips for this flight." if is_pet else item_description(key,i)
 				offer.size.y=32
 				var notes: Array[String] = []
 				if not extras.is_empty() and not extras[1].is_empty(): notes.append(localized(extras[1]))
@@ -4201,9 +4393,13 @@ func toggle_item_lock(key,pilot=0):
 
 func buy(key,pilot=0):
 	if state!="shop": return
+	if Collection.PETS.has(key):
+		buy_pet(key,pilot)
+		return
 	var q=pilots[pilot]
 	var entry=dock[pilot]
-	if entry.ready or (key not in entry.stock and key!=entry.get("delivery","")): return
+	if entry.ready or not GOODS.has(key) or (key not in entry.stock and key!=entry.get("delivery","")): return
+	if Collection.GOODS.has(key) and not equipment_available(key,pilot): return
 	var price=price_for(key,pilot)
 	if q.wallet<price or q.cargo.get(key,0)>=2: return
 	entry.note="%s installed  /  %d scrap spent"%[key,price]
@@ -4216,6 +4412,8 @@ func buy(key,pilot=0):
 	if key==entry.get("delivery",""): entry.erase("delivery")
 	q.get("locked_items",[]).erase(key)
 	q.cargo[key]=q.cargo.get(key,0)+1
+	collection_count(q,"purchases")
+	refresh_fittings(q)
 	q.gear_modifiers=Catalog.modifiers(q.cargo)
 	apply_base_gear(key,pilot,1)
 	if GOODS[key].size()>2:
@@ -4231,12 +4429,13 @@ func apply_base_gear(key: String, pilot: int, count: int):
 		"Salvage tether": apply_item_effect({"pull":45},pilot,count)
 
 func trade_in(key: String, pilot: int):
-	if state!="shop" or not pilots[pilot].cargo.has(key): return
+	if state!="shop" or not GOODS.has(key) or not pilots[pilot].cargo.has(key): return
 	var q: Dictionary = pilots[pilot]
 	var refund := maxi(1,int(GOODS[key][0]*.55))
 	q.wallet+=refund
 	q.cargo[key]-=1
 	if q.cargo[key]<=0: q.cargo.erase(key)
+	refresh_fittings(q)
 	q.gear_modifiers=Catalog.modifiers(q.cargo)
 	apply_base_gear(key,pilot,-1)
 	if GOODS[key].size()>2: apply_item_effect(GOODS[key][2],pilot,-1,"gear/"+key)
@@ -4358,9 +4557,10 @@ func item_description(key: String,pilot: int) -> String:
 	var extras := Catalog.extras(key)
 	var description := item_benefits(key,extras)
 	if not extras.is_empty() and not extras[1].is_empty(): description+="\n"+localized(extras[1])
-	if item.size()>3:
+	if item.size()>3 and item[3]!="Collection":
 		var family: String = item[3]
 		description+="\n%s %d/5"%[localized(family),set_count(family,pilot)]
+	if Collection.DRONE_NOTES.has(key): description+="\n"+Collection.DRONE_NOTES[key]
 	return description
 
 func manifest(page=0):
@@ -4491,6 +4691,11 @@ func show_results():
 		button("Return to lobby",Vector2(352,544),280,flight_network.to_lobby)
 	else:
 		caption("The host can launch again or return to the lobby.",Vector2(56,504),16,MUTED)
+	if not archive.new_rewards.is_empty():
+		var new_label: String = "Unlocked: "+archive.new_rewards[0]
+		if archive.new_rewards.size()>1: new_label+="  +%d more"%[archive.new_rewards.size()-1]
+		caption(new_label,Vector2(350 if result_view.get("new_rig",false) and online.mode==online.GUEST else 56,503 if online.mode!=online.GUEST else 478),16,GOLD)
+		if not online.running: button("View achievements",Vector2(56,595),265,archive.show.bind("Achievements"))
 	if supported_share():
 		var share_button: Button = button("Copy flight code",Vector2(647,544),215,share_flight)
 		share_button.set_meta("share_flight",true)

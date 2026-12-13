@@ -16,7 +16,8 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-const PROTOCOL = "NW12"
+const PROTOCOL = "NW15"
+const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const SHORT_INVITE_LENGTH = 6
@@ -731,7 +732,19 @@ func _receive_loadout(hull: String, build: String, weapon: String, ready: bool, 
 		_publish_roster()
 
 func sanitize_preferences(preferences: Dictionary) -> Dictionary:
-	var sanitized := {"blueprints":[],"appearance":{},"wishlist":[]}
+	var sanitized := {"blueprints":[],"appearance":{},"wishlist":[],"pet":"","collection_items":[],"unlocked_pets":[]}
+	var pet = preferences.get("pet","")
+	var pets = preferences.get("unlocked_pets",[])
+	if pets is Array:
+		for key in pets.slice(0,Collection.PETS.size()):
+			if key is String and Collection.PETS.has(key) and key not in sanitized.unlocked_pets:
+				sanitized.unlocked_pets.append(key)
+	if pet is String and pet in sanitized.unlocked_pets: sanitized.pet=pet
+	var items = preferences.get("collection_items",[])
+	if items is Array:
+		for key in items.slice(0,Collection.GOODS.size()):
+			if key is String and Collection.GOODS.has(key) and key not in sanitized.collection_items:
+				sanitized.collection_items.append(key)
 	var appearance = preferences.get("appearance")
 	if appearance is Dictionary:
 		for field in ["paint","trail"]:

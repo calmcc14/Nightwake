@@ -6,6 +6,15 @@ A native Godot 4 arcade survival game with solo play and co-op for up to four pi
 - [Play in your browser](https://calmcc14.github.io/Nightwake/) for solo and local co-op.
 - [Download Nightwake](https://github.com/calmcc14/Nightwake/releases/latest) for Windows, macOS, Linux, and Android, or get the iOS Xcode preview project.
 
+### Loadouts & Achievements (4.3.0)
+
+- Shop gear adds visible fittings to your ship. Sell the gear to remove the fitting.
+- Drone equipment deploys a companion for each copy. Check the item's tooltip for its flight behavior.
+- In **Pilot archive → Achievements**, see 36 goals and their rewards. Progress is recorded on the result screen. Rewards include Firefly and Bastion, Frostline and Cinder Vault, shop gear, pets, paint, and trails.
+- In **Pilot archive → Pets**, select a pilot and equip one earned pet. There is one pet per equipment effect category. Pets and earned shop gear sit out Daily, Seeded, and preset Bounty flights. Existing saves and gear still work.
+- Achievement-unlocked pets can roll beside the regular gear at the Salvage Exchange. Buy one to equip it for this flight, or re-equip a previously owned pet free if it comes up again.
+- Use 4.3.2 on both machines for Wi-Fi and online play.
+
 ### macOS
 
 Nightwake builds as a universal app for Apple silicon and Intel Macs. Extract `Nightwake-macOS.zip` and open `Nightwake.app`. The export preset uses ad-hoc signing for local testing. Public downloads should be signed with a Developer ID and notarized for Gatekeeper. [Godot macOS export guide](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_macos.html)

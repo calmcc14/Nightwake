@@ -1,4 +1,6 @@
 extends Node2D
+
+const Collection := preload("res://scripts/flight_collection.gd")
 ## The camera projects world coordinates into the design viewport. HUD and menus stay fixed during shake.
 
 const PolishNightmare = preload("res://scripts/polish_nightmare.gd")
@@ -17,6 +19,8 @@ const MAP_BACKDROP_PATHS = {
 	"Solar Tide": "res://assets/solar_tide.webp",
 	"Broken Moon": "res://assets/broken_moon.webp",
 	"Aurora Veil": "res://assets/aurora_veil.webp",
+	"Frostline": "res://assets/frostline.svg",
+	"Cinder Vault": "res://assets/cinder_vault.svg",
 }
 const BOSS_TIME = 570 # Nineteen 30-second survival rounds, then the round-20 boss.
 const SIZE = Vector2(1152,648)
@@ -222,7 +226,7 @@ func gear_modifier(pilot: Dictionary, stat: String, fallback := 0.0) -> float:
 	return pilot.get("gear_modifiers",{}).get(stat,fallback)
 
 func rail_reach(pilot: Dictionary) -> float:
-	return maxf(90.0,pilot.reach)
+	return maxf(90.0,pilot.reach)+(55.0 if pilot.get("pet_reach_until",0.0)>age else 0.0)
 
 func dash_interval(pilot: Dictionary) -> float:
 	return pilot.recovery*pow(.82,pilot.cargo.get("Wake battery",0))
@@ -304,7 +308,7 @@ func warden_charge_end(origin: Vector2, aim: float) -> Vector2:
 	var y_distance=(bounds.y-origin.y)/ray.y if not is_zero_approx(ray.y) else INF
 	return origin+ray*clampf(minf(x_distance,y_distance),0,WARDEN_CHARGE_DISTANCE)
 
-func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := Color.TRANSPARENT):
+func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := Color.TRANSPARENT, fittings: Array = []):
 	draw_world_transform(p,angle,scale_factor)
 	var tail = -15-6*thrust
 	if not reduced_motion: tail-=3*sin(clock*28)*thrust
@@ -323,6 +327,12 @@ func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := 
 		"Interceptor":
 			nose=22.0
 			wing_tip=Vector2(-20,15)
+		"Firefly":
+			nose=17.0
+			wing_tip=Vector2(5,25)
+		"Bastion":
+			nose=24.0
+			wing_tip=Vector2(-21,20)
 	var armor=Color("#24364e")
 	var plating=Color("#a6b7cd")
 	for side in [-1,1]:
@@ -342,10 +352,63 @@ func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := 
 	poly([Vector2(12,0),Vector2(2,-3.5),Vector2(-6,0),Vector2(2,3.5)],armor)
 	draw_line(Vector2(1,-1.2),Vector2(7,-.3),tint,1.2,true)
 	draw_line(Vector2(-10,0),Vector2(-13,0),tint,1.6,true)
+	draw_equipment(fittings)
 	if polish_nightmare:
 		PolishNightmare.draw_flag(self,Rect2(-11,-12,8,5))
 		PolishNightmare.draw_flag(self,Rect2(-11,7,8,5))
 	draw_world_transform()
+
+func draw_equipment(fittings: Array):
+	# One small physical fitting per item. Duplicate copies add a second lit panel.
+	var bays := {}
+	for fitting in fittings:
+		var category: int = fitting[0]
+		var seed_value: int = fitting[1]
+		var copies: int = fitting[2]
+		var stat: String = Collection.STATS[category]
+		var tint := Collection.tint(stat)
+		var mount: int = bays.get(category,0)
+		bays[category]=mount+1
+		var side := -1.0 if (category+mount)%2==0 else 1.0
+		var x := 15.0-posmod(category*7+mount*8,33)+(seed_value%5-2)
+		var y := side*(6.0+float(category%3)*4.1+float(mount%3)*2.4)
+		var base := Vector2(x,y)
+		var tip := base+Vector2(2.0+(seed_value%4),side*(3.5+seed_value%3))
+		draw_line(Vector2(x*.7,side*3),base,tint.darkened(.35),2.2,true)
+		match stat:
+			"power","pierce","dash_lance","reach":
+				draw_line(base-Vector2(3,0),tip+Vector2(6,0),Color("#172138"),5.5,true)
+				draw_line(base,tip+Vector2(6,0),tint,2.6,true)
+			"hull","shield","reprisal":
+				poly([base+Vector2(-4,0),base+Vector2(1,-side*3),tip+Vector2(4,0),tip-Vector2(4,0)],tint.darkened(.2))
+				draw_line(base+Vector2(-1,0),tip+Vector2(3,0),tint.lightened(.35),1.3,true)
+			"speed","recovery","rate":
+				poly([base+Vector2(3,0),tip+Vector2(-7,0),base+Vector2(-5,-side*1.5)],tint)
+			_:
+				poly([base+Vector2(-3,0),base+Vector2(2,-side*2.8),tip+Vector2(4,0),tip-Vector2(4,0)],tint.darkened(.3))
+				draw_circle(base+Vector2(1,side*1.5),2.25,tint)
+		draw_circle(tip,1.5,tint.lightened(.4))
+		if copies>1: draw_circle(tip+Vector2(3.6,0),1.65,tint.lightened(.48))
+
+func draw_companions(q: Dictionary, offset: Vector2, at: float):
+	var slots: Array = q.get("companions",[])
+	for index in slots.size():
+		var buddy: Array = slots[index]
+		var point := Collection.orbit_position(q,index,at if not reduced_motion else 0.0)+offset
+		var tint := Collection.tint(buddy[1])
+		draw_world_transform(point,q.a)
+		if buddy[2]:
+			poly([Vector2(-7,0),Vector2(-5,-7),Vector2(0,-5),Vector2(5,-7),Vector2(8,0),Vector2(4,6),Vector2(-5,5)],Color("#192139"))
+			draw_circle(Vector2.ZERO,5.5,tint.darkened(.13))
+			draw_circle(Vector2(2,-2.3),1.4,WHITE)
+			draw_circle(Vector2(2,2.3),1.4,WHITE)
+			draw_line(Vector2(-7,0),Vector2(-11,2),tint,2,true)
+		else:
+			poly([Vector2(9,0),Vector2(1,-6),Vector2(-6,-5),Vector2(-7,5),Vector2(1,6)],Color("#263850"))
+			draw_line(Vector2(-5,-7),Vector2(3,-5),tint,2.7,true)
+			draw_line(Vector2(-5,7),Vector2(3,5),tint,2.7,true)
+			draw_circle(Vector2(3.5,0),2.5,tint.lightened(.36))
+		draw_world_transform()
 
 func enemy_art(e,offset,visible: Rect2):
 	var p = e.p+offset
@@ -695,7 +758,8 @@ func _draw():
 			var trail_color: Color = q.get("trail",q.color)
 			poly([p-flank,p+flank,p-wake*1.65],Color(trail_color,.19))
 			draw_line(p-wake,p,Color(trail_color,.72),3,true)
-		hull(p,q.a,q.get("paint",q.color),1.0,2.5 if q.boost>0 else .7,q.rig,q.get("trail",q.color))
+		hull(p,q.a,q.get("paint",q.color),1.0,2.5 if q.boost>0 else .7,q.rig,q.get("trail",q.color),q.get("fittings",[]))
+		draw_companions(q,offset,age)
 		if q.shield>0:
 			var shield_tint=ROSE if q.get("impact_flash",0.0)>0 else q.color
 			var shield_radius := 26.0 if covers_wingmate(q) else 22.0
@@ -1022,6 +1086,20 @@ func draw_ghost():
 	label_at(point+Vector2(-11,-21),"PB",11,tint)
 
 func draw_quiet_dock(location: String, tint: Color):
+	if state=="shop" and squad==1 and not pilots.is_empty():
+		var q: Dictionary = pilots[0]
+		var previous_zoom := camera_zoom
+		var previous_offset := world_offset
+		camera_zoom=1.0
+		world_offset=Vector2.ZERO
+		var point := Vector2(142,347)
+		draw_circle(point,74.0,Color(INK,.85))
+		ring(point,74.0,Color(tint,.35),1.5)
+		hull(point,-PI/2,q.get("paint",q.color),2.1,.4,q.rig,q.get("trail",q.color),q.get("fittings",[]))
+		label_at(Vector2(94,442),"SHIP FITTINGS",12,tint)
+		camera_zoom=previous_zoom
+		world_offset=previous_offset
+		draw_set_transform(Vector2.ZERO)
 	var gradient := PackedVector2Array([Vector2(0,510),Vector2(397,484),Vector2(717,523),Vector2(1152,471),SIZE,Vector2(0,648)])
 	draw_colored_polygon(gradient,Color(tint.darkened(.89),.58))
 	draw_polyline(gradient.slice(0,4),Color(tint,.58),2,true)
@@ -1069,7 +1147,9 @@ func draw_replay_frame():
 		if enemy[3]=="warden": draw_warden_hull(enemy[2],WARDEN_TINT,false)
 		else: draw_enemy_hull(enemy[3],enemy[2],tint,false)
 	for ship in replay_frame.ships:
-		if ship[4]>0: hull(ship[0],ship[1],ship[2],1.0,.82,ship[3])
+		if ship[4]<=0: continue
+		hull(ship[0],ship[1],ship[2],1.0,.82,ship[3],Color.TRANSPARENT,ship[5] if ship.size()>5 else [])
+		if ship.size()>6: draw_companions({"p":ship[0],"a":ship[1],"companions":ship[6]},Vector2.ZERO,replay_frame.time)
 	draw_set_transform(Vector2.ZERO)
 	draw_rect(Rect2(0,0,1152,62),HUD_PANEL)
 	label_at(Vector2(257,38),replay_caption,16,MUTED)

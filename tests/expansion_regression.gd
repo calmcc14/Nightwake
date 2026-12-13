@@ -563,7 +563,7 @@ func check_contracts_and_crew():
 	game.exchange_services.update(0,"order","Thunder express")
 	game.next_dock+=game.wave_length()
 	game.start_exchange()
-	check(game.dock[0].stock.any(func(key):return game.GOODS[key].size()>3 and game.GOODS[key][3]=="Thunder express"),"A custom order appears at the following dock")
+	check(game.dock[0].stock.any(func(key):return game.GOODS.has(key) and game.GOODS[key].size()>3 and game.GOODS[key][3]=="Thunder express"),"A custom order appears at the following dock")
 	wing.hp=1
 	game.start_exchange()
 	check(not game.dock[1].get("discount_item","").is_empty(),"A critically damaged pilot gets one discounted offer")

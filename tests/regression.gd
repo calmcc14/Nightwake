@@ -761,7 +761,7 @@ func run_checks():
 	check_touch_joystick(game)
 	check_local_squad(game)
 	game.launch(2)
-	check(game.GOODS.size()==game.Catalog.SETS.size()*5+8, "Each equipment set has five pieces alongside eight standalone items")
+	check(game.GOODS.size()==game.Catalog.SETS.size()*5+8+game.Collection.GOODS.size(), "Each equipment set has five pieces alongside eight standalone items")
 	var equipment_with_drawbacks := []
 	for key in game.GOODS:
 		var extras: Array = game.Catalog.extras(key)
@@ -855,6 +855,7 @@ func run_checks():
 	check(game.pilot_menu_buttons.size()==2, "Both pilots have a visible exchange column")
 	var wallet=game.pilots[0].wallet
 	game.pilots[1].wallet=100
+	game.dock[1].stock = ["Scrap prism"]
 	game.show_shop()
 	game.pilot_menu_buttons[1][0].pressed.emit()
 	check(game.pilots[0].wallet==wallet and game.pilots[0].cargo.is_empty() and game.pilots[1].cargo.size()==1, "P2 can buy first using their own wallet")
