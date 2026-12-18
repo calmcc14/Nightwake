@@ -1,5 +1,13 @@
 # Nightwake
 
+## What's new in 4.5.0
+
+- A rare optional encounter with a 12-phase boss, original visuals and an evolving soundtrack. Follow the signal to investigate.
+- Local Versus now offers 30-, 60-, and 120-second matches, three arenas, series scores, and independent two-player touch controls.
+- Checkpoint continuity fixes keep saved projectile contacts consistent when resuming a flight.
+- More reliable release checks and browser controller compatibility. Network play requires matching 4.5.0 versions.
+
+
 ## What's new in 4.4.0
 
 - Alternate wave contracts: select **Slipstream Circuit** or **Deep Survey** at eligible docks for a different objective and an opportunity to earn a module reroll.

@@ -5,6 +5,13 @@ const FLAG_WHITE = Color("#ffffff")
 const FLAG_RED = Color("#dc143c")
 
 const TEXT = {
+	"THE LAST CHICKEN": "OSTATNI KURCZAK",
+	"PING TO INVESTIGATE": "OZNACZ, BY ZBADAĆ",
+	"HOST CAN INVESTIGATE": "GOSPODARZ MOŻE ZBADAĆ",
+	"FIRST CONTACT": "PIERWSZY KONTAKT",
+	"UNIDENTIFIED CONTACT": "NIEZNANY OBIEKT",
+	"FINAL CROW": "OSTATNI KRZYK",
+	"PHASE %d / 12": "FAZA %d / 12",
 	"Flight modes": "Tryby lotu",
 	"Pilot archive": "Archiwum pilotów",
 	"Flight log": "Dziennik lotów",

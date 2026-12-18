@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="256" height="256">
+<!-- Original hand-drawn Nightwake signal: a soft barnyard silhouette in hard orbital armor. -->
+<defs>
+  <linearGradient id="shell" x2="45%" y2="100%" gradientUnits="objectBoundingBox"><stop stop-color="#fff7d5"/><stop offset=".52" stop-color="#e5d4ae"/><stop offset="1" stop-color="#a39bab"/></linearGradient>
+  <linearGradient id="plate" x2="60%" y2="100%"><stop stop-color="#4b5e78"/><stop offset=".6" stop-color="#263951"/><stop offset="1" stop-color="#182737"/></linearGradient>
+</defs>
+<g stroke="#192234" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+  <!-- Tail fans form a thruster housing; the hot tips sit behind the chassis. -->
+  <path fill="#447778" d="M58 106 Q32 109 15 76 Q31 77 48 89 Q25 68 21 50 Q39 53 58 79 Q43 52 47 41 Q65 54 70 82Z"/>
+  <path fill="none" stroke="#81d8c1" stroke-width="2.3" d="M21 80 Q35 92 50 96 M27 58 L54 86 M49 48 L62 75"/>
+  <path fill="#b58457" d="M63 117 L76 117 75 133 68 139 66 135 55 137 59 131 67 128Z M87 117 L98 116 96 131 104 135 101 139 92 136 85 140 83 137 89 131Z"/>
+  <!-- Helmet comb uses three distinct red lobes readable at small pixel sizes. -->
+  <path fill="#ed5a67" d="M90 49 Q76 43 81 33 Q85 27 92 33 Q87 19 95 18 Q102 18 105 30 Q108 13 115 19 Q121 24 116 37 Q126 29 130 36 Q132 44 116 51Z"/>
+  <path fill="url(#shell)" d="M36 92 Q34 75 51 68 Q64 64 78 67 Q81 49 93 42 Q108 33 121 43 Q132 52 129 66 L124 79 Q125 103 104 117 Q86 131 64 122 Q44 115 36 92Z"/>
+  <path fill="#d8b48f" stroke="none" d="M44 98 Q62 113 80 109 Q103 104 117 84 Q111 111 93 118 Q62 127 44 98Z"/>
+  <path fill="#b54054" d="M121 67 Q133 69 127 81 Q120 87 117 78 Q115 73 121 67Z"/>
+  <path fill="#ffbf69" d="M123 54 L144 62 125 71 119 64Z"/><path fill="none" stroke="#9a5d47" stroke-width="2" d="M125 64 L138 62"/>
+  <path fill="#273b54" d="M107 48 Q115 45 124 50 L121 60 Q115 66 107 60 Q102 56 107 48Z"/>
+  <circle fill="#93eee4" stroke="none" cx="115.5" cy="55" r="4.2"/><circle fill="#fbffff" stroke="none" cx="117" cy="53.7" r="1.6"/>
+  <path fill="#f6eace" stroke="none" d="M89 50 Q97 43 104 44 Q96 47 90 55Z"/>
+  <path fill="url(#plate)" d="M36 83 Q44 67 67 69 L90 78 103 94 93 111 66 119 43 108Z"/>
+  <path fill="#507482" d="M48 82 L65 74 83 79 76 87 51 93Z"/>
+  <path fill="#253344" d="M53 95 L79 88 93 91 85 99 57 108 48 104Z"/>
+  <path fill="none" stroke="#8fead7" stroke-width="2" d="M51 86 L65 79 75 80 M58 100 L81 92"/>
+  <circle fill="#d9edf1" cx="42.5" cy="89" r="2.4"/><circle fill="#d9edf1" cx="90.5" cy="105" r="2.4"/>
+  <path fill="#dfae76" d="M35 89 L43 97 38 106 27 100Z"/><path stroke="none" fill="#fff0b8" d="M29 98 L36 94 38 98 34 102Z"/>
+</g></svg>

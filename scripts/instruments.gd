@@ -1,5 +1,6 @@
 extends Node2D
 
+const ChickenSignal := preload("res://scripts/chicken_signal.gd")
 const Collection := preload("res://scripts/flight_collection.gd")
 ## The camera projects world coordinates into the design viewport. HUD and menus stay fixed during shake.
 
@@ -513,6 +514,11 @@ func draw_companions(q: Dictionary, offset: Vector2, at: float):
 
 func enemy_art(e,offset,visible: Rect2):
 	var p = e.p+offset
+	if e.kind=="chicken":
+		ChickenSignal.hazards(self,e,offset)
+		if visible.grow(e.r*2.0+28).has_point(p): ChickenSignal.body(self,e,p)
+		draw_world_transform()
+		return
 	var r = e.r
 	var angle = e.face
 	var tint = ROSE
@@ -977,6 +983,10 @@ func draw_flight_navigation():
 				draw_offscreen_marker(Vector2(camera_origin.x+200,warning.y),GOLD,"HAZARD")
 func draw_flight_hud():
 	draw_hud()
+	for e in swarm:
+		if e.kind=="chicken":
+			ChickenSignal.hud(self,e)
+			break
 	if state=="flight": draw_edge_fog_warning()
 	if not contract.is_empty() and state == "flight":
 		if hud_layout==2: draw_set_transform(Vector2(0,-56))
@@ -1164,7 +1174,7 @@ func navigation_targets() -> Array[Dictionary]:
 			if enemy.get("bounty",false): targets.append({"p":enemy.p,"tint":GOLD,"marker":"!"})
 	for enemy in swarm:
 		match enemy.kind:
-			"warden", "black_box":
+			"warden", "black_box", "chicken":
 				targets.append({"p":enemy.p,"tint":WARDEN_TINT,"marker":"!"})
 			"courier":
 				targets.append({"p":enemy.p,"tint":GOLD,"marker":"$"})

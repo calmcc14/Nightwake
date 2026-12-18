@@ -8,6 +8,7 @@ const OnlineSession = preload("res://scripts/online_session.gd")
 const OnlineMenu = preload("res://scripts/online_menu.gd")
 const FlightNetwork = preload("res://scripts/flight_network.gd")
 const FlightSave = preload("res://scripts/flight_save.gd")
+const ChickenEvent = preload("res://scripts/chicken_encounter.gd")
 const ScoreRace = preload("res://scripts/score_race.gd")
 const ExchangeServices = preload("res://scripts/exchange_services.gd")
 const PilotArchive = preload("res://scripts/pilot_archive.gd")
@@ -323,6 +324,7 @@ func begin_round():
 		salvage.append({"p":site,"used":false,"key":true})
 	if number in [3,7,11,15,19] and not endless_started and number<=survival_waves():
 		place_transmission(number)
+	ChickenEvent.offer(self,number)
 
 func place_transmission(number: int):
 	var center := crew_center()
@@ -1555,6 +1557,7 @@ func restore_flight(checkpoint):
 	archive.start_flight(true)
 	for number in run_transmissions: archive.collect_transmission(number)
 	stage_sites=StageLayout.layout(run_map,ARENA_SIZE,active_round)
+	if ChickenEvent.find(self).get("accepted",false): stage_sites.clear()
 	barrier_age=-1.0
 	for e in swarm:
 		if e.kind!="warden": continue
@@ -1630,6 +1633,11 @@ func show_pause():
 	action("Resume flight",pause_run)
 	action("Cargo manifest",manifest)
 	action("Flight controls",pause_guide)
+	var chicken := ChickenEvent.find(self)
+	if not chicken.is_empty() and online.mode!=online.GUEST:
+		if not chicken.accepted: action("Investigate chicken signal",chicken_menu_action.bind(true))
+		if chicken.phase<13: action("Return to campaign",chicken_menu_action.bind(false))
+		return
 	if run_mode=="Test Range":
 		action("Reset practice targets",reset_training_targets.bind(true))
 		action("Return to hangar",hangar)
@@ -1637,6 +1645,13 @@ func show_pause():
 	if online.mode!=online.GUEST:
 		action("End this run",confirm_end_run.bind(show_pause))
 		if endless_started: action("Cash out",finish.bind(true))
+
+func chicken_menu_action(investigate: bool):
+	var e := ChickenEvent.find(self)
+	if e.is_empty() or online.mode==online.GUEST: return
+	resume()
+	if investigate: ChickenEvent.accept(self,e)
+	else: ChickenEvent.leave(self,e,false)
 
 func confirm_end_run(return_to: Callable):
 	panel("End this run?","Ending the run clears its saved flight.")
@@ -2123,7 +2138,7 @@ func distress_pulse(pilot: int):
 	if q.get("distress_cool",0.0)>0: return
 	q.distress_cool=4.5
 	for enemy in swarm:
-		if enemy.hp<=0 or enemy.kind=="warden": continue
+		if enemy.hp<=0 or enemy.kind in ["warden","chicken"]: continue
 		var separation: Vector2 = enemy.p-q.p
 		if separation.length_squared()>144.0*144.0: continue
 		var direction := separation.normalized() if separation!=Vector2.ZERO else Vector2.UP
@@ -2132,6 +2147,10 @@ func distress_pulse(pilot: int):
 	cue("pulse",-13,.64)
 
 func ping_flight_target(pilot: int):
+	var chicken := ChickenEvent.find(self)
+	if not chicken.is_empty() and not chicken.accepted and pilot==0:
+		ChickenEvent.accept(self,chicken)
+		return
 	if squad<2: return
 	var q: Dictionary = pilots[pilot]
 	if q.get("ping_cool",0.0)>0: return
@@ -2404,7 +2423,7 @@ func _process(dt):
 		archive.update_replay(dt)
 		queue_redraw()
 	if state=="archive": archive.animate_preview()
-	if online.mode==online.GUEST and online.running and state=="flight":
+	if online.mode==online.GUEST and online.running and state=="flight" and ChickenEvent.find(self).is_empty():
 		archive.capture()
 	if state=="flight" or (not reduced_motion and state in ["hangar","options","guide","online","online_lobby","archive"]):
 		clock+=dt
@@ -2421,13 +2440,17 @@ func _physics_process(dt):
 				for flight_action in actions: use_flight_action(slot,flight_action)
 		advance(dt)
 		if state=="flight":
-			archive.capture()
+			if ChickenEvent.find(self).is_empty(): archive.capture()
 			checkpoint_clock+=dt
 			if checkpoint_clock>=5.0: save_flight()
 	flight_network.tick(dt)
 
 func advance(dt):
 	begin_round()
+	var chicken := ChickenEvent.find(self)
+	if not chicken.is_empty():
+		ChickenEvent.tick(self,chicken,dt)
+		return
 	advance_environment(dt)
 	age+=dt
 	var round_started_at=(active_round-1)*wave_length()+wave_delay
@@ -3188,6 +3211,9 @@ func warden_phase(e):
 	return WARDEN_THRESHOLDS.size()
 
 func hit_target(target,power,flash,origin := Vector2.INF,weapon := "",pilot := -1):
+	if target.get("kind")=="chicken":
+		ChickenEvent.hit(self,target,power,flash)
+		return
 	if target.has("objective"):
 		contract_director.hit(target,power)
 		return
@@ -3854,6 +3880,12 @@ func update_music(dt: float) -> void:
 	if beat_timer > 0.0: return
 	var flying: bool = state == "flight"
 	var boss: bool = flying and boss_arrived and not endless_started
+	var chicken := ChickenEvent.find(self) if flying else {}
+	if chicken.get("accepted",false):
+		beat_timer=maxf(0.0,beat_timer+SynthScore.chicken_interval(int(chicken.phase)))
+		if music: SynthScore.play_chicken(audio,beat,int(chicken.phase))
+		beat=(beat+1)%SynthScore.LOOP_LENGTH
+		return
 	var interval := 0.52
 	if flying:
 		interval = 0.215 if boss else 0.252

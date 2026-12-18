@@ -18,6 +18,25 @@ func run() -> void:
 	var race = ui.ui.get_node("ScoreRace")
 	assert(race!=null)
 	race.set_physics_process(false)
+	assert(race.mode=="setup" and race.length_index==1 and race.arena_index==0)
+	# Start takes visitors straight into the classic 60-second race unless they change rules.
+	# D-pad updates options, stick navigation uses a release dead zone, Start launches.
+	race.pads[0]=63
+	var pad:=InputEventJoypadButton.new()
+	pad.device=63;pad.pressed=true;pad.button_index=JOY_BUTTON_DPAD_UP
+	race._input(pad);race._input(pad)
+	assert(race.setup_focus==1)
+	pad.button_index=JOY_BUTTON_DPAD_RIGHT;race._input(pad)
+	assert(race.arena_index==1)
+	var axis:=InputEventJoypadMotion.new()
+	axis.device=63;axis.axis=JOY_AXIS_LEFT_X;axis.axis_value=-.9;race._input(axis);race._input(axis)
+	assert(race.arena_index==0)
+	axis.axis_value=0;race._input(axis)
+	var key:=InputEventKey.new()
+	key.keycode=KEY_TAB;key.pressed=true;race._input(key)
+	assert(race.setup_focus==2)
+	pad.button_index=JOY_BUTTON_START;race._input(pad)
+	race.pads[0]=-1
 	race.integrate(3.01,[Vector2.ZERO,Vector2.ZERO],[Vector2.ZERO,Vector2.ZERO],[false,false])
 	assert(race.mode=="live")
 	assert(race.remaining==60)
@@ -68,16 +87,62 @@ func run() -> void:
 	race.remaining=.015
 	race.integrate(.2,zeros,zeros,no_dash)
 	assert(race.mode=="results" and race.winner==1)
+	assert(race.rounds_played==1 and race.wins==[0,1])
 	race.menu_action(1)
 	assert(race.mode=="countdown" and race.remaining==60 and race.pilots[0].score==0)
 	race.integrate(3.01,zeros,zeros,no_dash)
 	race.remaining=.05
 	race.integrate(.07,zeros,zeros,no_dash)
 	assert(race.mode=="results" and race.winner==-1)
+	assert(race.ties==1 and race.rounds_played==2)
+	race.menu_action(2)
+	assert(race.mode=="setup")
+	assert(race.click_at(race.RULE_ROWS[0].position+Vector2(15,20)))
+	assert(race.length_index==0)
+	assert(race.click_at(race.RULE_ROWS[1].end-Vector2(15,20)))
+	assert(race.arena_index==1)
+	race.click_at(race.SETUP_GO.get_center())
+	assert(race.remaining==30 and race.rounds_played==0)
+	race.integrate(3,zeros,zeros,no_dash)
+	var xs: float=race.pilots[0].p.x
+	for i in 60:race.integrate(1.0/60,zeros,zeros,no_dash)
+	assert(race.pilots[0].p.x>xs+10 and race.pilots[0].p==race.pilots[1].p)
+	race.remaining=.01
+	race.integrate(.03,zeros,zeros,no_dash)
+	var reset_time: float=race.remaining
+	race.integrate(100,zeros,zeros,no_dash)
+	assert(race.remaining==reset_time and race.rounds_played==1)
+	race.menu_action(2)
+	race.adjust_rule(0,-1)
+	race.adjust_rule(1,1)
+	race.setup_action(3)
+	assert(race.remaining==120 and race.arena_index==2)
+	race.integrate(3,zeros,zeros,no_dash)
+	race.pilots[0].p=race.ring_center()
+	race.pilots[1].p=Vector2(12,12)
+	for pilot in race.pilots:pilot.gun=.5;pilot.spawn=1
+	race.integrate(.1,zeros,zeros,no_dash)
+	assert(abs(race.pilots[0].gun-.3)<.001 and abs(race.pilots[1].gun-.4)<.001)
+	# Four held fingers (move + aim per player) plus two independent dash taps.
+	var touch:=InputEventScreenTouch.new()
+	touch.pressed=true
+	for i in 2:
+		touch.index=i+1;touch.position=race.ORIGINS[i]+Vector2(110,110);race._input(touch)
+		touch.index=i+3;touch.position=race.ORIGINS[i]+race.pilots[i].p+Vector2(45,0);race._input(touch)
+		touch.index=i+5;touch.position=race.DASH_BOX[i].get_center();race._input(touch)
+	assert(race.touches.size()==2 and race.aim_touches.size()==2 and race.dash_requested==[true,true])
+	assert(race.aim_for(0).x>.95 and race.aim_for(1).x>.95)
+	var crossing:=InputEventScreenDrag.new()
+	crossing.index=1;crossing.position=race.ORIGINS[1]+Vector2(90,110);race._input(crossing)
+	assert(race.direction_for(0).x>.8 and race.direction_for(1)==Vector2.ZERO)
+	touch.index=3;touch.pressed=false;touch.canceled=true;race._input(touch)
+	assert(race.aim_touches.size()==1 and race.touches.size()==2 and race.aim_for(0)==Vector2.ZERO)
+	race.toggle_pause()
+	assert(race.aim_touches.is_empty() and race.touches.is_empty() and race.dash_requested==[false,false])
 	race.menu_action(0)
 	await process_frame
 	assert(ui.state=="hangar")
 	ui.queue_free()
 	await process_frame
-	print("Nightwake Godot local Versus: hangar entry, fair spawns, scoring, 1/40/80/120 surge, dash, respawn, pause, cutoff, win, draw, rematch, and safe return verified.")
+	print("Nightwake Godot local Versus: preflight controller/keyboard, 30/60/120 seconds, three arenas, two-pilot multi-touch, score/surge, respawn, pause, series/rematch and safe return verified.")
 	quit()

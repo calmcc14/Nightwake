@@ -6,7 +6,7 @@ On Windows, install Python 3.12+, Git, Godot 4.7.2 stable and its matching offic
 
 ```powershell
 python tools/package_release.py --check
-python tools/package_release.py --revision HEAD --out .build/release-4.4.0-publish
+python tools/package_release.py --revision HEAD --out .build/release-4.5.0-final
 # Or just generate a desktop and browser preview:
 python tools/package_release.py --targets windows web
 ```
@@ -24,3 +24,32 @@ The normal command exports only the named **commit**, including its scenes, scri
 The checks above are deliberately narrower than device testing. Playtest solo, local shared/split multiplayer, native Wi-Fi host/join and touch/controllers on their actual target devices before calling hardware behavior verified.
 
 For a browser launch smoke test, use Node 22+ and Chromium: `node tools/smoke_web.mjs docs` (or give it an extracted Web artifact directory). Set `CHROME` to your Chromium executable if needed. It starts a loopback-only server and a separate headless profile; this checks startup, not multiplayer or every game mode.
+
+## Release verification on Windows, macOS and Linux
+
+The actual six-target export wrapper runs on **Windows** with the listed toolchain. The independent validation tools are pure Python 3.12+ and Node.js; no signing keys, SDKs, account or dependencies are needed for their offline tests:
+
+```sh
+python -B tools/package_release.py --check
+python -B tools/test_release_preflight.py
+node tools/test_web_controller.mjs
+```
+
+The read-only GitHub Actions preflight runs these on all three OS families when packaging or controller files change. It does not publish or sign games. WebHID simulation covers two independent Nintendo NES pads, a late connection completing after unplug, releasing buttons when a tab hides or loses focus, and leaving native gamepads alone when WebHID isn't available. It is not a hardware test.
+
+Before publication, validate the actual export directory against the full **source** commit (not a later GitHub Pages-only commit). Start with the six core packages and their manifest in an otherwise clean folder; do not mix in fallback builds, release notes, credentials, or retro archives. A SHA identifies these exact bytes; it is not proof that an unsigned game or specific hardware is trusted.
+
+```sh
+python tools/release_preflight.py .build/release-4.5.0-final --revision FULL_SOURCE_SHA --version 4.5.0 --write-checksums
+```
+
+To refresh Pages, add `--sync-web docs` to this gate after smoke-testing the exported Web archive. Only the allowlisted generated browser files change; the handwritten controller adapter and documentation are retained. Use `--targets windows web` if and only if that is the entire intended preview. For a full release do not select a smaller target set just to make a failure pass.
+
+**Optional original Switch homebrew preview**: take the [known 4.4.0 Switch runtime package](https://github.com/calmcc14/Nightwake/releases/download/v4.4.0-console-preview/Nightwake-Switch-Full-Homebrew-Preview.zip), not a retail or Switch 2 package. With Godot 4.7.2 on your build host:
+
+```sh
+python tools/package_switch_preview.py --base-4-4 PATH_TO_4.4_SWITCH_ZIP --godot PATH_TO_GODOT --revision FULL_SOURCE_SHA --out .build/release-4.5.0-final/Nightwake-Switch-Full-Homebrew-Preview.zip
+python tools/release_preflight.py .build/release-4.5.0-final --revision FULL_SOURCE_SHA --version 4.5.0 --switch --write-checksums
+```
+
+This verifies the archived runtime's published digest, retains its native core and licenses, updates its display-version metadata, and packs the selected committed game with Switch feature flags. The exact data pack is launched on desktop Godot. The final gate checks the PCK, NRO asset bounds, version metadata, checksums and recorded source. An actual Switch boot, controller test, compatibility with retail systems or storefront release is **not** implied.

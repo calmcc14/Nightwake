@@ -62,7 +62,7 @@ func _run_checks():
 		return
 	var invite: String = host.online.invite_code()
 	check(invite.length() == 47, "An IPv4 invite with a custom port is 47 characters")
-	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW15-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with unsupported Dispatch objectives")
+	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW16-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with incompatible encounter snapshots")
 	var custom_port: int = host.online.host_game_port
 	host.online.host_game_port = host.online.PORT
 	var default_invite: String = host.online.invite_code()
@@ -155,6 +155,14 @@ func _run_checks():
 	var sentinel = host.swarm.back()
 	sentinel.p = mine_origin + Vector2(0, 90)
 	sentinel.speed = 0
+	# A display-only enemy snapshot carries encounter telegraphs but never the host recovery snapshot.
+	sentinel.clock=.25
+	sentinel.phase_left=1.5
+	sentinel.hazards=[{"p":Vector2(200,300),"v":Vector2(15,20)}]
+	sentinel.accepted=2
+	sentinel.phase_name="wingbeat"
+	sentinel.cargo_hold={"private_fixture":true}
+	check(await wait_for(func(): return guest.swarm.any(func(e): return e.get("phase_name","")=="wingbeat" and e.get("hazards",[])==sentinel.hazards and e.has("clock") and e.get("phase_left",0)==1.5 and e.get("accepted",0)==2 and not e.has("cargo_hold"))), "Guest receives animated encounter tells and bounded hazards, without private held cargo")
 	check(await wait_for(func(): return host.flight_network.remote_input_fresh() and host.rounds.any(func(shot): return shot.color == host.pilots[0].color)), "The host can auto-aim while receiving guest controls")
 	check(not host.rounds.any(func(shot): return shot.color == host.pilots[1].color), "The guest's Auto Aim Off applies even when the host's setting is on")
 	guest.auto_aim = true

@@ -1,7 +1,7 @@
 extends Node
 ## Short synthesizer voices are built once. No external audio banks.
 const MUSIC_KEYS = ["kick", "bass", "bell", "hat", "pad", "snare", "pluck"]
-const IMPORTANT_KEYS = ["alarm", "clear", "contract", "dodge", "hit", "revive", "warning"]
+const IMPORTANT_KEYS = ["alarm", "clear", "contract", "dodge", "hit", "revive", "warning", "chicken_scream", "chicken_finale"]
 
 var clips = {}
 var tape_clips: Dictionary = {}
@@ -40,6 +40,7 @@ func _ready():
 		["clear",520,1040,.52],["arc",1300,370,.11],["seeker",180,490,.22],
 		["pulse",160,35,.26],["streak",660,1320,.32],["contract",523,523,.58],
 		["pad",196,196,2.35],["revive",349,698,.46],["warning",412,330,.24],
+		["chicken_scream",392,184,.68],["chicken_finale",360,118,1.24],
 		["snare",195,115,.20],["pluck",392,392,.63],["dodge",680,1240,.24]
 	]
 	for spec in specs:
@@ -58,6 +59,16 @@ func _ready():
 			var env = minf(t*35.0,1.0)*pow(1.0-t,2.4)
 			var sample = (sin(phase)+0.22*sin(2*phase)+0.09*sin(5*phase))*env
 			match name_key:
+				"chicken_scream","chicken_finale":
+					# An original two-part, formant-like crow. No sample, dialogue, or animal recording.
+					var seconds: float = float(n)/wave.mix_rate
+					var long_call: bool = name_key=="chicken_finale"
+					var bend := 1.0+.26*sin(PI*t)+.032*sin(TAU*seconds*19.0)
+					var fundamental := lerpf(spec[1],spec[2],t)*bend
+					phase+=TAU*(fundamental-lerpf(spec[1],spec[2],t))/wave.mix_rate
+					var syllable := 1.0-.76*exp(-pow((t-.22)*22.0,2.0))
+					var envelope := smoothstep(0.0,.045,t)*(1.0-smoothstep(.57 if long_call else .51,1.0,t))*syllable
+					sample=(.40*sin(phase)+.29*sin(phase*2.0+.56*sin(phase))+.12*sin(phase*4.0)+.045*noise.randf_range(-1.0,1.0))*envelope
 				"hat": sample=(noise.randf_range(-.72,.72)+.25*sin(phase))*env
 				"hit","break","dash": sample+=noise.randf_range(-.44,.44)*env*pow(1-t,2)
 				"kick": sample=(1.15*sin(phase)+0.18*sin(phase*2.0)*exp(-t*14.0))*env
@@ -166,7 +177,7 @@ func cue(key, db=-9.0, pitch=1.0):
 		player.volume_db = db+music_duck_db
 	else:
 		player.volume_db = db
-		if key in ["alarm","warning","revive","hit"]:
+		if key in ["alarm","warning","revive","hit","chicken_scream","chicken_finale"]:
 			duck_hold=.24
 			set_music_duck(-4.0)
 	player.pitch_scale = pitch

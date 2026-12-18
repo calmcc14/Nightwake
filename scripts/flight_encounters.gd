@@ -27,6 +27,7 @@ const ENEMIES := {
 	"weak_point": ["Rotating Sentinel",30.0,24.0,77.0,Color("#acb1ff")],
 	"black_box": ["Warden Black Box",37.0,160.0,97.0,Color("#e690ff")],
 	"courier": ["Payday Courier",17.0,16.0,141.0,Color("#ffdf93")],
+	"chicken": ["The Last Chicken",42.0,360.0,0.0,Color("#fff1cc")],
 	"training_dummy": ["Practice Target",20.0,18.0,0.0,Color("#a1baa9")]
 }
 const ELITES := [

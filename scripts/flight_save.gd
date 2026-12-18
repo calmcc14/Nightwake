@@ -1,5 +1,5 @@
 extends RefCounted
-## Saves the authoritative simulation. Weapon targets are indexed by swarm, then by ore deposit.
+## Saves the authoritative simulation; weapon references are reattached to live target arrays on resume.
 
 const VERSION = 3
 const EXPANSION_FIELDS = {
@@ -32,18 +32,7 @@ static func write(game, phase: String) -> bool:
 		data[field] = game.get(field)
 	for field in EXPANSION_FIELDS:
 		data[field] = game.get(field)
-	var targets = game.swarm + game.ore_deposits
-	for shot in game.rounds:
-		var saved = shot.duplicate()
-		saved.hit = []
-		for target in shot.get("hit", []):
-			var index = target_index(targets, target)
-			if index >= 0: saved.hit.append(index)
-		data.rounds.append(saved)
-	for missile in game.missiles:
-		var saved = missile.duplicate()
-		saved.target = target_index(targets, missile.target)
-		data.missiles.append(saved)
+	_store_projectile_refs(game,data)
 	var path = path_for(game.settings_path, not game.run_crew.is_empty())
 	var temp = path + ".tmp"
 	var file = FileAccess.open(temp, FileAccess.WRITE)
@@ -128,11 +117,21 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 		if not pilot.get("p") is Vector2 or not pilot.has_all(["hp","maxhp","rig","hardpoint"]): return {}
 	for slot in data.dock:
 		if not slot is Dictionary or not slot.get("stock") is Array or not slot.get("choices") is Array: return {}
+	if not data.get("contract",{}) is Dictionary: return {}
+	var objectives = data.get("contract",{}).get("objects",[])
+	if not objectives is Array: return {}
+	for site in objectives:
+		if not site is Dictionary or not site.has("objective"): return {}
+	for blade in data.get("return_blades",[]):
+		if not blade is Dictionary or not blade.get("pilot") is int or blade.pilot<0 or blade.pilot>=data.squad: return {}
 	var targets: int = data.swarm.size() + data.get("ore_deposits",[]).size()
 	for shot in data.rounds:
 		if not shot is Dictionary or not shot.get("hit") is Array: return {}
 		for idx in shot.hit:
 			if not idx is int or idx < 0 or idx >= targets: return {}
+		if not shot.get("contract_hits",[]) is Array: return {}
+		for idx in shot.get("contract_hits",[]):
+			if not idx is int or idx<0 or idx>=objectives.size(): return {}
 	for missile in data.missiles:
 		if not missile is Dictionary or not missile.get("target") is int: return {}
 		if missile.target < -1 or missile.target >= targets: return {}
@@ -179,9 +178,48 @@ static func restore(game, data: Dictionary):
 	game.contract = restored.get("contract", {})
 	game.contracts_cleared = restored.get("contracts_cleared", 0)
 	game.active_lamps = restored.get("active_lamps", {})
+	_restore_projectile_refs(game)
+
+# The optional side encounter keeps its campaign in separate, deeply copied arrays.
+# Encode live identity before that boundary and resolve it after withdrawing or winning.
+static func capture_held_targets(game, hold: Dictionary):
+	hold["projectile_refs_v1"]=true
+	_store_projectile_refs(game,hold)
+
+static func restore_held_targets(game, hold: Dictionary):
+	if hold.get("projectile_refs_v1",false): _restore_projectile_refs(game)
+
+static func _store_projectile_refs(game, data: Dictionary):
+	data.rounds=[]
+	data.missiles=[]
+	var targets = game.swarm + game.ore_deposits
+	# Keep optional contract indices separate so older readers still understand enemy/ore references.
+	var objectives: Array = game.contract.get("objects",[])
+	var buckets := target_buckets(targets) if not game.rounds.is_empty() or not game.missiles.is_empty() else {}
+	for shot in game.rounds:
+		var saved = shot.duplicate()
+		saved.hit = []
+		for target in shot.get("hit", []):
+			var index := indexed_target(targets,buckets,target)
+			if index>=0:
+				saved.hit.append(index)
+			else:
+				var site := target_index(objectives,target)
+				if site>=0:
+					if not saved.has("contract_hits"): saved.contract_hits=[]
+					saved.contract_hits.append(site)
+		data.rounds.append(saved)
+	for missile in game.missiles:
+		var saved = missile.duplicate()
+		saved.target = indexed_target(targets,buckets,missile.target)
+		data.missiles.append(saved)
+
+static func _restore_projectile_refs(game):
 	var targets = game.swarm + game.ore_deposits
 	for shot in game.rounds:
 		shot.hit = shot.hit.map(func(index): return targets[index])
+		for i in shot.get("contract_hits",[]): shot.hit.append(game.contract.objects[i])
+		shot.erase("contract_hits")
 	for missile in game.missiles:
 		missile.target = targets[missile.target] if missile.target >= 0 else {"hp": 0}
 
@@ -190,6 +228,25 @@ static func remove(settings_path: String, online: bool):
 	for candidate in [path, path + ".bak", path + ".tmp"]:
 		if FileAccess.file_exists(candidate):
 			DirAccess.remove_absolute(candidate)
+
+# Position is just a lookup bucket; even identical-looking collocated enemies
+# must remain separate targets. Use identity for the final decision.
+static func target_buckets(targets: Array) -> Dictionary:
+	var buckets := {}
+	for i in targets.size():
+		var position = targets[i].get("p")
+		if not buckets.has(position): buckets[position]=i
+		elif buckets[position] is int: buckets[position]=[buckets[position],i]
+		else: buckets[position].append(i)
+	return buckets
+
+static func indexed_target(targets: Array, buckets: Dictionary, target) -> int:
+	if not target is Dictionary: return -1
+	var entry = buckets.get(target.get("p"),-1)
+	if entry is int: return entry if entry>=0 and is_same(targets[entry],target) else -1
+	for index in entry:
+		if is_same(targets[index],target): return index
+	return -1
 
 static func target_index(targets: Array, target) -> int:
 	for i in targets.size():

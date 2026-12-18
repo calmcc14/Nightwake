@@ -17,7 +17,7 @@ enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
 # Dispatch routes introduce new objective kinds and synced presentation data.
-const PROTOCOL = "NW16"
+const PROTOCOL = "NW17"
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

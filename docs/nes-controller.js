@@ -94,8 +94,10 @@
     }
   }
 
-  async function open(device, side) {
+  async function open(device, side, attempt) {
     if (!device.opened) await device.open();
+    // A delayed open must not reconnect a physical pad that was unplugged.
+    if (pending.get(device) !== attempt) return;
     const browserPads = Array.from(nativeGamepads());
     let index = browserPads.length;
     while ([...controllers.values()].some(({ pad }) => pad.index === index)) index++;
@@ -105,7 +107,7 @@
       axes: [], buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
     };
     const entry = { pad, side, browserIndex: null, read: (event) => {
-      if (!document.hasFocus()) return;
+      if (document.hidden || !document.hasFocus()) return;
       readReport(event, pad);
       if (entry.browserIndex != null) return;
       const original = findBrowserPad(entry, Array.from(nativeGamepads()));
@@ -125,16 +127,19 @@
     const side = sideOf(device.productName);
     if (device.vendorId !== filter.vendorId || device.productId !== filter.productId || !side) return false;
     if (controllers.has(device)) return true;
-    if (!pending.has(device)) pending.set(device, open(device, side));
+    if (pending.has(device)) return pending.get(device).promise;
+    const attempt = {};
+    pending.set(device, attempt);
+    attempt.promise = open(device, side, attempt).then(() => controllers.has(device));
     try {
-      await pending.get(device);
-      return true;
+      return await attempt.promise;
     } finally {
-      pending.delete(device);
+      if (pending.get(device) === attempt) pending.delete(device);
     }
   }
 
   navigator.hid.addEventListener('disconnect', ({ device }) => {
+    pending.delete(device);
     const entry = controllers.get(device);
     if (!entry) return;
     device.removeEventListener('inputreport', entry.read);
@@ -143,14 +148,16 @@
     notify('gamepaddisconnected', entry.pad);
   });
   navigator.hid.addEventListener('connect', ({ device }) => connect(device).catch(() => {}));
-  window.addEventListener('blur', () => {
+  function releaseButtons() {
     for (const { pad } of controllers.values()) {
       for (const button of pad.buttons) {
         button.pressed = false;
         button.value = 0;
       }
     }
-  });
+  }
+  window.addEventListener('blur', releaseButtons);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseButtons(); });
 
   navigator.hid.getDevices().then((devices) => {
     for (const device of devices) connect(device).catch(() => {});
