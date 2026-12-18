@@ -1712,10 +1712,16 @@ func resume():
 	flight_network.sync_phase()
 
 func _notification(what):
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_PAUSED]:
+		if not is_node_ready(): return
 		clear_touch_sticks()
 		nes_select_held.clear()
-		if state=="flight" and not online.running: pause_run()
+		if state=="flight" and not online.running:
+			pause_run() # Pauses and immediately checkpoints the local flight.
+		elif what==NOTIFICATION_APPLICATION_PAUSED and online.mode!=online.GUEST:
+			# A suspended host may be evicted before its next autosave. Save in
+			# place without pausing the whole lobby. Guests never write its slot.
+			save_flight()
 	elif what==NOTIFICATION_WM_CLOSE_REQUEST:
 		save_flight()
 

@@ -315,7 +315,11 @@ func check_local_squad(game):
 	upper_right.pressed=true
 	upper_right.position=Vector2(850,175)
 	root.push_input(upper_right,true)
-	check(game.squad==3 and game.touch_sticks.is_empty(), "A three-pilot flight leaves the fourth corner free")
+	check(game.squad==3 and game.touch_sticks.has(2) and not game.touch_sticks.has(3),
+		"A three-pilot flight assigns the upper right to P3, matching the full-width top split pane")
+	upper_right.pressed=false
+	root.push_input(upper_right,true)
+	check(game.touch_sticks.is_empty(), "Releasing P3 in the unoccupied fourth corner leaves no ghost stick")
 
 	game.crew_screen(3)
 	game.buttons.back().pressed.emit()
