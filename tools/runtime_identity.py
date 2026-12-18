@@ -46,7 +46,10 @@ def settings_in_pack(f,embedded=False):
         if name==b"project.binary":
             expect(project is None and unpack_from("<I",fields,32)[0]==0 and 8<=size<=1048576,"invalid packed project.binary")
             project=begin+base+pos,size
-    expect(project and f.tell()==begin+length,"missing project.binary or malformed PCK directory")
+    # Executables may align the appended pack before its length/magic footer. Standalone packs do not.
+    remaining=begin+length-f.tell()
+    expect(project and 0<=remaining<=(15 if embedded else 0) and exact(f,remaining)==bytes(remaining),
+           "missing project.binary or malformed PCK directory")
     f.seek(project[0]);return read_settings(exact(f,project[1]))
 
 def runtime_identity(path,target):

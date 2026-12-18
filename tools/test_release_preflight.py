@@ -46,6 +46,14 @@ class ReleaseGate(unittest.TestCase):
         pack=fixture_pack("4.4.9");self.exe.write_bytes(self.pe+pack+struct.pack("<Q",len(pack))+b"GDPC")
         self.row.update(bytes=self.exe.stat().st_size,sha256=gate.digest(self.exe));self.write()
         with self.assertRaisesRegex(ValueError,"embedded game is"):self.run_gate()
+    def test_executable_alignment_padding_is_zero_only(self):
+        pack=fixture_pack(V)
+        for pad,ok in [(bytes(4),True),(b"x",False),(bytes(16),False)]:
+            payload=pack+pad
+            f=io.BytesIO(self.pe+payload+struct.pack("<Q",len(payload))+b"GDPC")
+            if ok:self.assertEqual(identity.settings_in_pack(f,True)["application/config/version"],V)
+            else:
+                with self.assertRaisesRegex(ValueError,"PCK directory"):identity.settings_in_pack(f,True)
     def test_malformed_pack(self):
         with self.assertRaisesRegex(ValueError,"project.binary"):
             identity.settings_in_pack(io.BytesIO(fixture_pack(V,True)))
