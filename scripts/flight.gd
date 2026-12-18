@@ -2,6 +2,8 @@ extends "res://scripts/instruments.gd"
 
 signal tape_display_changed(enabled: bool, animate_tracking: bool)
 
+const FlightTrials = preload("res://scripts/flight_trials.gd")
+var trials
 const TouchWingman = preload("res://scripts/touch_wingman.gd")
 const Synth = preload("res://scripts/sound.gd")
 const SynthScore = preload("res://scripts/synth_score.gd")
@@ -156,6 +158,8 @@ const CREW = {
 	"Firefly": [4,190,244,.41,1,0,84,1.30,"Fast salvage skiff with a short dash cooldown."],
 	"Bastion": [9,187,154,.76,2,1,68,2.30,"Heavy escort shell with an orbit blade."]
 }
+const LoadoutLocker=preload("res://scripts/loadout_locker.gd")
+var locker
 var wing_rig = "Scout"
 var extra_rigs: Array[String] = ["Scout","Scout"]
 var pressure_at = 48
@@ -491,6 +495,7 @@ func _ready():
 	GOODS.merge(Collection.GOODS)
 	icons = Icons.build(GOODS, MODULES, Catalog)
 	rng.randomize()
+	trials=FlightTrials.new(self)
 	encounter_director=Encounters.new(self)
 	contract_director=FlightContracts.new(self)
 	exchange_services=ExchangeServices.new(self)
@@ -517,6 +522,7 @@ func _ready():
 	for slot in extra_rigs.size():
 		var hull = settings.get_value("flight","pilot_%d_rig"%(slot+3),"Scout")
 		if CREW.has(hull) and (hull!="Interceptor" or best>=750) and (hull not in Collection.RIGS or archive.has_unlock("hull",hull)): extra_rigs[slot]=hull
+	locker=LoadoutLocker.new(self)
 	sound = settings.get_value("audio","effects",true)
 	music = settings.get_value("audio","music",true)
 	audio.tape_enabled = settings.get_value("audio","tape_music",true)
@@ -681,8 +687,11 @@ func button(s,p,w,callback,primary=false):
 	return b
 
 func hangar():
+	if trials!=null: trials.fresh()
 	state="hangar"
+	var return_from_fixed:bool=selected_mode in LoadoutLocker.FIXED
 	selected_mode="Standard"
+	if return_from_fixed and locker!=null:locker.restore()
 	clear_ui()
 	var title=caption("NIGHTWAKE",Vector2(51,76),64 if polish_nightmare else 74)
 	var title_font=FontVariation.new()
@@ -783,6 +792,7 @@ func crew_screen(count,reset_selection=true,preserve_pads=false):
 	state="crew"
 	var coop=count>1
 	var compact=count>2
+	var locker_anchors:Array=[]
 	if coop and reset_selection:
 		crew_cursor.resize(count)
 		crew_cursor.fill(0)
@@ -802,7 +812,7 @@ func crew_screen(count,reset_selection=true,preserve_pads=false):
 		menu_card(card_bounds,tint)
 		caption(localized("PILOT %02d")%(i+1),Vector2(x,253),14,tint)
 		if compact:
-			caption(PILOT_CORNERS[i],Vector2(x+95,253),13,MUTED)
+			caption(PILOT_CORNERS[i],Vector2(x+80,254),11,MUTED)
 		elif coop:
 			var keys="W / S + Space" if i==0 else "Up / Down + Enter"
 			caption(localized(keys)+localized(" or controller"),Vector2(x+120,253),14,MUTED)
@@ -822,20 +832,39 @@ func crew_screen(count,reset_selection=true,preserve_pads=false):
 			weapon_note.max_lines_visible=2
 			weapon_note.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		if coop: pilot_menu_buttons.append(buttons.slice(first))
+		locker_anchors.append([menu_parent,Vector2(x+width-78,248)])
 		menu_parent=ui
 	panel_y=539 if compact else 526
 	action("Choose difficulty  /  Pilot 01" if coop else "Choose difficulty",difficulty_screen.bind(count))
 	action("Back to hangar  /  Pilot 01" if coop else "Back to hangar",hangar)
+	var primary_choices:Array=buttons.slice(-2)
+	if locker.allowed(0):
+		for i in count:
+			menu_parent=locker_anchors[i][0]
+			var entry:Button=button(locker.msg("Locker"),locker_anchors[i][1],78,open_crew_locker.bind(i,count))
+			entry.add_theme_font_size_override("font_size",13);entry.size.y=26;entry.set_meta("crew_locker",i)
+			if coop and i>0:pilot_menu_buttons[i].append(entry)
+		menu_parent=ui
 	caption("X / Square / NES Select  ·  Edit pilot name",Vector2(819,218),13,MUTED)
 	if not coop:
 		setup_spatial_menu([crew_name_fields[0]])
 		return
-	pilot_menu_buttons[0].append_array(buttons.slice(-2))
+	pilot_menu_buttons[0].append_array(primary_choices)
+	if locker.allowed(0):
+		for entry in buttons:
+			if entry.get_meta("crew_locker",-1)==0:pilot_menu_buttons[0].append(entry);break
 	if selected_mode!="Seeded Flight":
 		var count_button: Button = button(localized("Local pilots  /  %d")%count,Vector2(823,169),259,
 			cycle_local_crew_size.bind(count))
 		pilot_menu_buttons[0].append(count_button)
 	activate_pilot_menu(crew_cursor)
+
+func open_crew_locker(slot:int,count:int):
+	locker.show(slot,return_from_crew_locker.bind(slot,count))
+
+func return_from_crew_locker(slot:int,count:int):
+	crew_screen(count,false)
+	if count==1:focus_menu_control("crew_locker",slot)
 
 func cycle_local_crew_size(count: int):
 	crew_screen(2+(count-1)%(MAX_LOCAL_PILOTS-1),true,true)
@@ -1086,7 +1115,9 @@ func use_seed_code(input: LineEdit, feedback: Label):
 	pick_mode("Seeded Flight")
 
 func pick_mode(format: String):
+	var leaving_fixed:bool=selected_mode in LoadoutLocker.FIXED and format not in LoadoutLocker.FIXED
 	selected_mode=format
+	if leaving_fixed:locker.restore()
 	if format=="Daily Flight":
 		var daily := daily_config()
 		selected_map=daily.map
@@ -1187,11 +1218,13 @@ func select_danger(value):
 func cycle_hardpoint(index,count):
 	var names=draft_pool[2] if uses_draft() else HARDPOINTS.keys()
 	hardpoints[index]=names[(names.find(hardpoints[index])+1)%names.size()]
+	locker.remember(index)
 	refresh_crew_choice(index,count,2)
 
 func cycle_track(index,count):
 	var names=draft_pool[1] if uses_draft() else PATHS.keys()
 	tracks[index]=names[(names.find(tracks[index])+1)%names.size()]
+	locker.remember(index)
 	refresh_crew_choice(index,count,1)
 
 func available_maps() -> Array:
@@ -1228,6 +1261,7 @@ func set_local_hull(pilot: int, hull: String):
 
 func cycle_crew(index,count):
 	set_local_hull(index,next_rig(local_hull(index)))
+	locker.remember(index)
 	save_settings()
 	refresh_crew_choice(index,count,0)
 
@@ -1327,6 +1361,7 @@ func toggle_fullscreen(focus_control := false):
 
 func cycle_rig():
 	rig=next_rig(rig)
+	locker.remember(0)
 	save_settings()
 	options()
 	buttons[4].grab_focus()
@@ -1422,6 +1457,7 @@ func launch(count,preserve_pads=false):
 	run_map=destination.map
 	run_remix=selected_remix
 	run_mode=selected_mode
+	trials.fresh()
 	run_bounty=selected_bounty
 	run_circuit=selected_circuit if run_mode=="Boss Circuit" else 0
 	circuit_splits=[]
@@ -1543,8 +1579,10 @@ func launch(count,preserve_pads=false):
 	state="flight"
 	clear_ui()
 	archive.start_flight(false)
-	if run_mode=="Test Range": reset_training_targets()
-	announce(("SECTOR 01    /    NIGHTMARE" if run_danger==6 else "SECTOR 01    /    DANGER %d"%run_danger) if run_mode=="Standard" else run_mode.to_upper())
+	if run_mode=="Test Range":
+		trials.remember()
+		reset_training_targets()
+	announce(("SECTOR 01    /    NIGHTMARE" if run_danger==6 else "SECTOR 01    /    DANGER %d"%run_danger) if run_mode=="Standard" else ("FREE PRACTICE   /   Pause for Flight Trials" if run_mode=="Test Range" else run_mode.to_upper()))
 	cue("select")
 	save_flight()
 	flight_network.sync_phase()
@@ -1589,6 +1627,7 @@ func restore_flight(checkpoint):
 	else:
 		online_pilot=-1
 		assign_local_pads(checkpoint.squad)
+	trials.fresh()
 	FlightSave.restore(self,checkpoint)
 	if not crew.is_empty(): assign_online_pad(0)
 	assign_flight_names()
@@ -1680,7 +1719,9 @@ func show_pause():
 		if chicken.phase<13: action("Return to campaign",chicken_menu_action.bind(false))
 		return
 	if run_mode=="Test Range":
-		action("Reset practice targets",reset_training_targets.bind(true))
+		action("Flight Trials",trials.menu)
+		if trials.key!="": action("Retry "+trials.COURSES[trials.key],trials.start.bind(trials.key))
+		else: action("Reset practice targets",reset_training_targets.bind(true))
 		action("Return to hangar",hangar)
 		return
 	if online.mode!=online.GUEST:
@@ -1872,6 +1913,8 @@ func menu_back(device := -1):
 		"difficulty": back_from_difficulty()
 		"modes": leave_modes()
 		"replay": archive.close_replay()
+		"loadout_locker": locker.leave()
+		"locker_confirm": locker.draw()
 		"reward_receipt": archive.close_receipt()
 		"damage_report":
 			if archive.damage_back.is_valid(): archive.damage_back.call()
@@ -2349,6 +2392,7 @@ func pad_connection_changed(device,connected):
 
 func menu_pad_allowed(device):
 	if controller_keyboard!=null: return device==controller_keyboard.owner_device
+	if state in ["loadout_locker","locker_confirm"]:return locker.pad_allowed(device)
 	if not pilot_menu_buttons.is_empty(): return pilot_pads.has(device)
 	if online.running:
 		var pad=local_pad(0)
@@ -2485,7 +2529,10 @@ func advance(dt):
 	if not chicken.is_empty():
 		ChickenEvent.tick(self,chicken,dt)
 		return
-	advance_environment(dt)
+	if run_mode=="Test Range" and trials.key!="":
+		dt=minf(dt,maxf(0.0,trials.LIMIT-trials.elapsed))
+		trials.before(dt)
+	else: advance_environment(dt)
 	age+=dt
 	var round_started_at=(active_round-1)*wave_length()+wave_delay
 	if contract.get("kind")=="last_call": round_started_at-=10
@@ -2539,7 +2586,7 @@ func advance(dt):
 		announce(["PURSUIT WING   /   Keep moving","CROSSFIRE WING   /   Watch the rails","SIEGE WING   /   Break formation"][formation])
 
 	spawn_timer-=dt
-	if spawn_timer<=0 and run_mode=="Test Range":
+	if spawn_timer<=0 and run_mode=="Test Range" and trials.key=="":
 		var center := crew_center()
 		var emitter := {"p":center+Vector2(-235,0),"r":10.0,"kind":"training_dummy"}
 		bolt(emitter,0,178.0,false)
@@ -2569,6 +2616,9 @@ func advance(dt):
 	move_rift_mines(dt)
 	move_return_blades(dt)
 	var won=resolve_hits()
+	if run_mode=="Test Range" and trials.key!="":
+		trials.after()
+		if state!="flight": return
 	if collect(dt): won=resolve_hits() or won
 	contract_director.tick(dt)
 	if contract.has("site") and contract.progress<contract.goal:
@@ -2655,19 +2705,15 @@ func start_circuit_boss():
 	cue("alarm")
 
 func reset_training_targets(resume_now := false):
-	if run_mode!="Test Range": return
-	swarm.clear()
-	rounds.clear()
-	threats.clear()
-	var center := crew_center()
-	for i in 3:
-		var target := spawn_enemy("training_dummy")
-		target.p=(center+Vector2(147+i*53,51*(i-1))).clamp(ARENA_MIN,ARENA_MAX)
-		target.restore_p=target.p
-	for pilot in pilots:
-		pilot.hp=pilot.maxhp
-		pilot.wallet=99
-	if resume_now: resume()
+	if run_mode=="Test Range": trials.leave(resume_now)
+
+func draw_contract():
+	if run_mode=="Test Range" and contract.get("kind")=="trial_slalom": return
+	super.draw_contract()
+
+func draw_flight_hud():
+	super.draw_flight_hud()
+	if run_mode=="Test Range" and trials!=null: trials.draw_hud(self)
 
 func nearest(p,group):
 	var selected=null
@@ -3300,6 +3346,7 @@ func hit_target(target,power,flash,origin := Vector2.INF,weapon := "",pilot := -
 	if target.get("kind","").is_empty()==false:
 		power*=encounter_director.target_guard(target,origin)
 		if squad>1 and pilot>=0: power*=crossfire_multiplier(target,origin,pilot)
+	if run_mode=="Test Range": trials.hit(target,power)
 	var remaining: float=target.hp-power
 	if target.get("kind")=="warden":
 		if target.shift>0: return
@@ -3514,6 +3561,9 @@ func update_edge_fog(pilot: Dictionary, dt: float):
 	pilot.fog_left=maxf(0.0,(time_left if time_left>0.0 else EDGE_FOG_GRACE)-dt)
 	if pilot.fog_left>.000001: return
 	pilot.fog_left=0.0
+	if run_mode=="Test Range":
+		trials.fog(pilot)
+		return
 	damage(pilot,1.0,"Boundary fog","!",true)
 	weapon_traces.append({"p":pilot.p,"life":EDGE_FOG_BLAST_TIME,"color":GOLD,"fog_blast":true})
 	burst(pilot.p,GOLD,28)
@@ -3802,6 +3852,9 @@ func projectile_contact(origin: Vector2, end: Vector2, center: Vector2, radius: 
 
 func resolve_hits():
 	if run_mode=="Test Range":
+		if trials.key!="":
+			trials.resolve()
+			return false
 		for target in swarm:
 			if target.hp<=0:
 				target.hp=target.maxhp
@@ -4803,15 +4856,15 @@ func finish(won,pilot_index=0):
 		FlightSave.remove(settings_path,not run_crew.is_empty())
 	var unlocked_before=unlocked_danger
 	var nightmare_before=danger_unlocked(6)
-	if won and boss_arrived and not swarm.any(func(e): return e.kind=="warden" and e.hp>0):
+	if run_mode!="Test Range" and won and boss_arrived and not swarm.any(func(e): return e.kind=="warden" and e.hp>0):
 		if run_danger<5: unlocked_danger=maxi(unlocked_danger,run_danger+1)
 		if run_danger==5:
 			# Local co-op uses the lead hull. Online, each profile credits its own hull.
 			danger5_clears[pilots[pilot_index].rig+"|"+run_map]=true
 		save_settings()
 	state="results"
-	var new_rig=best<750 and score>=750
-	var new_best=score>best
+	var new_rig=run_mode!="Test Range" and best<750 and score>=750
+	var new_best=run_mode!="Test Range" and score>best
 	if new_best:
 		best=score
 		save_settings()

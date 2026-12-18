@@ -25,6 +25,14 @@ func _init(flight, online):
 	host_address = session.address
 	host_port = str(session.port)
 	directory_url = session.directory_url
+	# A guest can browse favorites while a host changes the destination or leaves.
+	# A stale local overlay must not continue to look like a live lobby.
+	session.changed.connect(_locker_session_changed,CONNECT_DEFERRED)
+
+func _locker_session_changed():
+	if game.state not in ["loadout_locker","locker_confirm"] or not game.locker.network_local or session.running: return
+	if session.mode==session.OFFLINE or (session.mode==session.GUEST and not session.has_partner()) or not game.locker.allowed(0):
+		game.locker.leave()
 
 func show():
 	_refresh_pending = false
@@ -224,8 +232,22 @@ func _show_lobby():
 		game.button("Cancel ready" if session.local_ready else "Ready for launch", Vector2(56, 449), 476, _ready_up, true)
 	_partner(hosting)
 	game.button("Close lobby" if hosting else "Leave lobby", Vector2(56, 580), 280, back)
+	# This device owns one actual pilot. Host inspection of a guest on the right
+	# must never change whose local favorites the button opens.
+	if game.locker.allowed(0):
+		var locker_button: Button = game.button(game.locker.msg("Loadout Locker"), Vector2(355,580), 280, _open_locker)
+		locker_button.set_meta("online_locker",true)
 	game.setup_spatial_menu()
 	_status()
+
+func _open_locker():
+	if game.state != "online_lobby" or session.running or (session.mode!=session.HOST and not session.has_partner()) or not game.locker.allowed(0): return
+	game.locker.show(0,_locker_return,true)
+
+func _locker_return():
+	if session.running: return
+	show()
+	if game.state=="online_lobby": game.focus_menu_control("online_locker",true)
 
 func _partner(hosting: bool):
 	game.caption(game.localized("CREW  /  %d of %d") % [session.roster.size(),session.MAX_PILOTS], Vector2(615, 170), 17, game.GOLD)
@@ -437,6 +459,7 @@ func _cycle(part: int):
 		2:
 			var weapons = game.HARDPOINTS.keys()
 			game.hardpoints[0] = weapons[(weapons.find(game.hardpoints[0]) + 1) % weapons.size()]
+	if game.locker.allowed(0): game.locker.remember(0)
 	game.save_settings()
 	game.online_refresh_loadout(false)
 	game.buttons[part].grab_focus()

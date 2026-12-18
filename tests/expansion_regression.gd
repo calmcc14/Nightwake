@@ -598,11 +598,18 @@ func check_modes_and_archive():
 	var quick_flight: Button = game.buttons.filter(func(button): return button.text=="Quick Flight")[0]
 	quick_flight.pressed.emit()
 	check(game.state=="crew" and game.selected_mode=="Quick Flight","The hangar opens solo Quick Flight setup directly")
-	game.buttons[-2].pressed.emit()
+	# Follow named player actions, not visual list indices; adding a Locker button must not choose Back.
+	var choose=game.buttons.filter(func(b):return b.text=="Choose difficulty")
+	check(choose.size()==1,"Outfit screen exposes the solo difficulty action")
+	if choose.size()==1:choose[0].pressed.emit()
 	check(game.state=="difficulty" and game.difficulty_crew==1,"The Quick Flight shortcut opens setup for one pilot")
-	game.buttons.back().pressed.emit()
-	check(game.state=="difficulty" and game.buttons[0].text=="Back to difficulty","Quick Flight protects an existing save")
-	game.buttons.back().pressed.emit()
+	var launch=game.buttons.filter(func(b):return b.get_meta("launch_flight",false))
+	check(launch.size()==1,"Quick Flight exposes the real danger launch action")
+	if launch.size()==1:launch[0].pressed.emit()
+	var protect=game.buttons.filter(func(b):return b.text=="Back to difficulty")
+	var replace=game.buttons.filter(func(b):return b.text=="Start new flight")
+	check(game.state=="difficulty" and protect.size()==1 and replace.size()==1,"Quick Flight protects an existing save")
+	if replace.size()==1:replace[0].pressed.emit()
 	check(game.next_dock==22 and game.boss_start_time()==176 and game.warden_max_hull()<game.warden_hull(),"Quick Flight shortens waves and the boss")
 	flight("Heliopause",1,"Endless Wake")
 	game.age=606.2

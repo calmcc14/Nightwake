@@ -1,5 +1,13 @@
 # Nightwake
 
+## What's new in 5.0.0
+
+- Loadout Locker remembers each local pilot's ordinary outfit and provides three named favorites per seat, with previews and overwrite confirmation.
+- Flight Trials add timed Target Sweep and Gate Slalom in Test Range, with their own best scores and instant retry. Ordinary free practice remains available.
+- Trial resets clear leftover projectiles and transient state, and practice boundaries no longer end a campaign.
+- Online Locker actions stay private to each device and applying changed gear resets only that pilot's Ready status.
+
+
 ## What's new in 4.9.0
 
 - Local Versus now supports optional computer rivals Cadet and Ace, using the same health, movement, and scoring rules as players. Human vs. human remains the default.

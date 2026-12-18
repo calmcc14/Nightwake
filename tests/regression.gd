@@ -68,7 +68,7 @@ func check_crew_navigation(game):
 	tap_pad(33, JOY_BUTTON_DPAD_UP)
 	check(root.gui_get_focus_owner() == game.buttons[solo+1], "D-pad navigates from a nonzero controller ID")
 	tap_pad(33, JOY_BUTTON_A)
-	check(game.state == "crew" and game.buttons.size() == 9, "Cross opens co-op from a nonzero controller ID")
+	check(game.state == "crew" and game.pilot_menu_buttons.size()==2 and game.buttons.any(func(b):return b.text=="Choose difficulty  /  Pilot 01") and game.buttons.any(func(b):return b.get_meta("crew_locker",-1)==0) and game.buttons.any(func(b):return b.get_meta("crew_locker",-1)==1), "Cross opens the two-seat outfit selection from a nonzero controller ID")
 	if game.pilot_menu_outlines.size() != 2:
 		check(false, "Local co-op draws two selectors")
 		return

@@ -1,0 +1,206 @@
+extends RefCounted
+## Local-only flight school. Results are independent of campaign money, XP and records.
+const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom"}
+const LIMIT := 30.0
+const GATES := [Vector2(108,-28),Vector2(216,-138),Vector2(5,-202),Vector2(-206,-94),Vector2(-112,102),Vector2(110,160),Vector2(224,8),Vector2(51,-116),Vector2(-176,26),Vector2(-22,140)]
+const TARGETS := [Vector2(153,-54),Vector2(48,144),Vector2(-132,-68),Vector2(-20,-154),Vector2(161,61),Vector2(-155,71),Vector2(86,-107),Vector2(-82,128)]
+var g
+var key := ""
+var elapsed := 0.0
+var hits := 0
+var next_gate := 0
+var result: Dictionary = {}
+var baseline: Array = []
+var base_map := ""
+var base_danger := 0
+var serial := 0
+var contacts := 0
+var penalties := 0.0
+var feedback_left := 0.0
+var feedback := ""
+
+func _init(deck): g=deck
+
+func fresh():
+	key="";result={};baseline=[]
+	elapsed=0;next_gate=0;hits=0;contacts=0;penalties=0;feedback="";feedback_left=0
+
+func remember():
+	baseline=g.pilots.duplicate(true)
+	base_map=g.run_map
+	base_danger=g.run_danger
+
+func allowed() -> bool:
+	return g.run_mode=="Test Range" and not g.online.running and g.online.mode==g.online.OFFLINE and not baseline.is_empty()
+
+func center() -> Vector2: return g.ARENA_SIZE*.5
+
+func reset_lab():
+	g.swarm.clear();g.rounds.clear();g.threats.clear();g.ore_deposits.clear()
+	g.missiles.clear();g.rift_mines.clear();g.return_blades.clear();g.weapon_traces.clear()
+	g.salvage.clear();g.dust.clear();g.pilot_pings.clear();g.environment_warnings.clear();g.active_lamps.clear()
+	g.contract={};g.age=0.0;g.clock=0.0;g.spawn_timer=2.5;g.hazard_clock=4.0;g.repair_clock=0.0
+	g.score=0;g.xp=0;g.chain=0;g.best_chain=0;g.chain_left=0.0;g.shake=0.0;g.kills=0
+	g.clear_touch_sticks()
+	# Restore all timers and mutable matching gear state from launch, not just hull.
+	g.pilots=baseline.duplicate(true)
+	for pilot in g.pilots: pilot.wallet=99
+	g.run_map="Heliopause" if key!="" else base_map
+	g.run_danger=0 if key!="" else base_danger
+	g.stage_sites=g.StageLayout.layout(g.run_map,g.ARENA_SIZE,1) if key=="" else []
+	g.barrier_age=-1.0;g.barrier_map="";g.barrier_cells.clear()
+	g.rng.seed=591730
+	elapsed=0.0;hits=0;next_gate=0;serial=0;contacts=0;penalties=0.0
+	result={};feedback="";feedback_left=0.0
+
+func leave(resume_now: bool=true):
+	if not allowed(): return
+	key=""
+	reset_lab()
+	for i in 3:
+		var t: Dictionary=g.spawn_enemy("training_dummy")
+		t.p=center()+Vector2(147+i*53,51*(i-1));t.restore_p=t.p
+	if resume_now:
+		g.resume()
+		g.announce("FREE PRACTICE   /   Pause for Flight Trials")
+
+func start(mode: String):
+	if not allowed() or not COURSES.has(mode): return
+	key=mode;reset_lab()
+	if key=="sweep":
+		for i in 3: target()
+	else:
+		var objects: Array=[]
+		for i in GATES.size():
+			objects.append({"objective":"slipgate","p":center()+GATES[i],"r":33.0,"used":false,"order":i+1})
+		g.contract={"kind":"trial_slalom","progress":0,"goal":GATES.size(),"objects":objects}
+	g.resume()
+	g.announce("TARGET SWEEP   /   Break as many targets as you can" if key=="sweep" else "GATE SLALOM   /   Fly through numbered gates in order")
+
+func target():
+	var t: Dictionary=g.spawn_enemy("training_dummy")
+	var index:int=serial%TARGETS.size()
+	t.trial_number=serial;t.trial_home=center()+TARGETS[index];t.p=t.trial_home
+	t.maxhp=3.0;t.hp=3.0;t.r=17.0
+	serial+=1
+
+func before(dt: float):
+	if key=="" or not result.is_empty(): return
+	elapsed=minf(LIMIT,elapsed+dt)
+	feedback_left=maxf(0,feedback_left-dt)
+	if key=="sweep":
+		for t in g.swarm:
+			if not t.has("trial_number"): continue
+			var i: int=t.trial_number
+			t.p=Vector2(t.trial_home)+Vector2(24*sin(elapsed*1.65+i*1.47),24*cos(elapsed*1.15+i*.91))
+
+func hit(t: Dictionary,power: float):
+	if key!="sweep" or not t.has("trial_number") or t.hp<=0 or power<=0: return
+	contacts+=1
+
+func resolve():
+	if key!="sweep": return
+	var count:=0
+	for i in range(g.swarm.size()-1,-1,-1):
+		var t: Dictionary=g.swarm[i]
+		if t.get("hp",1)>0 or not t.has("trial_number"): continue
+		g.swarm.remove_at(i)
+		g.burst(t.p,g.ICE,8);hits+=1;count+=1
+	if count:
+		for i in count: target()
+		g.cue("gem",-18,1.08)
+		feedback="+%d   /   TARGET CLEARED"%(100*count);feedback_left=.8
+
+func fog(pilot: Dictionary):
+	pilot.p=center();pilot.fog_left=0.0;pilot.boost=0.0;pilot.erase("sling")
+	if key!="":
+		penalties+=2.0;elapsed=minf(LIMIT,elapsed+2.0)
+		feedback="BOUNDARY RESET   /   +2 s";feedback_left=1.8
+	else: g.announce("RANGE BOUNDARY   /   Back at the practice beacon")
+
+func after():
+	if key=="" or not result.is_empty(): return
+	if key=="slalom" and next_gate<GATES.size():
+		var marker: Dictionary=g.contract.objects[next_gate]
+		if g.pilots.any(func(p): return p.hp>0 and Vector2(p.p).distance_squared_to(marker.p)<=marker.r*marker.r):
+			marker.used=true;next_gate+=1;g.contract.progress=next_gate
+			feedback="GATE %02d CLEAR"%next_gate;feedback_left=.7
+			g.cue("gem",-17,.85+.05*next_gate)
+	if elapsed>=LIMIT-.00001 or (key=="slalom" and next_gate==GATES.size()): finish()
+
+func score_value() -> int:
+	if key=="sweep": return hits*100
+	return next_gate*100+(maxi(0,int(round((LIMIT-elapsed)*10))) if next_gate==GATES.size() else 0)
+
+func best(mode: String) -> int:
+	if not COURSES.has(mode): return 0
+	var raw=g.settings.get_value("flight_trials","%s_%dp"%[mode,g.squad],0)
+	return maxi(0,raw) if raw is int else 0
+
+func save_record(points: int) -> bool:
+	var name := "%s_%dp"%[key,g.squad]
+	var cfg: ConfigFile=g.settings
+	var existed:=cfg.has_section_key("flight_trials",name)
+	var previous=cfg.get_value("flight_trials",name,0)
+	cfg.set_value("flight_trials",name,points)
+	var tmp: String=g.settings_path+".trial-pending"
+	var err:=cfg.save(tmp)
+	var check:=ConfigFile.new()
+	if err==OK:
+		err=check.load(tmp)
+		if err==OK and check.get_value("flight_trials",name,-1)!=points: err=ERR_FILE_CORRUPT
+	if err==OK: err=DirAccess.rename_absolute(tmp,g.settings_path)
+	if err==OK: return true
+	if FileAccess.file_exists(tmp): DirAccess.remove_absolute(tmp)
+	if existed: cfg.set_value("flight_trials",name,previous)
+	else: cfg.erase_section_key("flight_trials",name)
+	return false
+
+func finish():
+	if not allowed() or key=="" or not result.is_empty(): return
+	var points:=score_value()
+	var old:=best(key)
+	result={"completed":key=="sweep" or next_gate==GATES.size(),"count":hits if key=="sweep" else next_gate,
+		"time":elapsed,"points":points,"previous":old,"record":false,"save_failed":false,"contacts":contacts,"penalties":penalties}
+	if points>old:
+		result.record=save_record(points)
+		result.save_failed=not result.record
+	show_result()
+
+func menu():
+	if not allowed(): return
+	g.state="trial_menu"
+	g.panel("Flight Trials","30 seconds with your current loadout. Solo and crew records stay separate.")
+	for mode in COURSES:
+		g.action("%s   /   Best: %d"%[COURSES[mode],best(mode)],start.bind(mode))
+	g.caption("Sweep: break moving targets. Slalom: fly the numbered gates in order.",Vector2(250,526),16,g.MUTED)
+	g.action("Free practice",leave)
+	g.action("Back to pause",g.show_pause)
+	g.cancel_confirmation=g.show_pause
+
+func show_result():
+	g.state="trial_result"
+	var detail: String
+	if key=="sweep": detail="%d targets cleared   /   %d damaging hits in %.1f s"%[hits,contacts,elapsed]
+	else: detail="%d of %d gates   /   %.1f s including %.0f s in boundary penalties"%[next_gate,GATES.size(),elapsed,penalties]
+	g.panel(COURSES[key],detail)
+	var summary: String=("%d points   /   NEW PERSONAL BEST" if result.record else "%d points   /   Best: "+str(best(key)))%result.points
+	if result.save_failed: summary+="   /   Record not saved"
+	g.caption(summary,Vector2(250,244),19,g.GOLD)
+	g.panel_y=300
+	g.action("Retry "+COURSES[key],start.bind(key))
+	g.action("Choose a trial",menu)
+	g.action("Free practice",leave)
+	g.action("Return to hangar",g.hangar)
+	g.cancel_confirmation=menu
+	g.cue("clear",-15)
+
+func draw_hud(view):
+	if key=="" or g.state!="flight" or not result.is_empty(): return
+	var pos:=Vector2(18,86 if g.hud_layout!=2 else 16)
+	var rect:=Rect2(pos,Vector2(278,72 if feedback_left>0 else 54))
+	view.draw_rect(rect,Color(g.HUD_PANEL,.95));view.draw_rect(rect,Color(g.ICE,.7),false)
+	var text:String=("TARGET SWEEP   /   %d targets"%hits) if key=="sweep" else ("GATE SLALOM   /   Gate %d of %d"%[mini(next_gate+1,GATES.size()),GATES.size()])
+	view.label_at(pos+Vector2(11,18),text,14,g.WHITE)
+	view.label_at(pos+Vector2(11,38),"%04d pts    /    %.1f s left"%[score_value(),maxf(0,LIMIT-elapsed)],14,g.ICE)
+	if feedback_left>0: view.label_at(pos+Vector2(11,59),feedback,12,g.GOLD)

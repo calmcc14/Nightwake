@@ -72,12 +72,19 @@ def verify_android(z,version):
     check(libs=={"arm64-v8a"},"wrong Android native ABI set")
     return found
 
+def ios_build_version(version):
+    """5.0.0 follows the historic iOS build 9; keep future build versions ordered."""
+    major, minor, patch = version_tuple(version)
+    return f"{major + 5}.{minor}.{patch}"
+
 def verify_ios(z,version):
     project=z.read("NightwakePreview.xcodeproj/project.pbxproj").decode()
     def values(key):return {a.strip('"') for a in re.findall(r"^\s*"+key+r" = ([^;]+);",project,re.M)}
     check(values("PRODUCT_BUNDLE_IDENTIFIER")=={IOS_ID} and values("MARKETING_VERSION")=={version},"wrong Xcode install identity or version")
     check(values("TARGETED_DEVICE_FAMILY")=={"1,2"},"expected iPhone and iPad")
     builds=values("CURRENT_PROJECT_VERSION"); check(len(builds)==1 and re.fullmatch(r"[1-9][0-9.]*",next(iter(builds))),"missing iOS build number")
+    if version_tuple(version)>=(5,0,0):
+        check(builds=={ios_build_version(version)},"stale iOS build number for "+version)
     plist=plistlib.loads(z.read("NightwakePreview/NightwakePreview-Info.plist"))
     check(plist["CFBundleIdentifier"]=="$(PRODUCT_BUNDLE_IDENTIFIER)","stale Info.plist install identity")
     check(plist["CFBundleShortVersionString"]=="$(MARKETING_VERSION)" and plist["CFBundleVersion"]=="$(CURRENT_PROJECT_VERSION)","stale Info.plist version settings")

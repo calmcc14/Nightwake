@@ -27,10 +27,10 @@ def apk(**kw):
     with ZipFile(out,"w") as z:z.writestr("AndroidManifest.xml",axml(**kw));z.writestr("lib/arm64-v8a/libgodot.so","test")
     return ZipFile(out)
 
-def xcode(rotations=("Left","Right"),bundle=IOS_ID):
+def xcode(rotations=("Left","Right"),bundle=IOS_ID,version="4.7.0",build="7"):
     out=BytesIO();oslist=["UIInterfaceOrientationLandscape"+s for s in rotations]
     with ZipFile(out,"w") as z:
-        z.writestr("NightwakePreview.xcodeproj/project.pbxproj","\n".join(["PRODUCT_BUNDLE_IDENTIFIER = "+bundle+";","MARKETING_VERSION = 4.7.0;","CURRENT_PROJECT_VERSION = 7;","TARGETED_DEVICE_FAMILY = \"1,2\";"]))
+        z.writestr("NightwakePreview.xcodeproj/project.pbxproj","\n".join(["PRODUCT_BUNDLE_IDENTIFIER = "+bundle+";",f"MARKETING_VERSION = {version};",f"CURRENT_PROJECT_VERSION = {build};","TARGETED_DEVICE_FAMILY = \"1,2\";"]))
         z.writestr("NightwakePreview/NightwakePreview-Info.plist",plistlib.dumps(dict(CFBundleIdentifier="$(PRODUCT_BUNDLE_IDENTIFIER)",CFBundleShortVersionString="$(MARKETING_VERSION)",CFBundleVersion="$(CURRENT_PROJECT_VERSION)",UISupportedInterfaceOrientations=oslist,**{"UISupportedInterfaceOrientations~ipad":oslist})))
     return ZipFile(out)
 
@@ -43,6 +43,10 @@ class InstallIdentity(unittest.TestCase):
             with apk(**kw) as z,self.assertRaisesRegex(ValueError,"install identity"):verify_android(z,"4.7.0")
     def test_android_single_direction_rejected(self):
         with apk(rotate=0) as z,self.assertRaisesRegex(ValueError,"userLandscape"):verify_android(z,"4.7.0")
+    def test_major_rollover_build_identity(self):
+        with xcode(version="5.0.0",build="10.0.0") as z:self.assertEqual(verify_ios(z,"5.0.0"),"10.0.0")
+        for stale in ("1","9","10..0"):
+            with xcode(version="5.0.0",build=stale) as z,self.assertRaisesRegex(ValueError,"build number"):verify_ios(z,"5.0.0")
     def test_xcode_identity_and_orientation(self):
         with xcode() as z:self.assertEqual(verify_ios(z,"4.7.0"),"7")
         with xcode(("Left",)) as z,self.assertRaisesRegex(ValueError,"landscape"):verify_ios(z,"4.7.0")

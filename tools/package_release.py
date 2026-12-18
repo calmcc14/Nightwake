@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from apple_slices import correct_export, verify_xcode
-from install_identity import verify_android, verify_ios, MAC_ID
+from install_identity import verify_android, verify_ios, ios_build_version, MAC_ID
 from runtime_identity import verify_identity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +56,10 @@ def version_check(src):
             raise ValueError(f"{key} metadata {vals} does not match {version}")
     if f"version/code={major*10000+minor*100+patch}\n" not in cfg:
         raise ValueError("Stale Android build number")
+    if (major,minor,patch)>=(5,0,0):
+        apple_builds=re.findall(r'^application/version="([^"]*)"$',cfg,re.M)
+        if sorted(apple_builds)!=sorted([version,ios_build_version(version)]):
+            raise ValueError("Stale Apple build numbers")
     for preset, _, _ in TARGETS.values():
         if f'name="{preset}"' not in cfg:
             raise ValueError(f"Missing preset {preset}")

@@ -1,0 +1,100 @@
+extends SceneTree
+const Deck=preload("res://FlightDeck.tscn")
+const FS=preload("res://scripts/flight_save.gd")
+var g
+var checks:=0
+var failed:=0
+func ck(ok:bool,msg:String):
+	checks+=1
+	if not ok:
+		failed+=1
+		push_error(msg)
+func _initialize(): call_deferred("run")
+
+func press_button(label:String) -> bool:
+	for b in g.buttons:
+		if b.text.begins_with(label):
+			b.pressed.emit();return true
+	return false
+
+func run():
+	var deck=Deck.instantiate()
+	g=deck.get_node("GameViewport/FlightGame")
+	g.settings_path="user://flight-trials-regression-"+str(OS.get_process_id())+".cfg"
+	root.add_child(deck)
+	await process_frame
+	g.set_physics_process(false);g.set_process(false)
+	g.selected_map="Graveyard Grid";g.selected_mode="Standard";g.launch(1)
+	g.pilots[0].wallet=27
+	ck(g.save_flight(),"Standard save written")
+	var original:Dictionary=FS.read(g.settings_path,false).duplicate(true)
+	var totals:Dictionary=g.archive.profile.totals.duplicate(true)
+	g.selected_mode="Test Range";g.launch(1)
+	ck(g.swarm.size()==3 and g.trials.key=="" and g.state=="flight","Test Range still opens to free practice")
+	var q:Dictionary=g.pilots[0]
+	g.update_edge_fog(q,1.0)
+	q.p=g.ARENA_MIN;q.fog_left=.01;g.update_edge_fog(q,.1)
+	ck(q.p==g.ARENA_SIZE*.5 and q.hp==q.maxhp and g.state=="flight","Practice boundary recovers instead of killing pilot")
+	# Give every lingering projectile a stale reference; none may survive the reset.
+	g.missiles=[{"target":g.swarm[0]}];g.rift_mines=[{}];g.return_blades=[{}];g.rounds=[{}];g.threats=[{}];g.weapon_traces=[{}]
+	q.cool=3.1;q.secondary_clock=9.1;q.wallet=2
+	g.reset_training_targets()
+	ck(g.missiles.is_empty() and g.rift_mines.is_empty() and g.return_blades.is_empty() and g.rounds.is_empty() and g.threats.is_empty() and g.weapon_traces.is_empty(),"Reset clears old ordnance")
+	ck(g.pilots[0].wallet==99 and g.pilots[0].cool==0 and g.pilots[0].secondary_clock==1.0 and g.spawn_timer==2.5,"Reset restores pilot kit, cooldowns and range clock")
+	g.pause_run();ck(press_button("Flight Trials") and g.state=="trial_menu","Pause entry leads to course selection")
+	ck(press_button("Target Sweep") and g.trials.key=="sweep","Real course picker starts Target Sweep")
+	ck(g.swarm.size()==3 and g.run_map=="Heliopause" and g.contract.is_empty(),"Neutral measured arena has three marked targets")
+	var tgt:Dictionary=g.swarm[0];var initial:Vector2=tgt.p
+	g.trials.before(.25);ck(tgt.p!=initial and tgt.trial_number==0,"Moving target follows its trial sequence")
+	g.hit_target(tgt,2.0,.15);g.resolve_hits()
+	ck(g.trials.contacts==1 and g.trials.hits==0 and tgt.hp==1,"Partial damage contributes contact but no kill")
+	g.hit_target(tgt,2.0,.15);g.resolve_hits();g.resolve_hits()
+	ck(g.trials.hits==1 and g.trials.score_value()==100 and g.swarm.size()==3 and not g.swarm.has(tgt),"Real rail damage retires one target once and replaces it")
+	g.pause_run();var paused:float=g.trials.elapsed
+	g._physics_process(1.0)
+	ck(g.trials.elapsed==paused and not g.save_flight(),"Pause freezes trial and does not write a campaign checkpoint")
+	g.resume();g.trials.elapsed=29.99;g.advance(.12)
+	ck(g.trials.result.points==100 and g.trials.elapsed==30 and g.state=="trial_result","Timed finish caps the clock and awards exact points")
+	ck(g.trials.best("sweep")==100 and g.trials.best("slalom")==0,"Personal best belongs to this course")
+	ck(press_button("Retry Target Sweep") and g.trials.elapsed==0 and g.trials.hits==0 and g.trials.serial==3 and g.trials.result.is_empty(),"Single button retries the same fixed course from zero")
+	g.trials.elapsed=29.99;g.advance(.03)
+	ck(not g.trials.result.record and g.trials.best("sweep")==100,"Worse retry never overwrites a record")
+	g.menu_back()
+	ck(g.state=="trial_menu" and press_button("Gate Slalom"),"Results back / course navigation works")
+	g.pilots[0].p=g.contract.objects[2].p;g.trials.after()
+	ck(g.trials.next_gate==0,"Out-of-order gates do not score")
+	var count:int=g.trials.GATES.size()
+	for i in count:
+		g.pilots[0].p=g.contract.objects[i].p;g.advance(.5)
+	ck(g.state=="trial_result" and g.trials.result.completed and g.trials.result.count==10 and g.trials.result.time==5,"Ten ordered gates complete early")
+	ck(g.trials.result.points==1250 and g.trials.best("slalom")==1250,"Slalom awards gates plus time left")
+	ck(press_button("Free practice") and g.run_map=="Graveyard Grid" and g.swarm.size()==3 and g.contract.is_empty(),"Returning to free practice restores map and dummies")
+	g.trials.start("slalom");g.pilots[0].p=g.ARENA_MIN;g.pilots[0].fog_left=.001;g.update_edge_fog(g.pilots[0],.016)
+	ck(g.trials.penalties==2 and g.trials.elapsed==2 and g.pilots[0].hp>0 and g.pilots[0].p==g.ARENA_SIZE*.5,"Timed boundary return adds two seconds only")
+	g.trials.leave();g.hangar()
+	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals and g.best==0,"No campaign progress, unlock, or best inflation")
+	g.selected_mode="Test Range";g.launch(2);g.trials.start("slalom")
+	ck(g.trials.best("slalom")==0 and g.pilots.size()==2,"Crew PB is separate from solo")
+	g.pilots[1].p=g.contract.objects[0].p;g.advance(.01)
+	ck(g.trials.next_gate==1,"Second local seat may fly a gate for the crew")
+	# Drive a whole gate run with normal touchscreen steering, not teleports.
+	g.trials.start("slalom");g.touch_joystick_enabled=true
+	for f in 1802:
+		if g.state!="flight": break
+		var pilot:Dictionary=g.pilots[0]
+		var axis:Vector2=Vector2(pilot.p).direction_to(g.contract.objects[g.trials.next_gate].p)
+		g.touch_sticks[0]={"offset":axis*g.TOUCH_STICK_TRAVEL,"origin":Vector2(100,440),"index":707}
+		g.advance(1.0/60.0)
+	ck(g.state=="trial_result" and g.trials.result.completed and g.trials.elapsed>3.0 and g.trials.elapsed<30.0,"Normal flight inputs navigate every reachable gate within 30 seconds")
+	g.trials.start("sweep")
+	for f in 1802:
+		if g.state!="flight": break
+		g.advance(1.0/60.0)
+	ck(g.state=="trial_result" and g.trials.hits>0 and g.trials.elapsed>29.99,"Actual auto-rail/loadout and moving targets complete a full 1800-tick Sweep")
+	g.trials.leave();g.hangar();g.selected_mode="Standard";g.launch(1)
+	g.trials.start("sweep")
+	ck(g.trials.key=="" and g.run_mode=="Standard","Ordinary campaign cannot start a practice trial")
+	deck.queue_free()
+	await process_frame
+	print("FLIGHT TRIALS: ",checks-failed,"/",checks," passed")
+	quit(1 if failed else 0)

@@ -846,8 +846,13 @@ func _welcome(id: String, display_name: String, proof: String, listed: bool):
 	changed.emit()
 
 func set_loadout(loadout: Array, ready: bool, preferences: Dictionary = {}):
+	# In-flight crews are fixed. Only three equipped keys and the allow-listed
+	# gameplay preferences can leave this device; private Locker banks never do.
+	if running or loadout.size()!=3: return
+	for key in loadout:
+		if not key is String or key.is_empty() or key.length()>24: return
 	local_loadout = loadout.duplicate()
-	local_preferences = preferences.duplicate(true)
+	local_preferences = sanitize_preferences(preferences)
 	local_ready = ready
 	_send_loadout()
 	if mode == HOST:

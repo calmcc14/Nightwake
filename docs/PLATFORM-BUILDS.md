@@ -6,7 +6,7 @@ On Windows, install Python 3.12+, Git, Godot 4.7.2 stable and its matching offic
 
 ```powershell
 python tools/package_release.py --check
-python tools/package_release.py --revision HEAD --out .build/release-4.9.0-final
+python tools/package_release.py --revision HEAD --out .build/release-5.0.0-final
 # Or just generate a desktop and browser preview:
 python tools/package_release.py --targets windows web
 ```
@@ -18,7 +18,7 @@ The normal command exports only the named **commit**, including its scenes, scri
 - Linux / Deck: executable permission and x86-64 ELF header checks.
 - Web: deploy extracted Web archive to a static HTTP(S) host; opening the HTML as a local file is not supported. Keep the NES controller helper next to the exported HTML. The standard Godot web export does not run the desktop ENet multiplayer transport.
 - Android: preview-signed APK, not a Play Store release. Uses the existing preview app ID.
-- iOS: unsigned Xcode project. Choose a signing team on a Mac. The team and bundle ID must match an existing installation to update it. No iPad install is attempted by this script.
+- iOS: unsigned Xcode project. Choose a signing team on a Mac. The team and bundle ID must match an existing installation to update it. No iPad install is attempted by this script. Starting with Nightwake 5.0.0, the iOS build string is 10.0.0 (after build 9); subsequent versions increment its components, keeping the same bundle identifier.
 - Native console/homebrew ports have separate source and toolchains. Updating the full game or exporting a desktop build does **not** update their ROMs, establish physical-hardware support or imply an official platform release.
 
 The checks above are deliberately narrower than device testing. Playtest solo, local shared/split multiplayer, native Wi-Fi host/join and touch/controllers on their actual target devices before calling hardware behavior verified.
@@ -40,7 +40,7 @@ The read-only GitHub Actions preflight runs these on all three OS families when 
 Before publication, validate the actual export directory against the full **source** commit (not a later GitHub Pages-only commit). Start with the six core packages and their manifest in an otherwise clean folder; do not mix in fallback builds, release notes, credentials, or retro archives. A SHA identifies these exact bytes; it is not proof that an unsigned game or specific hardware is trusted.
 
 ```sh
-python tools/release_preflight.py .build/release-4.9.0-final --revision FULL_SOURCE_SHA --version 4.9.0 --write-checksums
+python tools/release_preflight.py .build/release-5.0.0-final --revision FULL_SOURCE_SHA --version 5.0.0 --write-checksums
 ```
 
 To refresh Pages, add `--sync-web docs` to this gate after smoke-testing the exported Web archive. The mirror first checks the checkout: it refuses a build superseded by a game-source commit, uncommitted runtime edits, or generated website files edited by hand. Documentation-only commits and repeated deployment of identical output are safe. Only the allowlisted generated browser files change; the handwritten controller adapter and documentation are retained. Use `--targets windows web` if and only if that is the entire intended preview. For a full release do not select a smaller target set just to make a failure pass.
@@ -48,8 +48,8 @@ To refresh Pages, add `--sync-web docs` to this gate after smoke-testing the exp
 **Optional original Switch homebrew preview**: take the [known 4.4.0 Switch runtime package](https://github.com/calmcc14/Nightwake/releases/download/v4.4.0-console-preview/Nightwake-Switch-Full-Homebrew-Preview.zip), not a retail or Switch 2 package. With Godot 4.7.2 on your build host:
 
 ```sh
-python tools/package_switch_preview.py --base-4-4 PATH_TO_4.4_SWITCH_ZIP --godot PATH_TO_GODOT --revision FULL_SOURCE_SHA --out .build/release-4.9.0-final/Nightwake-Switch-Full-Homebrew-Preview.zip
-python tools/release_preflight.py .build/release-4.9.0-final --revision FULL_SOURCE_SHA --version 4.9.0 --switch --write-checksums
+python tools/package_switch_preview.py --base-4-4 PATH_TO_4.4_SWITCH_ZIP --godot PATH_TO_GODOT --revision FULL_SOURCE_SHA --out .build/release-5.0.0-final/Nightwake-Switch-Full-Homebrew-Preview.zip
+python tools/release_preflight.py .build/release-5.0.0-final --revision FULL_SOURCE_SHA --version 5.0.0 --switch --write-checksums
 ```
 
 This verifies the archived runtime's published digest, retains its native core and licenses, updates its display-version metadata, and packs the selected committed game with Switch feature flags. The exact data pack is launched on desktop Godot. The final gate checks the PCK, NRO asset bounds, version metadata, checksums and recorded source. An actual Switch boot, controller test, compatibility with retail systems or storefront release is **not** implied.
@@ -61,7 +61,7 @@ The release gate reads the packed `project.binary` from every supported artifact
 For desktop builds, on the matching OS run:
 
 ```sh
-python tools/smoke_native.py PATH_TO_EXE_OR_NATIVE_ZIP --version 4.9.0 --sha256 EXPECTED_FULL_SHA256
+python tools/smoke_native.py PATH_TO_EXE_OR_NATIVE_ZIP --version 5.0.0 --sha256 EXPECTED_FULL_SHA256
 ```
 
 This runner validates structure, hash, internal version, and macOS code signature where applicable. It uses a temporary profile, runs a 180-frame headless startup and requires both FlightDeck and FlightGame to load. This is an application startup check, not evidence of live gameplay, hardware rendering, audio, controller or Steam Deck testing. Windows on ARM can run the supplied x86-64 executable under emulation.
