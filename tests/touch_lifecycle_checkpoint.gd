@@ -62,9 +62,29 @@ func run():
 	check(g.touch_sticks.is_empty() and g.wingman_trays.is_empty() and g.touch_direction(0)==Vector2.ZERO and g.touch_direction(1)==Vector2.ZERO,"Late drag or release from dead pointer IDs cannot move either ship after restart")
 	touch(deck.game_viewport,9,Vector2(770,400),true);drag(deck.game_viewport,9,Vector2(850,400))
 	check(g.touch_direction(1)==Vector2.RIGHT and g.touch_direction(0)==Vector2.ZERO,"Reused finger ID belongs to P2 only after a fresh press")
+	# Suspending from the Exchange must save in-place, not resume or launch the pending wave.
+	g.age=g.next_dock-.001;g.advance(.002)
+	g.pilots[1].wallet=91
+	g.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var shop: Dictionary=Save.read(cfg,false)
+	check(g.state=="shop" and shop.get("phase")=="shop" and shop.pilots[1].wallet==91,"A suspended Exchange checkpoints the latest purchases without changing phase")
+	var local_bytes:=FileAccess.get_file_as_bytes(Save.path_for(cfg,false))
+	# This is an authority-boundary fixture, not a claim of physical network coverage.
+	g.state="flight";g.online.running=true;g.online.mode=g.online.HOST;g.online_pilot=0;g.run_crew=["wing-peer"]
+	g.pilots[0].wallet=34
+	g.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var multiplayer:Dictionary=Save.read(cfg,true)
+	check(g.state=="flight" and multiplayer.get("crew")==["wing-peer"] and multiplayer.pilots[0].wallet==34,"A sleeping host saves the crew checkpoint without pausing its peer")
+	check(FileAccess.get_file_as_bytes(Save.path_for(cfg,false))==local_bytes,"Host backgrounding leaves the independent local checkpoint byte-for-byte intact")
+	var online_bytes:=FileAccess.get_file_as_bytes(Save.path_for(cfg,true))
+	g.online.mode=g.online.GUEST;g.online_pilot=1;g.pilots[0].wallet=987
+	g.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	check(g.state=="flight" and FileAccess.get_file_as_bytes(Save.path_for(cfg,true))==online_bytes and FileAccess.get_file_as_bytes(Save.path_for(cfg,false))==local_bytes,"A sleeping guest cannot change its own paused local run or the host's saved crew")
+	g.online.mode=g.online.OFFLINE;g.online.running=false
 	deck.free()
 	finish_now(cfg)
 func finish_now(cfg):
 	Save.remove(cfg,false)
+	Save.remove(cfg,true)
 	print("Touch lifecycle checkpoint: %s (%d checks, %d failures)"%["PASS" if failures==0 else "FAIL",checks,failures])
 	quit(1 if failures else 0)
