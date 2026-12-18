@@ -129,6 +129,18 @@ func _run_checks():
 	check(await wait_for(func(): return guest.state == "flight"), "Guest enters the host's run")
 	check(guest.pilots.size() == 2 and guest.pilots[1].rig == "Moth" and guest.pilots[1].hardpoint == "Rift mine", "Guest loadout is used in the shared arena")
 	check(guest.stage_sites == host.stage_sites, "The guest renders the host's stage layout")
+	# Unlike couch co-op, separate devices always retain their own full frame.
+	var home: Vector2 = host.pilots[1].p
+	host.pilots[1].p = home + Vector2(1100, 0)
+	check(await wait_for(func(): return guest.pilots[1].p.distance_to(guest.pilots[0].p)>950), "The separated pilots reach both real peers")
+	for peer in [host, guest]:
+		peer.update_flight_camera()
+		check(not peer.coop_split_active and peer.coop_panes.is_empty(), "Network co-op does not create local split panes")
+		check(peer.combat_screen().size.x==peer.SIZE.x and peer.camera_zoom==1.0, "Network co-op keeps one full-width view")
+		check(peer.combat_screen().has_point(peer.world_to_screen(peer.pilots[peer.online_pilot].p)), "Each peer frames its own ship")
+		check(not peer.combat_screen().has_point(peer.world_to_screen(peer.pilots[1-peer.online_pilot].p)), "The remote ship can fly off-screen independently")
+	host.pilots[1].p = home
+	check(await wait_for(func(): return guest.pilots[1].p.distance_to(home)<10), "Both peers agree after regrouping")
 	guest.pilot_pads = [-1, 9]
 	press_pad(guest, JOY_BUTTON_X)
 	check(await wait_for(func(): return guest.pilots[1].get("beacon_left",0.0)>0), "Guest flight actions run on the host and appear in snapshots")

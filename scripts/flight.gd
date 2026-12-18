@@ -1942,6 +1942,10 @@ func handle_touch_joystick(event: InputEvent):
 
 func touch_pilot_at(point: Vector2) -> int:
 	if online.running or squad==1: return 0
+	if coop_split_active:
+		for slot in squad:
+			if coop_pane_bounds(slot,squad).has_point(point): return slot
+		return squad
 	var column := int(point.x>=SIZE.x*.5)
 	var upper_row: bool = squad>2 and point.y<SIZE.y*.5
 	return column+(2 if upper_row else 0)
@@ -2394,6 +2398,7 @@ func focus_menu(axis):
 			break
 
 func _process(dt):
+	sync_coop_cameras(online.mode == online.OFFLINE)
 	update_music(dt)
 	if state=="replay":
 		archive.update_replay(dt)

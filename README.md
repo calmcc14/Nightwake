@@ -7,6 +7,7 @@
 - Tactical radar, clearer mission cues, and improved replay framing.
 - Stronger checkpoint recovery; Test Range no longer clears campaign progress.
 - Improved Wi-Fi lobby discovery and direct-address fallback (4.4.0 peers required).
+- Local co-op now splits when pilots separate and rejoins when they regroup; Wi-Fi co-op remains fullscreen on each device.
 - Local Versus returns: a split-screen score race with adaptive enemy pressure and rematches.
 
 The full game uses the same source for Windows, macOS, Linux, Web, Android, and the iOS Xcode preview. See [platform build and testing instructions](docs/PLATFORM-BUILDS.md). Retro console releases use separate source and toolchains.

@@ -129,6 +129,102 @@ var polish_nightmare = PolishNightmare.is_active(Time.get_date_dict_from_system(
 var camera_origin := Vector2.ZERO
 var camera_zoom := 1.0
 var world_offset := Vector2.ZERO
+# Split rendering owns no gameplay: each viewport paints a read-only snapshot of the one arena.
+const COOP_SPLIT_OUT := Vector2(920, 428)
+const COOP_SPLIT_IN := Vector2(702, 324)
+const CAMERA_GUTTER := 6.0
+const DRAW_SNAPSHOT := [
+	"map_backdrops", "arena_vignette", "nightmare_fog", "blackout_fog", "edge_fog",
+	"clock", "state", "pilots", "swarm", "ore_deposits", "rounds", "threats",
+	"salvage", "dust", "missiles", "rift_mines", "return_blades", "pilot_pings",
+	"weapon_traces", "chain", "chain_left", "best_chain", "contract", "contracts_cleared",
+	"age", "score", "level", "xp", "boss_arrived", "run_danger", "run_map", "run_remix",
+	"run_mode", "active_round", "next_dock", "wave_delay", "endless_started", "circuit_step",
+	"run_bounty", "radio_line", "radio_left", "radio_enabled", "hazard_shapes", "hud_layout",
+	"ghost_enabled", "ghost_route", "stage_sites", "active_lamps", "environment_warnings",
+	"reduced_motion", "shake", "squad", "polish_nightmare",
+]
+var coop_split_active := false
+var coop_panes: Array[Dictionary] = []
+# Only the read-only pane renderers set these properties.
+var coop_view_slot := -1
+var coop_view_size := Vector2.ZERO
+
+func coop_camera_spread() -> Vector2:
+	if pilots.size()<2: return Vector2.ZERO
+	var bounds := Rect2(pilots[0].p,Vector2.ZERO)
+	for pilot in pilots: bounds=bounds.expand(pilot.p)
+	return bounds.size
+
+func coop_pane_bounds(slot: int, count: int) -> Rect2:
+	var frame := combat_screen()
+	var half := (frame.size-Vector2.ONE*CAMERA_GUTTER)*.5
+	var right := float(slot%2)*(half.x+CAMERA_GUTTER)
+	if count==2: return Rect2(frame.position+Vector2(right,0),Vector2(half.x,frame.size.y))
+	if count==3 and slot==2: return Rect2(frame.position,Vector2(frame.size.x,half.y))
+	# Match touch multiplayer's existing P1/P2 bottom and P3/P4 top layout.
+	var below := half.y+CAMERA_GUTTER if slot<2 else 0.0
+	return Rect2(frame.position+Vector2(right,below),half)
+
+func sync_coop_cameras(offline_play: bool) -> void:
+	var count := pilots.size()
+	var allowed := offline_play and online_pilot<0 and count>=2 and count<=4 and state in ["flight","pause","pause_help","manifest"]
+	allowed = allowed and pilots.any(func(p): return p.hp>0)
+	var was_split := coop_split_active
+	if not allowed:
+		coop_split_active=false
+	elif state=="flight":
+		var spread := coop_camera_spread()
+		if coop_split_active:
+			coop_split_active=spread.x>COOP_SPLIT_IN.x or spread.y>COOP_SPLIT_IN.y
+		else:
+			coop_split_active=spread.x>=COOP_SPLIT_OUT.x or spread.y>=COOP_SPLIT_OUT.y
+	if was_split!=coop_split_active: queue_redraw()
+	if not coop_split_active:
+		if was_split:
+			for pane in coop_panes:
+				pane.display.hide()
+				pane.viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+		return
+	for slot in count:
+		if slot>=coop_panes.size(): add_coop_pane(slot)
+		var pane: Dictionary = coop_panes[slot]
+		var bounds := coop_pane_bounds(slot,count)
+		var old_size: Vector2 = pane.renderer.coop_view_size
+		if old_size!=bounds.size:
+			pane.viewport.size=Vector2i(bounds.size)
+			pane.renderer.coop_view_size=bounds.size
+		pane.display.position=bounds.position
+		pane.display.size=bounds.size
+		for property in DRAW_SNAPSHOT: pane.renderer.set(property,get(property))
+		pane.renderer.queue_redraw()
+		if not pane.display.visible:
+			pane.display.show()
+			pane.viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS
+	for slot in range(count,coop_panes.size()):
+		var pane: Dictionary = coop_panes[slot]
+		pane.display.hide()
+		pane.viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+
+func add_coop_pane(slot: int) -> void:
+	var viewport := SubViewport.new()
+	viewport.name="CoopCameraViewport%d"%(slot+1)
+	viewport.disable_3d=true
+	viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	add_child(viewport)
+	# Use the render-only base class rather than spawning an additional FlightGame.
+	var renderer := (load("res://scripts/instruments.gd") as Script).new() as Node2D
+	renderer.set("coop_view_slot",slot)
+	viewport.add_child(renderer)
+	var display := TextureRect.new()
+	display.name="CoopCameraView%d"%(slot+1)
+	display.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	display.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	display.texture=viewport.get_texture()
+	display.show_behind_parent=true
+	display.hide()
+	add_child(display)
+	coop_panes.append({"viewport":viewport,"renderer":renderer,"display":display})
 
 func crew_center() -> Vector2:
 	var center := Vector2.ZERO
@@ -148,7 +244,10 @@ func survival_waves() -> int:
 func update_flight_camera():
 	var focus := crew_center()
 	var scale_factor := 1.0
-	if online_pilot >= 0 and online_pilot < pilots.size():
+	if coop_view_slot>=0 and coop_view_slot<pilots.size():
+		focus=pilots[coop_view_slot].p
+		if coop_view_size.y<400.0: scale_factor=.78
+	elif online_pilot >= 0 and online_pilot < pilots.size():
 		var local = pilots[online_pilot]
 		if local.hp > 0: focus = local.p
 	elif pilots.size() > 1 and pilots.any(func(pilot): return pilot.hp>0):
@@ -170,6 +269,7 @@ func update_flight_camera():
 	world_offset = screen.position - camera_origin * camera_zoom
 
 func combat_screen() -> Rect2:
+	if coop_view_slot>=0: return Rect2(Vector2.ZERO,coop_view_size)
 	return Rect2(0,0,1152,596) if hud_layout==2 else COMBAT_SCREEN
 
 func world_to_screen(point: Vector2) -> Vector2:
@@ -194,7 +294,8 @@ func draw_offscreen_marker(point: Vector2, tint: Color, marker := ""):
 	var screen := combat_screen()
 	if screen.has_point(projected): return
 	var top := 63 if far_side_hud() or (hud_layout==0 and pilots.size()>2) else 27
-	var available := screen.grow_individual(-26,-top,-26,-80)
+	if coop_view_slot>=0: top=34
+	var available := screen.grow_individual(-26,-top,-26,-56 if coop_view_slot>=0 else -80)
 	var center := available.get_center()
 	var delta := projected-center
 	var half := available.size*.5
@@ -599,6 +700,13 @@ func ore_art(ore, p: Vector2):
 	draw_world_transform()
 
 func _draw():
+	if coop_view_slot>=0:
+		draw_coop_pane()
+		return
+	if coop_split_active and state in ["flight","pause","pause_help","manifest"]:
+		draw_coop_chrome()
+		draw_flight_hud()
+		return
 	if state=="replay":
 		draw_replay_frame()
 		return
@@ -623,6 +731,41 @@ func _draw():
 		return
 	if arena_vignette: draw_texture_rect(arena_vignette,Rect2(Vector2.ZERO,SIZE),false)
 	update_flight_camera()
+	draw_flight_world()
+	draw_flight_navigation()
+	draw_flight_hud()
+
+func draw_coop_pane():
+	var target := Rect2(Vector2.ZERO,coop_view_size)
+	var sky := map_backdrop(run_map)
+	if sky:
+		var stage_tint: Color = StageLayout.STAGES.get(run_map,StageLayout.STAGES["Heliopause"])[1]
+		var tint := Color(.66,.56,.57) if run_map=="Ember Reach" else Color(.72,.77,.89).lerp(stage_tint,.24)
+		draw_texture_rect(sky,target,false,tint)
+	if arena_vignette: draw_texture_rect(arena_vignette,target,false)
+	update_flight_camera()
+	draw_flight_world()
+	draw_flight_navigation()
+
+func draw_coop_chrome():
+	var frame := combat_screen()
+	var half := (frame.size-Vector2.ONE*CAMERA_GUTTER)*.5
+	var center_line := frame.position.x+half.x
+	if pilots.size()>2:
+		draw_rect(Rect2(frame.position+Vector2(0,half.y),Vector2(frame.size.x,CAMERA_GUTTER)),INK)
+		var high := 0.0 if pilots.size()==4 else half.y+CAMERA_GUTTER
+		draw_rect(Rect2(center_line,frame.position.y+high,CAMERA_GUTTER,frame.size.y-high),INK)
+	else:
+		draw_rect(Rect2(center_line,frame.position.y,CAMERA_GUTTER,frame.size.y),INK)
+	for slot in pilots.size():
+		var pane := coop_pane_bounds(slot,pilots.size())
+		var tint: Color = pilots[slot].color
+		draw_rect(pane.grow(-1),Color(tint,.34),false,1.0)
+		var badge := Rect2(pane.position+Vector2(pane.size.x-50,8),Vector2(42,25))
+		draw_rect(badge,Color(HUD_PANEL,.94))
+		draw_string(ThemeDB.fallback_font,badge.position+Vector2(0,18),"P%d"%(slot+1),HORIZONTAL_ALIGNMENT_CENTER,badge.size.x,15,tint)
+
+func draw_flight_world():
 	draw_world_transform()
 	draw_arena_boundary()
 	draw_stage()
@@ -637,7 +780,8 @@ func _draw():
 	var offset := Vector2.ZERO
 	if not reduced_motion:
 		offset=Vector2(sin(clock*94),cos(clock*73))*shake
-	var visible := Rect2(-world_offset/camera_zoom,SIZE/camera_zoom)
+	var extent := coop_view_size if coop_view_slot>=0 else SIZE
+	var visible := Rect2(-world_offset/camera_zoom,extent/camera_zoom)
 	var near_view := visible.grow(44.0)
 	if contract.has("site") and contract.progress < contract.goal and state in ["flight","pause","pause_help","manifest"]:
 		draw_relay(contract.site+offset,contract.progress/contract.goal)
@@ -816,6 +960,8 @@ func _draw():
 		ring(point,radius,Color(GOLD,opacity),3.5)
 		ring(point,radius*.76,Color(ROSE,.8*opacity),2.0)
 	draw_set_transform(Vector2.ZERO)
+
+func draw_flight_navigation():
 	if state == "flight":
 		var targets := navigation_targets()
 		draw_navigation(targets)
@@ -829,6 +975,7 @@ func _draw():
 		if run_mode=="Blackout Run":
 			for warning in environment_warnings:
 				draw_offscreen_marker(Vector2(camera_origin.x+200,warning.y),GOLD,"HAZARD")
+func draw_flight_hud():
 	draw_hud()
 	if state=="flight": draw_edge_fog_warning()
 	if not contract.is_empty() and state == "flight":
@@ -1023,8 +1170,9 @@ func navigation_targets() -> Array[Dictionary]:
 				targets.append({"p":enemy.p,"tint":GOLD,"marker":"$"})
 	var origin := crew_center()
 	var needs_repair := pilots.any(func(pilot): return pilot.hp>0 and pilot.hp<pilot.maxhp)
-	if online_pilot>=0 and online_pilot<pilots.size() and pilots[online_pilot].hp>0:
-		var pilot: Dictionary = pilots[online_pilot]
+	var observer := coop_view_slot if coop_view_slot>=0 else int(online_pilot)
+	if observer>=0 and observer<pilots.size() and pilots[observer].hp>0:
+		var pilot: Dictionary = pilots[observer]
 		origin=pilot.p
 		needs_repair=pilot.hp<pilot.maxhp
 	var repair: Dictionary = {}
@@ -1051,13 +1199,17 @@ func nav_sector(point: Vector2) -> String:
 	return "%s%d" % [String.chr(65+cell.x),1+cell.y]
 
 func nav_origin() -> Vector2:
+	if coop_view_slot>=0 and coop_view_slot<pilots.size():
+		return pilots[coop_view_slot].p
 	if online_pilot>=0 and online_pilot<pilots.size():
 		return pilots[online_pilot].p
 	return crew_center()
 
 func draw_navigation(targets: Array[Dictionary]):
 	var y := 55 if far_side_hud() or (hud_layout==0 and pilots.size()>2) else 17
-	var map_bounds := Rect2(16,combat_screen().position.y+y,126,71)
+	if coop_view_slot>=0: y=60 if coop_view_slot>=2 else 32
+	var map_size := Vector2(100,56) if coop_view_slot>=0 and coop_view_size.y<400 else Vector2(126,71)
+	var map_bounds := Rect2(Vector2(16,combat_screen().position.y+y),map_size)
 	var scale_factor := map_bounds.size / ARENA_SIZE
 	draw_rect(map_bounds,Color(HUD_PANEL,.90))
 	for k in range(1,4):

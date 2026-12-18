@@ -1,0 +1,119 @@
+extends SceneTree
+
+const Deck := preload("res://FlightDeck.tscn")
+var game
+var failures := 0
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, reason: String) -> void:
+	if not ok:
+		failures+=1
+		push_error(reason)
+
+func choose(prefix: String) -> void:
+	for button in game.buttons:
+		if button.text.begins_with(prefix):
+			button.pressed.emit()
+			return
+	check(false,"Missing title/menu action: "+prefix)
+
+func key(physical: int, active: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode=physical
+	event.keycode=physical
+	event.pressed=active
+	Input.parse_input_event(event)
+
+func step_until(expect_split: bool, ticks: int) -> void:
+	for i in ticks:
+		await physics_frame
+		if game.coop_split_active==expect_split: break
+
+func run() -> void:
+	var view := Deck.instantiate()
+	root.add_child(view)
+	await process_frame
+	game=view.game
+	game.sound=false
+	game.music=false
+	choose("Launch local co-op")
+	choose("Choose difficulty")
+	choose("Launch Danger")
+	check(game.pilots.size()==2 and game.state=="flight","Co-op launches from the hangar")
+	check(not game.coop_split_active,"Ships begin in the shared view")
+	var initial_gap: float = game.pilots[1].p.x-game.pilots[0].p.x
+	key(KEY_A,true)
+	key(KEY_RIGHT,true)
+	await step_until(true,300)
+	key(KEY_A,false)
+	key(KEY_RIGHT,false)
+	check(game.coop_split_active,"Two real player inputs trigger separate views")
+	check(game.pilots[1].p.x-game.pilots[0].p.x>initial_gap,"Both controller lanes move apart")
+	if failures>0:
+		quit(1)
+		return
+	var first: Dictionary = game.coop_panes[0]
+	var second: Dictionary = game.coop_panes[1]
+	for slot in 2:
+		var pane: Dictionary = game.coop_panes[slot]
+		pane.renderer.update_flight_camera()
+		var own: Vector2 = pane.renderer.world_to_screen(game.pilots[slot].p)
+		var rival: Vector2 = pane.renderer.world_to_screen(game.pilots[1-slot].p)
+		check(pane.renderer.combat_screen().has_point(own),"A camera contains its own pilot")
+		check(not pane.renderer.combat_screen().has_point(rival),"Far wingmate does not enter the wrong view")
+		check(pane.display.visible and is_same(game.swarm,pane.renderer.swarm),"Independent clipping, shared enemies")
+	check(first.renderer.camera_origin.x<second.renderer.camera_origin.x,"Player 1 and 2 are independently framed")
+	check(first.display.position.x+first.display.size.x<second.display.position.x,"A gutter separates real viewports")
+	# The overlap band retains the previous topology rather than flickering.
+	var center := Vector2(2200,1260)
+	game.set_physics_process(false)
+	game.pilots[0].p=center-Vector2(410,0)
+	game.pilots[1].p=center+Vector2(410,0)
+	game.sync_coop_cameras(true)
+	check(game.coop_split_active,"Hysteresis keeps the split at an intermediate gap")
+	game.pause_run()
+	await process_frame
+	check(game.state=="pause" and game.coop_split_active,"Pause retains the genuine split in the background")
+	game.resume()
+	game.set_physics_process(true)
+	key(KEY_D,true)
+	key(KEY_LEFT,true)
+	await step_until(false,290)
+	key(KEY_D,false)
+	key(KEY_LEFT,false)
+	check(not game.coop_split_active and not first.display.visible and not second.display.visible,"Pilots regroup using normal movement")
+	check(first.viewport.render_target_update_mode==SubViewport.UPDATE_DISABLED,"Merged views shut down spare render targets")
+	game.set_physics_process(false)
+	game.pilots[0].p=center
+	game.pilots[1].p=center+Vector2(0,470)
+	game.sync_coop_cameras(true)
+	check(game.coop_split_active,"Vertical separation also enters split view")
+	game.pilots[1].hp=0
+	game.sync_coop_cameras(true)
+	check(game.coop_split_active,"A downed pilot retains a view until the teammate comes back")
+	game.pilots[1].p=center+Vector2(20,20)
+	game.sync_coop_cameras(true)
+	check(not game.coop_split_active,"Reunion near a downed pilot restores shared framing")
+
+	for count in [3,4]:
+		game.launch(count)
+		game.pilots[0].p=center+Vector2(-510,-500)
+		game.pilots[1].p=center+Vector2(510,500)
+		game.sync_coop_cameras(true)
+		check(game.coop_split_active and game.coop_panes.size()>=count,"Three/four pilots have independent panes")
+		for i in count:
+			var pane: Dictionary = game.coop_panes[i]
+			check(pane.display.visible,"All occupied panes are visible")
+			check(game.touch_pilot_at(game.coop_pane_bounds(i,count).get_center())==i,"Touch maps to the matching pilot pane")
+		game.sync_coop_cameras(false)
+		check(not game.coop_split_active,"Separately displayed online play does not gain local split")
+	game.hangar()
+	game.launch_versus()
+	await process_frame
+	check(game.state=="versus" and game.ui.get_node_or_null("ScoreRace")!=null and not game.coop_split_active,"Local Versus stays in its independent split arena")
+	view.queue_free()
+	await process_frame
+	print("Co-op camera: %s (%d failures)"%["PASS" if failures==0 else "FAIL",failures])
+	quit(1 if failures>0 else 0)
