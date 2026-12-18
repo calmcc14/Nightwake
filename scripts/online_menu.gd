@@ -8,11 +8,12 @@ var host_port = ""
 var invite = ""
 var selected_friend = ""
 var selected_pilot = 0
-var connect_tab = "wifi"
+var connect_tab = "invite"
 var selected_server = 0
 var join_endpoint = ""
 var join_port = str(30741)
 var directory_url = ""
+var manual_hosting := false
 var _copying_invite = false
 var _fields_and_lists: Array[Control] = []
 var _refresh_pending := false
@@ -52,21 +53,21 @@ func _show_connect():
 	game.menu_card(Rect2(599,156,512,382),game.GOLD)
 	var connecting = session.mode == session.GUEST or session.is_searching()
 	_field("Pilot name", display_name, Vector2(56, 172), 470, 24, func(value): display_name = value, connecting)
-	if connect_tab == "wifi":
-		game.button("Host Wi-Fi game", Vector2(56, 266), 470, _host_wifi, true).disabled = connecting
-		game.wrapped_caption("Players on your local network can find and join this lobby.", Vector2(56, 322), 450, 16, game.MUTED)
-		_wifi_games(connecting)
-	else:
+	if manual_hosting:
 		_field("Host address to share", host_address, Vector2(56, 248), 338, 253, func(value): host_address = value, connecting)
 		_field("UDP port", host_port, Vector2(414, 248), 112, 5, func(value): host_port = value, connecting)
-		game.button("Host private", Vector2(56, 324), 228, _host, true).disabled = connecting
-		game.button("Host public", Vector2(296, 324), 230, _host.bind(true)).disabled = connecting
-		game.caption("Internet hosts may need to forward the UDP port.", Vector2(56, 369), 15, game.MUTED)
-	var invite_input = _field("Invite code", invite, Vector2(56, 395), 470, session.MAX_INVITE_LENGTH, func(value): invite = value, connecting)
-	if not connecting:
-		invite_input.text_submitted.connect(func(_value): _join())
-	game.button("Join by invite", Vector2(56, 476), 470, _join, true).disabled = connecting
-	var tabs := [["Wi-Fi", "wifi", 82], ["Public servers", "public", 164], ["By address", "address", 124], ["Friends", "friends", 92]]
+		game.button("Host private", Vector2(56, 320), 228, _host, true).disabled = connecting
+		game.button("Host public", Vector2(296, 320), 230, _host.bind(true)).disabled = connecting
+		game.wrapped_caption("Internet hosts may need to forward the UDP port.", Vector2(56, 370), 470, 15, game.MUTED)
+	else:
+		game.button("Host internet game", Vector2(56, 248), 470, _host_internet, true).disabled = connecting
+		game.wrapped_caption("Internet hosting tries to open a temporary UDP port on your router.", Vector2(56, 299), 470, 15, game.MUTED)
+		game.button("Host Wi-Fi game", Vector2(56, 367), 470, _host_wifi).disabled = connecting
+		game.wrapped_caption("Players on your local network can find and join this lobby.", Vector2(56, 416), 470, 15, game.MUTED)
+	var manual: Button = game.button("Quick hosting" if manual_hosting else "Manual hosting", Vector2(56, 480), 470, _toggle_manual_hosting)
+	manual.set_meta("manual_hosting", true)
+	manual.disabled = connecting
+	var tabs := [["Invite", "invite", 98], ["Wi-Fi", "wifi", 62], ["Public servers", "public", 127], ["By address", "address", 90], ["Friends", "friends", 79]]
 	var tab_x := 615
 	for tab in tabs:
 		var tab_button: Button = game.button(tab[0], Vector2(tab_x, 170), tab[2], _open_tab.bind(tab[1]), connect_tab == tab[1])
@@ -75,6 +76,8 @@ func _show_connect():
 		tab_button.disabled = connecting
 		tab_x += int(tab[2]) + 6
 	match connect_tab:
+		"invite": _join_by_invite(connecting)
+		"wifi": _wifi_games(connecting)
 		"public": _public_servers(connecting)
 		"address": _join_by_address(connecting)
 		"friends": _friends(connecting)
@@ -84,14 +87,30 @@ func _show_connect():
 		back_button.grab_focus()
 	_status()
 
+func _join_by_invite(connecting: bool):
+	game.wrapped_caption("Ask the host for an invite code from their lobby.", Vector2(615, 237), 480, 16, game.MUTED)
+	var input = _field("Invite code", invite, Vector2(615, 286), 480, session.MAX_INVITE_LENGTH, func(value): invite = value, connecting)
+	if not connecting:
+		input.text_submitted.connect(func(_value): _join())
+	game.button("Join by invite", Vector2(615, 365), 230, _join, true).disabled = connecting
+	var paste: Button = game.button("Paste and join", Vector2(863, 365), 232, _paste_and_join)
+	paste.disabled = connecting or not DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD)
+
+func _toggle_manual_hosting():
+	manual_hosting = not manual_hosting
+	show()
+	game.focus_menu_control("manual_hosting", true)
+
 func _open_tab(tab: String):
 	connect_tab = tab
 	selected_server = 0
 	show()
 	game.focus_menu_control("online_tab", tab)
+	if tab == "wifi" and session.mode == session.OFFLINE and not session.is_searching():
+		_search(false, true)
 
 func _wifi_games(connecting: bool):
-	game.caption("Connect both PCs to the same Wi-Fi network.", Vector2(615, 230), 16, game.MUTED)
+	game.caption("Use the same Wi-Fi network on both devices.", Vector2(615, 230), 16, game.MUTED)
 	_server_list(session.wifi_rooms, Vector2(615, 269), Vector2(480, 149), connecting, true)
 	game.button("Find Wi-Fi games", Vector2(615, 454), 230, _search.bind(false, true), true).disabled = connecting
 	var join_button: Button = game.button("Join selected game", Vector2(863, 454), 232, _join_public.bind(true), true)
@@ -129,7 +148,7 @@ func _join_by_address(connecting: bool):
 	if not connecting:
 		port_input.text_submitted.connect(func(_value): _join_direct())
 	game.button("Join server", Vector2(615, 330), 480, _join_direct, true).disabled = connecting
-	game.wrapped_caption("You can join a public lobby by address. Use an invite code for a private lobby.", Vector2(615,397), 468, 17, game.MUTED)
+	game.wrapped_caption("Enter the host’s address and UDP port for a Wi-Fi or public lobby. Private games need an invite.", Vector2(615,397), 468, 17, game.MUTED)
 
 func _list(position: Vector2, size: Vector2, connecting: bool) -> ItemList:
 	var list := ItemList.new()
@@ -233,10 +252,12 @@ func _partner(hosting: bool):
 		else:
 			game.button("Send friend request",Vector2(615,379),280,session.request_friend.bind(selected_pilot))
 	if hosting:
-		game.button("Copy invite code",Vector2(615,427),228,_copy_invite).disabled = _copying_invite
-		game.button("Copy direct invite",Vector2(855,427),240,_copy_direct_invite)
+		var automatic: bool = session.is_automatic_host()
+		game.button("Copy invite code",Vector2(615,427),480 if automatic else 228,_copy_invite,true).disabled = _copying_invite
+		if not automatic:
+			game.button("Copy direct invite",Vector2(855,427),240,_copy_direct_invite)
 		_single_line(game.localized("Sharing %s  /  UDP %d") % [session.host_endpoint,session.host_game_port],Vector2(615,472),480,15,game.MUTED)
-		var visibility := "Private lobby"
+		var visibility := "Private internet lobby" if automatic else "Private lobby"
 		if session.wifi_lobby:
 			visibility = "Visible to Wi-Fi players" if session.lan_available else "Wi-Fi discovery unavailable"
 		elif session.public_lobby:
@@ -316,9 +337,20 @@ func _host_wifi():
 	_save_draft()
 	session.host_wifi()
 
+func _host_internet():
+	_save_draft()
+	session.host_internet()
+
 func _join():
 	_save_draft()
 	session.join_invite(invite)
+
+func _paste_and_join():
+	var code := DisplayServer.clipboard_get().strip_edges()
+	if code.length() <= session.MAX_INVITE_LENGTH:
+		invite = code
+	_save_draft()
+	session.join_invite(code)
 
 func _join_direct():
 	_save_draft()
@@ -348,6 +380,9 @@ func _remove_saved():
 func _copy_invite():
 	if _copying_invite:
 		return
+	if session.is_automatic_host():
+		_copy_direct_invite()
+		return
 	_copying_invite = true
 	var direct: String = session.invite_code()
 	session.note = game.localized("Preparing invite code…")
@@ -365,8 +400,8 @@ func _copy_invite():
 
 func _copy_direct_invite():
 	DisplayServer.clipboard_set(session.invite_code())
-	session.note = game.localized("Direct invite copied. Send it to your wingmate.")
-	show()
+	session.note = game.localized("Invite copied. Send it to your wingmate.")
+	refresh()
 
 func _ready_up():
 	game.online_refresh_loadout(not session.local_ready)

@@ -109,6 +109,7 @@ func check_online_menus():
 	press(JOY_BUTTON_START)
 	check(game.online_menu.display_name == "q" and focus() is LineEdit, "Online editor saves the value and retains focus across refresh")
 
+	if not choose("Wi-Fi"): return
 	for i in 3:
 		game.online.wifi_rooms.append({"name": "Pilot %d" % (i+1), "address": "127.0.0.1", "port": 30000+i, "pilots": 1})
 	game.online_menu.refresh()

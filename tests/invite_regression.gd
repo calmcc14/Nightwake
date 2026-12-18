@@ -1,5 +1,26 @@
 extends "res://tests/online_regression.gd"
 
+class TestGateway extends RefCounted:
+	var released_port := 0
+	var renewed_port := 0
+	var lease_seconds := 0
+
+	func add_port_mapping(port: int, _internal_port: int, _description: String, _protocol: String, duration: int) -> int:
+		renewed_port = port
+		lease_seconds = duration
+		return OK
+
+	func delete_port_mapping(port: int, _protocol: String) -> int:
+		released_port = port
+		return OK
+
+class TestInternetSession extends "res://scripts/online_session.gd":
+	var gateway := TestGateway.new()
+	var allow_mapping := false
+
+	func _discover_router(_port: int) -> Dictionary:
+		return {"gateway": gateway, "endpoint": "127.0.0.1"} if allow_mapping else {}
+
 func _run_checks():
 	var host = make_deck("InviteHost")
 	var guest = make_deck("InviteGuest")
@@ -29,8 +50,44 @@ func _run_checks():
 	var url := OS.get_environment("NIGHTWAKE_TEST_DIRECTORY")
 	if not url.is_empty():
 		await _check_directory(host, guest, port, url)
+	await _check_internet_host(guest)
 	print("Invite regression complete")
 	_done()
+
+func _check_internet_host(guest):
+	var session := TestInternetSession.new()
+	var host = make_deck("InternetHost", session)
+	var host_button: Button = host.buttons[0]
+	check(host_button.text == "Host internet game", "Internet hosting is on the first co-op screen")
+	host_button.pressed.emit()
+	check(session.is_searching(), "Internet setup starts in the background")
+	check(await wait_for(func(): return not session.is_searching()), "Unavailable router setup finishes")
+	check(session.mode == session.OFFLINE and session.note.contains("Manual hosting"), "Unavailable automatic hosting points to manual hosting")
+	session.allow_mapping = true
+	host.buttons[0].pressed.emit()
+	var cancelled_port := session._router_port
+	host.online_menu.back()
+	check(await wait_for(func(): return session._router_thread == null), "Cancelling waits for router cleanup in the background")
+	check(session.mode == session.OFFLINE and session.gateway.released_port == cancelled_port, "Cancelling removes the lease and keeps the lobby closed")
+	session.gateway.released_port = 0
+	var manual_address: String = session.address
+	var manual_port: int = session.port
+	host.buttons[0].pressed.emit()
+	check(await wait_for(session.is_automatic_host), "Automatic hosting opens a private lobby")
+	check(not session.public_lobby and not session.wifi_lobby, "The automatic lobby stays private")
+	check(session.address == manual_address and session.port == manual_port, "Automatic hosting keeps the manual settings")
+	await host.online_menu._copy_invite()
+	check(session.note.contains("Invite copied"), "The lobby copies an invite without directory lookup")
+	check(guest.online.join_invite(session.invite_code()), "Internet invite contains the playable address and port")
+	check(await wait_for(guest.online.has_partner), "A guest joins the automatic lobby by invite")
+	var game_port: int = session.host_game_port
+	session._router_renew_at = Time.get_ticks_msec()
+	check(await wait_for(func(): return session._router_thread == null and session._router_renew_at > Time.get_ticks_msec()), "The session renews its router lease in the background")
+	check(session.gateway.renewed_port == game_port and session.gateway.lease_seconds > 0, "Router renewal uses the lobby's port and a temporary lease")
+	session.close()
+	check(await wait_for(func(): return session._router_thread == null and session._router_gateway == null), "Closing finishes router cleanup")
+	check(session.gateway.released_port == game_port, "Closing deletes the lobby's UDP mapping")
+	check(await wait_for(func(): return guest.online.mode == guest.online.OFFLINE), "Closing the host disconnects its guest")
 
 func _check_directory(host, guest, port: int, url: String):
 	host.online.directory_url = url

@@ -1,0 +1,26 @@
+# Building Nightwake previews
+
+The full Godot game uses the same source for Windows x86-64, Linux x86-64 (including the Steam Deck desktop build), universal macOS, Web, Android arm64 and the project-only iPhone/iPad preview. This is not a console SDK, an iOS installer, or a store submission.
+
+On Windows, install Python 3.12+, Git, Godot 4.7.2 stable and its matching official export templates. Set `GODOT4` to the full path of the Godot console executable. For Android, configure the Android SDK, JDK and preview signing keystore in Godot's editor settings. To update an existing Android installation without replacing its identity, use the same signing keystore as the earlier build. Do not commit local settings, credentials, keystores or logs.
+
+```powershell
+python tools/package_release.py --check
+python tools/package_release.py --revision HEAD --out .build/release-4.4.0-publish
+# Or just generate a desktop and browser preview:
+python tools/package_release.py --targets windows web
+```
+
+The normal command exports only the named **commit**, including its scenes, scripts, assets and version metadata. Commit your reviewed changes first; uncommitted changes are never part of the build. An explicit `--android-settings FILE` can point at another local Godot 4.7 editor settings file. `--check` validates working-copy preset/version alignment without building. Pick an empty output directory; the tool never deletes previous release assets. Only publish the output files listed in `manifest.json`, plus that manifest (SHA-256, exact byte counts, engine version and commit). Never distribute the temporary source/profile/log directory. Hashes identify a specific run; signed packages need not be bit-identical across computers.
+
+- Windows: embedded game pack; PE architecture check and headless executable startup from outside the source checkout.
+- macOS: archive validation, bundle version and executable slices for Apple silicon and Intel. Ad hoc signing, not notarization.
+- Linux / Deck: executable permission and x86-64 ELF header checks.
+- Web: deploy extracted Web archive to a static HTTP(S) host; opening the HTML as a local file is not supported. Keep the NES controller helper next to the exported HTML. The standard Godot web export does not run the desktop ENet multiplayer transport.
+- Android: preview-signed APK, not a Play Store release. Uses the existing preview app ID.
+- iOS: unsigned Xcode project. Choose a signing team on a Mac. The team and bundle ID must match an existing installation to update it. No iPad install is attempted by this script.
+- Native console/homebrew ports have separate source and toolchains. Updating the full game or exporting a desktop build does **not** update their ROMs, establish physical-hardware support or imply an official platform release.
+
+The checks above are deliberately narrower than device testing. Playtest solo, local shared/split multiplayer, native Wi-Fi host/join and touch/controllers on their actual target devices before calling hardware behavior verified.
+
+For a browser launch smoke test, use Node 22+ and Chromium: `node tools/smoke_web.mjs docs` (or give it an extracted Web artifact directory). Set `CHROME` to your Chromium executable if needed. It starts a loopback-only server and a separate headless profile; this checks startup, not multiplayer or every game mode.

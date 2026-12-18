@@ -135,7 +135,7 @@ func capture():
 	var bullets: Array = []
 	var learned := false
 	for q in game.pilots:
-		ships.append([q.p,q.a,q.get("paint",q.color),q.rig,q.hp,q.get("fittings",[]),q.get("companions",[])])
+		ships.append([q.p,q.a,q.get("paint",q.color),q.rig,q.hp,q.get("fittings",[]).duplicate(true),q.get("companions",[]).duplicate(true)])
 	for enemy in game.swarm:
 		if enemy.p.distance_squared_to(focus)>820.0*820.0: continue
 		if FIELD_NOTES.has(enemy.kind) and not profile.seen.has(enemy.kind):
@@ -150,7 +150,7 @@ func capture():
 	for shot in game.rounds:
 		if rails.size()>=32: break
 		if shot.p.distance_squared_to(focus)<775.0*775.0: rails.append([shot.p,shot.v,shot.color])
-	recent.append({"time":game.age,"center":focus,"ships":ships,"enemies":enemies,"bullets":bullets,"rails":rails})
+	recent.append({"time":game.age,"observer":game.online_pilot,"center":focus,"ships":ships,"enemies":enemies,"bullets":bullets,"rails":rails})
 	while recent.size()>1 and game.age-recent[0].time>RECORD_SECONDS: recent.pop_front()
 	if not session_key.is_empty() and not resumed and game.age>=next_route and route.size()<8000:
 		next_route=game.age+GHOST_STEP

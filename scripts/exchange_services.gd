@@ -1,6 +1,7 @@
 extends RefCounted
 ## Shop actions that use the normal per-pilot Exchange and online dock authority.
 
+const RECOVERY_COST := 4
 const DEPOSIT := 3
 const LOAN := 6
 const PLEDGE := 3
@@ -45,6 +46,23 @@ func update(pilot: int, action: String, item: String):
 	var changed := true
 	match action:
 		"service":
+			if item.begins_with("rescue:"):
+				var target_text := item.trim_prefix("rescue:")
+				if not target_text.is_valid_int(): return
+				var slot := target_text.to_int()
+				if entry.ready or q.hp<=0 or q.wallet<RECOVERY_COST or slot<0 or slot>=game.squad or slot==pilot: return
+				var wing: Dictionary = game.pilots[slot]
+				if wing.hp>0: return
+				q.wallet-=RECOVERY_COST
+				wing.hp=minf(2.0,wing.maxhp)
+				wing.revive=0.0
+				wing.shield=maxf(2.0,wing.shield)
+				wing.p=game.safe_flight_site(q.p,Vector2.from_angle(q.a+PI)*42.0,14.0)
+				game.dock[slot].note="Dock crew recovered your ship"
+				entry.note="Pilot %d recovered / %d scrap spent"%[slot+1,RECOVERY_COST]
+				game.cue("revive")
+				game.show_shop()
+				return
 			if item.begins_with("gift:") and item.substr(5).is_valid_int():
 				var recipient := item.substr(5).to_int()
 				if recipient<0 or gift_choices(pilot,recipient).is_empty(): return
@@ -129,6 +147,14 @@ func draw(pilot: int, x: float, width: float, inactive: bool):
 			rows.append(["Crew stash · %d / %d" % [game.crew_stash,STASH_GOAL],"pledge","",q.wallet<PLEDGE or entry.get("pledged",false)])
 			rows.append(["Gift a shop offer","service","gift" if game.squad==2 else "gift_targets",
 				not range(game.squad).any(func(slot): return not gift_choices(pilot,slot).is_empty())])
+		var recovery_slot := -1
+		if q.hp>0:
+			for slot in game.squad:
+				if game.pilots[slot].hp<=0:
+					recovery_slot=slot
+					break
+		if recovery_slot>=0:
+			rows.append(["Recover P%d / %d scrap"%[recovery_slot+1,RECOVERY_COST],"service","rescue:%d"%recovery_slot,q.wallet<RECOVERY_COST])
 		if entry.has("delivery"):
 			var price: int = game.price_for(entry.delivery,pilot)
 			rows.append(["%d scrap · %s" % [price,entry.delivery],"buy",entry.delivery,q.wallet<price])
@@ -141,7 +167,7 @@ func draw(pilot: int, x: float, width: float, inactive: bool):
 			control.add_theme_font_size_override("font_size",15)
 		var info := "Loans repay 2 scrap per survived wave."
 		if game.squad>1: info+=game.localized(" A crew pledge costs 3 scrap and upgrades every ship when the stash reaches 6.")
-		game.wrapped_caption(info,Vector2(x+17,494 if entry.has("delivery") else 448),width-34,14,game.MUTED)
+		game.wrapped_caption(info,Vector2(x+17,494 if rows.size()>6 else 448),width-34,14,game.MUTED)
 	elif section=="gift_targets":
 		var row := 0
 		for slot in game.squad:

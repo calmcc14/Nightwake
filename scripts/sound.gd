@@ -10,6 +10,23 @@ var music_voices: Array[AudioStreamPlayer] = []
 var effect_voices: Array[AudioStreamPlayer] = []
 var music_cursor = 0
 var effect_cursor = 0
+var music_duck_db := 0.0
+var duck_hold := 0.0
+
+# Give urgent radio cues space over the score. This is a temporary mix offset,
+# not a volume-setting change and does not restart notes or unmute music.
+func set_music_duck(offset_db: float):
+	music_duck_db=clampf(offset_db,-4.0,0.0)
+	for voice in music_voices:
+		if voice.playing:
+			voice.volume_db=float(voice.get_meta("dry_db",voice.volume_db))+music_duck_db
+
+func _process(delta: float):
+	if duck_hold<=0 and music_duck_db==0.0: return
+	var release_time := maxf(0.0,delta-duck_hold)
+	duck_hold=maxf(0.0,duck_hold-delta)
+	if release_time>0.0: set_music_duck(move_toward(music_duck_db,0.0,10.0*release_time))
+
 
 func _ready():
 	var noise=RandomNumberGenerator.new()
@@ -119,6 +136,8 @@ func make_voices(pool: Array[AudioStreamPlayer], count: int):
 
 func stop_music():
 	for player in music_voices: player.stop()
+	duck_hold=0.0
+	music_duck_db=0.0
 
 func stop_effects():
 	for player in effect_voices: player.stop()
@@ -142,7 +161,14 @@ func cue(key, db=-9.0, pitch=1.0):
 	else: effect_cursor=(index+1)%pool.size()
 	player.set_meta("priority",priority)
 	player.stream = tape_clips[key] if is_music and tape_enabled else clips[key]
-	player.volume_db = db
+	if is_music:
+		player.set_meta("dry_db",float(db))
+		player.volume_db = db+music_duck_db
+	else:
+		player.volume_db = db
+		if key in ["alarm","warning","revive","hit"]:
+			duck_hold=.24
+			set_music_duck(-4.0)
 	player.pitch_scale = pitch
 	player.play()
 

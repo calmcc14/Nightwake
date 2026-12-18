@@ -2,14 +2,20 @@ extends RefCounted
 ## Discovers opted-in lobbies on the local IPv4 network.
 
 const PORT = 30742
-const SCAN_MS = 650
+# A second local game can host even while another process owns the first beacon port.
+const BEACON_PORTS := [PORT, PORT + 1, PORT + 2]
+const SCAN_MS := 1100
+const RETRY_MS := 320
 const MAX_RESULTS = 20
 const MAGIC = "Nightwake lobby"
 
 var _listener := PacketPeerUDP.new()
 
 func listen() -> bool:
-	return _listener.bind(PORT,"0.0.0.0") == OK
+	if _listener.is_bound(): return true
+	for beacon_port in BEACON_PORTS:
+		if _listener.bind(beacon_port, "0.0.0.0") == OK: return true
+	return false
 
 func close():
 	_listener.close()
@@ -36,7 +42,9 @@ func poll(protocol: String, pilot_name: String, game_port: int, pilots: int, ava
 			_listener.put_packet(JSON.stringify(result).to_utf8_buffer())
 
 static func is_local_ipv4(address: String) -> bool:
-	var parts := address.trim_prefix("::ffff:").split(".")
+	var ipv4 := address.trim_prefix("::ffff:")
+	if not ipv4.is_valid_ip_address() or ":" in ipv4: return false
+	var parts := ipv4.split(".")
 	if parts.size() != 4:
 		return false
 	var first := parts[0].to_int()
@@ -53,15 +61,20 @@ func search(tree: SceneTree, protocol: String, code := "") -> Dictionary:
 	var request := (MAGIC+"|"+protocol+"|"+nonce).to_utf8_buffer()
 	if not code.is_empty():
 		request.append_array(("|" + code).to_utf8_buffer())
-	for endpoint in ["255.255.255.255","127.0.0.1"]:
-		if socket.set_dest_address(endpoint,PORT)==OK: socket.put_packet(request)
-	var deadline := Time.get_ticks_msec()+SCAN_MS
+	# UDP discovery is lossy. Reuse one nonce for the bounded scan so retries deduplicate.
+	var next_send := Time.get_ticks_msec()
+	var deadline := next_send + SCAN_MS
 	var local_addresses := IP.get_local_addresses()
 	var found := {}
 	while Time.get_ticks_msec()<deadline and found.size()<MAX_RESULTS:
-		for _index in mini(32,socket.get_available_packet_count()):
+		if Time.get_ticks_msec() >= next_send:
+			for endpoint in ["255.255.255.255", "127.0.0.1"]:
+				for beacon_port in BEACON_PORTS:
+					if socket.set_dest_address(endpoint, beacon_port) == OK: socket.put_packet(request)
+			next_send = Time.get_ticks_msec() + RETRY_MS
+		for _index in mini(48,socket.get_available_packet_count()):
 			var packet := socket.get_packet()
-			if packet.size()>384 or socket.get_packet_port()!=PORT: continue
+			if packet.size()>384 or socket.get_packet_port() not in BEACON_PORTS: continue
 			var fields = JSON.parse_string(packet.get_string_from_utf8())
 			if not fields is Array or fields.size() != (6 if code.is_empty() else 8) or fields.slice(0,3)!=[MAGIC,protocol,nonce]: continue
 			var name = fields[3]

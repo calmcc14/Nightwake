@@ -712,7 +712,8 @@ func _draw():
 		draw_circle(p,3,INK)
 	for blade in return_blades:
 		var p := Vector2(blade.p)+offset
-		draw_arc(p,12,age*12,age*12+PI*1.58,14,blade.color,3,true)
+		var spin := 0.0 if reduced_motion else float(age)*12.0
+		draw_arc(p,12,spin,spin+PI*1.58,14,blade.color,3,true)
 		draw_circle(p,3,WHITE)
 	for ping in pilot_pings: draw_pilot_ping(ping.p+offset,ping)
 	for trace in weapon_traces:
@@ -820,7 +821,7 @@ func _draw():
 		draw_navigation(targets)
 		for i in pilots.size():
 			var pilot: Dictionary = pilots[i]
-			draw_offscreen_marker(pilot.p,ROSE if pilot.hp<=0 else pilot.color,"P%d" % (i+1))
+			draw_offscreen_marker(pilot.p,ROSE if pilot.hp<=0 else pilot.color,("SOS P%d" if pilot.hp<=0 else "P%d") % (i+1))
 			if pilot.get("beacon_left",0.0)>0:
 				draw_offscreen_marker(pilot.beacon,RIFT_TINT,"R")
 		for target in targets: draw_offscreen_marker(target.p,target.tint,target.marker)
@@ -869,7 +870,8 @@ func draw_stage():
 		if not visible.has_point(well): continue
 		draw_circle(well,42,Color(RIFT_TINT,.07))
 		ring(well,42,Color(RIFT_TINT,.4),2)
-		draw_arc(well,88,age*.82,age*.82+PI*1.53,32,Color(RIFT_TINT,.34),1.6,true)
+		var orbit_phase := 0.0 if reduced_motion else float(age)*.82
+		draw_arc(well,88,orbit_phase,orbit_phase+PI*1.53,32,Color(RIFT_TINT,.34),1.6,true)
 	for object in stage_sites:
 		var p := StageLayout.position(object,age)
 		var r: float = object.r
@@ -1006,10 +1008,10 @@ func navigation_targets() -> Array[Dictionary]:
 	if active:
 		for objective in contract.get("objects",[]):
 			if objective.used or objective.objective=="cache": continue
-			if objective.objective=="node" and objective.order!=int(contract.progress)+1: continue
+			if objective.objective in ["node","slipgate"] and objective.order!=int(contract.progress)+1: continue
 			if objective.objective=="cargo" and contract.carrier>=0: continue
 			if objective.objective=="drop" and contract.carrier<0: continue
-			var marker := str(objective.order) if objective.objective=="node" else "+"
+			var marker := str(objective.order) if objective.objective in ["node","slipgate"] else "S" if objective.objective=="scanner" else "+"
 			targets.append({"p":objective.p,"tint":ICE,"marker":marker})
 		for enemy in swarm:
 			if enemy.get("bounty",false): targets.append({"p":enemy.p,"tint":GOLD,"marker":"!"})
@@ -1035,15 +1037,33 @@ func navigation_targets() -> Array[Dictionary]:
 			if ore_target.is_empty() or origin.distance_squared_to(pickup.p)<origin.distance_squared_to(ore_target.p):
 				ore_target=pickup
 	if not repair.is_empty(): targets.append({"p":repair.p,"tint":REPAIR_TINT,"marker":"+"})
-	if ore_target.is_empty() and not ore_deposits.is_empty(): ore_target=ore_deposits[0]
+	if ore_target.is_empty():
+		for deposit in ore_deposits:
+			if ore_target.is_empty() or origin.distance_squared_to(deposit.p)<origin.distance_squared_to(ore_target.p):
+				ore_target=deposit
 	if not ore_target.is_empty(): targets.append({"p":ore_target.p,"tint":GOLD,"marker":"◆"})
 	return targets
+
+# A four-by-four sector grid gives wingmates a location they can call out
+# without relying on pilot colors. Clamp arena edges to the final sector.
+func nav_sector(point: Vector2) -> String:
+	var cell := Vector2i((point / ARENA_SIZE * 4.0).floor()).clamp(Vector2i.ZERO, Vector2i(3,3))
+	return "%s%d" % [String.chr(65+cell.x),1+cell.y]
+
+func nav_origin() -> Vector2:
+	if online_pilot>=0 and online_pilot<pilots.size():
+		return pilots[online_pilot].p
+	return crew_center()
 
 func draw_navigation(targets: Array[Dictionary]):
 	var y := 55 if far_side_hud() or (hud_layout==0 and pilots.size()>2) else 17
 	var map_bounds := Rect2(16,combat_screen().position.y+y,126,71)
 	var scale_factor := map_bounds.size / ARENA_SIZE
-	draw_rect(map_bounds,Color(HUD_PANEL,.83))
+	draw_rect(map_bounds,Color(HUD_PANEL,.90))
+	for k in range(1,4):
+		var corner := map_bounds.position+map_bounds.size*float(k)*.25
+		draw_line(Vector2(corner.x,map_bounds.position.y),Vector2(corner.x,map_bounds.end.y),Color(MUTED,.16))
+		draw_line(Vector2(map_bounds.position.x,corner.y),Vector2(map_bounds.end.x,corner.y),Color(MUTED,.16))
 	draw_rect(map_bounds,Color(MUTED,.45),false)
 	draw_rect(Rect2(map_bounds.position+BATTLEFIELD.position*scale_factor,BATTLEFIELD.size*scale_factor),
 		Color(ROSE,.55),false)
@@ -1055,12 +1075,25 @@ func draw_navigation(targets: Array[Dictionary]):
 			draw_circle(map_bounds.position+Vector2(enemy.p).clamp(Vector2.ZERO,ARENA_SIZE)*scale_factor,2,ROSE)
 	for target in targets:
 		var point := map_bounds.position+Vector2(target.p).clamp(Vector2.ZERO,ARENA_SIZE)*scale_factor
-		poly([point+Vector2(0,-3),point+Vector2(3,0),point+Vector2(0,3),point+Vector2(-3,0)],target.tint)
+		if target.tint==REPAIR_TINT:
+			draw_line(point-Vector2(3,0),point+Vector2(3,0),target.tint,2)
+			draw_line(point-Vector2(0,3),point+Vector2(0,3),target.tint,2)
+		elif target.marker=="!":
+			poly([point+Vector2(0,-4),point+Vector2(4,3),point+Vector2(-4,3)],target.tint)
+		else:
+			poly([point+Vector2(0,-3),point+Vector2(3,0),point+Vector2(0,3),point+Vector2(-3,0)],target.tint)
 	for pilot in pilots:
-		var point := map_bounds.position+Vector2(pilot.p)*scale_factor
-		if pilot.hp>0: draw_circle(point,2.6,pilot.color)
-		else: ring(point,3,ROSE,1.3)
-	var stage := localized(run_map)
+		var point := map_bounds.position+Vector2(pilot.p).clamp(Vector2.ZERO,ARENA_SIZE)*scale_factor
+		if pilot.hp>0:
+			var nose := Vector2.from_angle(pilot.a)
+			var tail := point-nose*2.0
+			poly([point+nose*4.5,tail+nose.orthogonal()*2.5,tail-nose.orthogonal()*2.5],pilot.color)
+		else:
+			draw_circle(point,4.6,INK)
+			ring(point,4.4,ROSE,1.3)
+			draw_line(point-Vector2(2,2),point+Vector2(2,2),WHITE,1.4)
+			draw_line(point-Vector2(2,-2),point+Vector2(2,-2),WHITE,1.4)
+	var stage := "%s  /  %s" % [localized(run_map),nav_sector(nav_origin())]
 	var font := ThemeDB.fallback_font
 	var width := maxf(map_bounds.size.x,font.get_string_size(stage,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+16)
 	var origin := Vector2(map_bounds.position.x,map_bounds.end.y+2)
@@ -1120,17 +1153,23 @@ func draw_quiet_dock(location: String, tint: Color):
 		else:
 			draw_circle(point,radius,Color(tint,.47))
 
+func frame_replay_camera(frame: Dictionary):
+	var center: Vector2 = frame.center
+	camera_zoom=.84
+	# Online clips follow their own viewport; local clips frame every wingmate.
+	if frame.get("observer",-1)<0 and frame.ships.size()>1:
+		var bounds := Rect2(Vector2(frame.ships[0][0]),Vector2.ZERO)
+		for ship in frame.ships: bounds=bounds.expand(ship[0])
+		center=bounds.get_center()
+		camera_zoom=minf(.84,minf(980.0/maxf(1.0,bounds.size.x),470.0/maxf(1.0,bounds.size.y)))
+	world_offset=Vector2(576,347)-center*camera_zoom
+
 func draw_replay_frame():
 	draw_rect(Rect2(Vector2.ZERO,SIZE),Color("#0a1224"))
 	var sky := map_backdrop(replay_map)
 	if sky: draw_texture_rect(sky,Rect2(Vector2.ZERO,SIZE),false,Color(.51,.57,.70))
 	if replay_frame.is_empty(): return
-	var center: Vector2 = replay_frame.center
-	camera_zoom=.84
-	if replay_frame.ships.size()==2:
-		var gap: Vector2 = (replay_frame.ships[0][0]-replay_frame.ships[1][0]).abs()
-		camera_zoom=clampf(minf(960.0/maxf(1.0,gap.x),480.0/maxf(1.0,gap.y)),.37,.84)
-	world_offset=Vector2(576,347)-center*camera_zoom
+	frame_replay_camera(replay_frame)
 	draw_world_transform()
 	draw_rect(Rect2(ARENA_MIN,ARENA_MAX-ARENA_MIN),Color(ICE,.33),false,2)
 	for bullet in replay_frame.bullets:
@@ -1228,6 +1267,8 @@ func draw_contract_objects(offset: Vector2):
 		var dim := Color(ICE,.30)
 		if objective.used: continue
 		match objective.objective:
+			"slipgate", "scanner":
+				FlightContracts.draw_dispatch_marker(self,objective,offset)
 			"tug":
 				draw_dashed_line(p,objective.destination+offset,dim,2,15)
 				hull(p,p.angle_to_point(objective.destination+offset),REPAIR_TINT,.82,.9,"Anvil")
@@ -1296,15 +1337,21 @@ func draw_hangar_backdrop():
 		draw_line(Vector2(56,574),Vector2(486,574),METER_TRACK)
 
 func draw_revive_marker(p,q,pilot):
+	# The marked perimeter is the actual range for a wingmate to revive you.
+	var rescue_radius := 58.0
+	for k in 8:
+		draw_arc(p,rescue_radius,k*TAU/8.0-.18,k*TAU/8.0+.18,8,Color(REPAIR_TINT,.77),1.7,true)
 	draw_circle(p,21,Color(.04,.07,.13,.88))
 	ring(p,22,Color(q.color,.45),2)
 	if q.revive>0:
 		draw_arc(p,22,-PI/2,-PI/2+TAU*clampf(q.revive/2,0,1),40,q.color,3,true)
 	label_at(p+Vector2(-8,4),"P%d"%(pilot+1),11,q.color)
-	var status="REVIVING" if q.revive>0 else "PILOT DOWN"
+	var status: String = localized("PILOT DOWN")
+	if q.revive>0:
+		status="%s %d%%" % [localized("REVIVING"),mini(99,floori(q.revive*50.0))]
 	var badge=p+Vector2(-49,27)
 	draw_rect(Rect2(badge,Vector2(98,21)),HUD_PANEL)
-	draw_string(ThemeDB.fallback_font,badge+Vector2(0,15),localized(status),HORIZONTAL_ALIGNMENT_CENTER,98,10 if polish_nightmare else 11,WHITE)
+	draw_string(ThemeDB.fallback_font,badge+Vector2(0,15),status,HORIZONTAL_ALIGNMENT_CENTER,98,10 if polish_nightmare else 11,WHITE)
 
 func draw_meter(bounds: Rect2, fraction: float, tint: Color):
 	draw_rect(bounds,METER_TRACK)

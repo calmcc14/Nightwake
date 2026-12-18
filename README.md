@@ -1,5 +1,16 @@
 # Nightwake
 
+## What's new in 4.4.0
+
+- Alternate wave contracts: select **Slipstream Circuit** or **Deep Survey** at eligible docks for a different objective and an opportunity to earn a module reroll.
+- Co-op pilots who survive to the dock can recover a downed wingmate through Services.
+- Tactical radar, clearer mission cues, and improved replay framing.
+- Stronger checkpoint recovery; Test Range no longer clears campaign progress.
+- Improved Wi-Fi lobby discovery and direct-address fallback (4.4.0 peers required).
+- Local Versus returns: a split-screen score race with adaptive enemy pressure and rematches.
+
+The full game uses the same source for Windows, macOS, Linux, Web, Android, and the iOS Xcode preview. See [platform build and testing instructions](docs/PLATFORM-BUILDS.md). Retro console releases use separate source and toolchains.
+
 ## Run Nightwake
 
 Play in your browser for solo or local co-op. [Open Nightwake](https://calmcc14.github.io/Nightwake/)
@@ -22,8 +33,14 @@ Extract the source archive. In the Godot 4 Project Manager, choose **Import** an
 
 Use the same Nightwake version on every device. On macOS, allow local network access when prompted.
 
-1. On each computer, open **Wi-Fi & online co-op** and select the **Wi-Fi** tab.
-2. One player selects **Host Wi-Fi game**. Other players select **Find Wi-Fi games**, choose the host's lobby, and select **Join selected game**. Guests can also use **Join by invite** with a code from the host.
+### Players on different networks
+
+1. The host opens **Wi-Fi & online co-op**, selects **Host internet game**, and sends the code from **Copy invite code**.
+2. Friends open **Wi-Fi & online co-op**, copy the code from the host's message, and select **Paste and join** on the **Invite** tab. They can also enter it under **Invite code** and select **Join by invite**.
 3. Guests select **Ready for launch**, then the host launches the flight.
 
-To host over the internet, open **Public servers**, enter a reachable public address, and choose **Host private** or **Host public**. Allow inbound UDP on the game port, `30741` by default, in your firewall and router. Guests can use an invite or join a public lobby from **By address**.
+Automatic hosting needs a router that supports temporary UPnP port forwarding and has a public IPv4 address. If setup fails and you have a reachable public IP or hostname, use **Manual hosting**, enter the address and UDP port, and choose **Host private** or **Host public**. Allow inbound UDP on that port, `30741` by default, in your firewall and router. Guests can use an invite or join a public lobby from **By address**.
+
+### Players on the same network
+
+One player selects **Host Wi-Fi game**. Guests can use the host's invite or open the **Wi-Fi** tab, select **Find Wi-Fi games**, and join the host's lobby.

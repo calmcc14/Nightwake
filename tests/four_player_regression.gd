@@ -155,8 +155,13 @@ func _run_checks():
 func check_wifi(host, guest, observer, dir_url: String, custom_port: int):
 	var occupied := ENetMultiplayerPeer.new()
 	check(occupied.create_server(host.online.PORT, 1) == OK, "The default port can be occupied for the Wi-Fi test")
-	check(host.online_menu.connect_tab == "wifi", "Wi-Fi is the default co-op tab")
-	host.buttons[0].pressed.emit()
+	check(host.online_menu.connect_tab == "invite", "Invite entry is the default co-op tab")
+	var wifi_buttons: Array = host.buttons.filter(func(button): return button.text == "Host Wi-Fi game")
+	check(wifi_buttons.size() == 1, "Wi-Fi hosting is available on the first co-op screen")
+	if wifi_buttons.is_empty():
+		occupied.close()
+		return
+	wifi_buttons[0].pressed.emit()
 	occupied.close()
 	check(host.online.wifi_lobby and host.online.lan_available, "The Wi-Fi host button opens a discoverable lobby")
 	check(host.online.port == custom_port and host.online.host_game_port != custom_port, "Wi-Fi hosting preserves the manual port setting")
@@ -167,7 +172,8 @@ func check_wifi(host, guest, observer, dir_url: String, custom_port: int):
 		observer.online_menu.directory_url = ""
 	var guest_directory_url: String = guest.online_menu.directory_url
 	guest.online_menu.directory_url = "http://127.0.0.1:1"
-	guest.online_menu._search(false, true)
+	guest.online_menu._open_tab("wifi")
+	check(guest.online.is_searching(), "Opening the Wi-Fi tab automatically scans once")
 	check(await wait_for(func(): return not guest.online.is_searching()), "Wi-Fi discovery completes with a directory URL configured")
 	var rooms: Array = guest.online.wifi_rooms
 	var advertised_port: int = host.online.host_game_port

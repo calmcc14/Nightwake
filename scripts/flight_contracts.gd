@@ -5,18 +5,25 @@ const SCHEDULE := [
 	"ore","crystals","relay","chain","tug","lock","clean","jettison","signal","bounty",
 	"evac","antenna","double","last_call","tug","lock","evac","signal","bounty"
 ]
+# Optional replacement contracts; the ordinary campaign order is unchanged.
+const DISPATCH_WAVES := [2, 5, 8, 11, 15, 17, 19]
+const DISPATCH := ["", "circuit", "survey"]
+const SCAN_SECONDS := 1.25
 const TITLES := {
+	"circuit":"Slipstream Circuit", "survey":"Deep Survey",
 	"tug":"Tug Escort","lock":"Pick the Lock","clean":"Clean Flight",
 	"jettison":"Jettison Job","signal":"Signal Hunt","bounty":"Bounty Mark",
 	"evac":"Evac Window","antenna":"Keep It Intact","last_call":"Last Call","split_relays":"Split Relays"
 }
 const DETAILS := {
+	"circuit":"Fly through the numbered gates in order", "survey":"Hold in each scan field until it fills",
 	"tug":"Escort the salvage tug","lock":"Hit relay nodes in order","clean":"Finish without hull damage",
 	"jettison":"Deliver the volatile cargo","signal":"Follow the radio tone","bounty":"Finish the mark with %s",
 	"evac":"Recover drifting escape pods","antenna":"Keep the antenna intact",
 	"last_call":"Survive 10 extra seconds","split_relays":"Charge both relays together"
 }
 const GOALS := {
+	"circuit":4, "survey":3,
 	"tug":1,"lock":3,"clean":1,"jettison":1,"signal":1,"bounty":1,
 	"evac":3,"antenna":1,"last_call":1,"split_relays":4.0
 }
@@ -30,6 +37,18 @@ func configure(kind: String, center: Vector2):
 	var objective: Dictionary = game.contract
 	objective.objects=[]
 	match kind:
+		"circuit", "survey":
+			var n := 4 if kind=="circuit" else 3
+			# Anchor the whole constellation inside the arena even with a pilot at its edge.
+			var bounds: Rect2 = game.BATTLEFIELD.grow(-245)
+			var anchor := center.clamp(bounds.position,bounds.end)
+			var orientation: float = game.rng.randf_range(0.0,TAU)
+			for i in n:
+				var site := nearby(anchor,Vector2.from_angle(orientation+TAU*i/n)*167.0)
+				var marker := object_at("slipgate" if kind=="circuit" else "scanner",site,38 if kind=="circuit" else 58)
+				marker.order=i+1
+				marker.charge=0.0
+				objective.objects.append(marker)
 		"tug":
 			var route := path(center,195.0)
 			var tug := object_at("tug",route[0],18.0,8.0)
@@ -94,6 +113,23 @@ func tick(dt: float):
 	var objective: Dictionary = game.contract
 	if objective.is_empty() or objective.get("failed",false) or objective.progress>=objective.goal: return
 	match objective.kind:
+		"circuit":
+			var gate: Dictionary = objective.objects[int(objective.progress)]
+			if game.pilots.any(func(pilot): return pilot.hp>0 and inside(pilot,gate)):
+				gate.used=true
+				game.update_contract("circuit",1)
+				game.cue("gem",-17,.84+.13*gate.order)
+		"survey":
+			for site in objective.objects:
+				if site.used: continue
+				# Stored locally per site: leaving retains partial scans, piling pilots onto
+				# a single site doesn't speed it up, but wings can split up to survey.
+				if game.pilots.any(func(pilot): return pilot.hp>0 and inside(pilot,site)):
+					site.charge=minf(SCAN_SECONDS,site.charge+dt)
+					if site.charge>=SCAN_SECONDS:
+						site.used=true
+						game.update_contract("survey",1)
+						game.cue("gem",-17,1.02+.15*objective.progress)
 		"tug":
 			var tug: Dictionary = objective.objects[0]
 			tug.p=tug.p.move_toward(tug.destination,31.0*dt)
@@ -176,3 +212,28 @@ func hit(target: Dictionary, power: float):
 				target.used=true
 				objective.failed=true
 				game.cue("warning",-15)
+
+static func draw_dispatch_marker(view, site: Dictionary, offset: Vector2):
+	var p: Vector2 = site.p+offset
+	var r: float = site.r
+	var scan: bool = site.objective=="scanner"
+	var active: bool = scan or site.order==int(view.contract.progress)+1
+	var tint: Color = view.ICE if scan else view.GOLD
+	if not active: tint=Color(tint,.43)
+	view.draw_circle(p,r,Color(tint,.11 if active else .04))
+	for i in 4:
+		var a: float = i*PI/2.0+PI*.25
+		view.draw_arc(p,r,a-.38,a+.38,12,tint,3 if active else 1.5,true)
+	if scan:
+		view.draw_line(p-Vector2(8,0),p+Vector2(8,0),tint,2)
+		view.draw_line(p-Vector2(0,8),p+Vector2(0,8),tint,2)
+		if site.charge>0:
+			view.draw_arc(p,r-6,-PI*.5,-PI*.5+TAU*site.charge/SCAN_SECONDS,42,tint,3,true)
+		view.label_at(p+Vector2(-15,25),"SCAN",11,tint)
+	else:
+		view.draw_string(ThemeDB.fallback_font,p+Vector2(-16,7),str(site.order),HORIZONTAL_ALIGNMENT_CENTER,32,20,tint)
+		if active and site.order<view.contract.goal:
+			var direction: Vector2 = Vector2(site.p).direction_to(view.contract.objects[site.order].p)
+			var tip := p+direction*(r+10.0)
+			view.draw_line(tip-direction.rotated(.55)*11,tip,tint,2)
+			view.draw_line(tip-direction.rotated(-.55)*11,tip,tint,2)

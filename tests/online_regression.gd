@@ -19,12 +19,16 @@ func wait_for(condition: Callable, seconds := 3.0) -> bool:
 		await process_frame
 	return condition.call()
 
-func make_deck(name: String):
+func make_deck(name: String, online_session: Node = null):
 	var branch = Node.new()
 	branch.name = name
 	root.add_child(branch)
 	set_multiplayer(SceneMultiplayer.new(), branch.get_path())
 	var deck = Deck.instantiate()
+	if online_session != null:
+		deck.online.directory.free()
+		deck.online.free()
+		deck.online = online_session
 	deck.polish_nightmare = name == "Guest"
 	deck.settings_path = "user://online-test-%d-%s-flight.cfg" % [OS.get_process_id(), name]
 	deck.online.profile_path = "user://online-test-%d-%s-profile.cfg" % [OS.get_process_id(), name]
@@ -58,6 +62,7 @@ func _run_checks():
 		return
 	var invite: String = host.online.invite_code()
 	check(invite.length() == 47, "An IPv4 invite with a custom port is 47 characters")
+	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW15-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with unsupported Dispatch objectives")
 	var custom_port: int = host.online.host_game_port
 	host.online.host_game_port = host.online.PORT
 	var default_invite: String = host.online.invite_code()

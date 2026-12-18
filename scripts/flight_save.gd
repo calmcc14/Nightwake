@@ -48,20 +48,61 @@ static func write(game, phase: String) -> bool:
 	var temp = path + ".tmp"
 	var file = FileAccess.open(temp, FileAccess.WRITE)
 	if file == null: return false
-	file.store_var(data)
+	# Keep the v3 payload readable by older builds. The trailer detects incomplete
+	# writes and bit flips before we decode or offer a checkpoint in the hangar.
+	data["integrity_sha256"] = true
+	var payload := var_to_bytes(data)
+	file.store_32(payload.size())
+	file.store_buffer(payload)
+	file.store_buffer(digest(payload))
 	file.flush()
 	var error = file.get_error()
 	file.close()
+	var previous := {}
+	var online: bool = not game.run_crew.is_empty()
+	if error == OK and FileAccess.file_exists(path):
+		previous = _read_one(path, online)
+	# Never let a corrupt primary displace the last usable backup. Keep a
+	# previous checkpoint only from this crew and flight; a confirmed fresh
+	# launch (age zero) intentionally retires the preceding expedition.
+	var fresh: bool = game.age == 0 or (not previous.is_empty() and (
+		previous.get("run_seed", 0) != game.run_seed or previous.crew != game.run_crew))
+	if error == OK and not previous.is_empty() and not fresh:
+		error = DirAccess.rename_absolute(path, path + ".bak")
 	if error == OK:
 		error = DirAccess.rename_absolute(temp, path)
 	if error != OK:
 		DirAccess.remove_absolute(temp)
+	elif fresh and FileAccess.file_exists(path + ".bak"):
+		DirAccess.remove_absolute(path + ".bak")
 	return error == OK
 
+static func digest(payload: PackedByteArray) -> PackedByteArray:
+	var hasher := HashingContext.new()
+	hasher.start(HashingContext.HASH_SHA256)
+	hasher.update(payload)
+	return hasher.finish()
+
 static func read(settings_path: String, online: bool) -> Dictionary:
-	var file = FileAccess.open(path_for(settings_path, online), FileAccess.READ)
+	var path := path_for(settings_path, online)
+	var saved := _read_one(path, online)
+	if saved.is_empty():
+		saved = _read_one(path + ".bak", online)
+	return saved
+
+static func _read_one(path: String, online: bool) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return {}
-	var data = file.get_var()
+	var length := file.get_length()
+	if length < 8 or length > 64 * 1024 * 1024: return {}
+	var size := file.get_32()
+	var trailer := length - size - 4
+	if size < 4 or trailer not in [0, 32]: return {}
+	var payload := file.get_buffer(size)
+	if payload.size() != size: return {}
+	if trailer == 32 and file.get_buffer(32) != digest(payload): return {}
+	var data = bytes_to_var(payload)
+	if data is Dictionary and data.get("integrity_sha256",false) and trailer != 32: return {}
 	if not data is Dictionary or data.get("version") not in [1, 2, VERSION]: return {}
 	if data.get("phase") not in ["flight", "upgrade", "shop"]: return {}
 	if data.version<3:
@@ -77,6 +118,24 @@ static func read(settings_path: String, online: bool) -> Dictionary:
 	if not data.has_all(FIELDS) or not data.has_all(["rng_seed", "rng_state", "rounds", "missiles"]): return {}
 	if not data.pilots is Array or data.pilots.size() != data.squad: return {}
 	if not data.dock is Array or (data.phase != "flight" and data.dock.size() != data.squad): return {}
+	if not data.rng_state is int or not data.rng_seed is int: return {}
+	if not data.run_danger is int or data.run_danger < 0 or data.run_danger > 6: return {}
+	if not data.get("run_mode","Standard") in preload("res://scripts/flight_modes.gd").FORMATS: return {}
+	for field in ["rounds","missiles","swarm","salvage","threats","dust","weapon_traces","environment_warnings","ore_deposits","rift_mines","return_blades"]:
+		if not data.get(field, []) is Array: return {}
+	for pilot in data.pilots:
+		if not pilot is Dictionary or not pilot.get("cargo") is Dictionary or not pilot.get("modules") is Dictionary: return {}
+		if not pilot.get("p") is Vector2 or not pilot.has_all(["hp","maxhp","rig","hardpoint"]): return {}
+	for slot in data.dock:
+		if not slot is Dictionary or not slot.get("stock") is Array or not slot.get("choices") is Array: return {}
+	var targets: int = data.swarm.size() + data.get("ore_deposits",[]).size()
+	for shot in data.rounds:
+		if not shot is Dictionary or not shot.get("hit") is Array: return {}
+		for idx in shot.hit:
+			if not idx is int or idx < 0 or idx >= targets: return {}
+	for missile in data.missiles:
+		if not missile is Dictionary or not missile.get("target") is int: return {}
+		if missile.target < -1 or missile.target >= targets: return {}
 	return data
 
 static func restore(game, data: Dictionary):
@@ -128,8 +187,9 @@ static func restore(game, data: Dictionary):
 
 static func remove(settings_path: String, online: bool):
 	var path = path_for(settings_path, online)
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(path)
+	for candidate in [path, path + ".bak", path + ".tmp"]:
+		if FileAccess.file_exists(candidate):
+			DirAccess.remove_absolute(candidate)
 
 static func target_index(targets: Array, target) -> int:
 	for i in targets.size():

@@ -8,6 +8,7 @@ const OnlineSession = preload("res://scripts/online_session.gd")
 const OnlineMenu = preload("res://scripts/online_menu.gd")
 const FlightNetwork = preload("res://scripts/flight_network.gd")
 const FlightSave = preload("res://scripts/flight_save.gd")
+const ScoreRace = preload("res://scripts/score_race.gd")
 const ExchangeServices = preload("res://scripts/exchange_services.gd")
 const PilotArchive = preload("res://scripts/pilot_archive.gd")
 const DOCK_OFFER_LIMIT = 4
@@ -346,6 +347,11 @@ func start_contract(number: int):
 	if run_mode=="Bounty Board": kind=FlightModes.BOUNTIES[run_bounty][5]
 	if run_mode=="Route Map" and number>1: kind="relay" if queued_route==0 else "ore"
 	var alternate_reward := ""
+	if dispatch_available(number) and not dock.is_empty() and dock[0].get("dispatch_round",-1)==number:
+		var picked: String = dock[0].get("dispatch","")
+		if picked in ["circuit","survey"]:
+			kind=picked
+			alternate_reward="reroll"
 	if kind=="double":
 		kind="evac" if contract_pick=="evac" else "tug"
 		if kind=="evac": alternate_reward="reroll"
@@ -416,12 +422,20 @@ func switch_route():
 	cue("select",-15)
 	show_shop()
 
+func dispatch_available(number: int) -> bool:
+	return run_mode=="Standard" and number in FlightContracts.DISPATCH_WAVES and number<=survival_waves()
+
 func dock_contract_choice():
 	if state!="shop" or dock[0].ready: return
 	match planned_round():
 		13: contract_pick="evac" if contract_pick!="evac" else "tug"
 		14: last_call=not last_call
-		_: return
+		_:
+			if not dispatch_available(planned_round()): return
+			var current: int = FlightContracts.DISPATCH.find(dock[0].get("dispatch",""))
+			dock[0].dispatch=FlightContracts.DISPATCH[(current+1)%FlightContracts.DISPATCH.size()]
+			dock[0].dispatch_round=planned_round()
+			dock[0].note="Standard contract / Scrap reward" if dock[0].dispatch=="" else "%s / Earn a module reroll"%FlightContracts.TITLES[dock[0].dispatch]
 	cue("select",-15)
 	show_shop()
 
@@ -681,15 +695,26 @@ func hangar():
 		button("Wi-Fi & online co-op",Vector2(56,y+96),430,open_online)
 	button("Flight controls",Vector2(56,y+144),430,guide)
 	button("Settings",Vector2(56,y+192),430,options)
-	var quick_flight: Button = button("Quick Flight",Vector2(775,503),315,func():
+	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
 		crew_screen(1))
 	quick_flight.tooltip_text=localized("Eight 22-second waves, then the Warden.")
+	button("Local Versus",Vector2(775,503),315,launch_versus,true)
 	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
 	button("Pilot archive",Vector2(775,593),315,archive.show)
 	setup_spatial_menu()
 	var best_label=caption("PERSONAL BEST",Vector2(56,594),13,MUTED)
 	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,590) if polish_nightmare else Vector2(179,590),19,ICE)
+
+func launch_versus():
+	state="versus"
+	clear_ui()
+	var race = ScoreRace.new()
+	race.name="ScoreRace"
+	race.preferred_pad=menu_pad_device
+	race.return_requested.connect(hangar)
+	race.cue_requested.connect(cue)
+	ui.add_child(race)
 
 func open_online():
 	online_refresh_loadout(false)
@@ -1643,7 +1668,7 @@ func _notification(what):
 		save_flight()
 
 func _input(event):
-	if is_queued_for_deletion(): return
+	if is_queued_for_deletion() or state=="versus": return
 	if state=="flight" and mobile_flight_buttons and event is InputEventScreenTouch:
 		if handle_mobile_flight_button(event):
 			get_viewport().set_input_as_handled()
@@ -4113,7 +4138,7 @@ func draw_dock():
 		card.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		card.add_theme_stylebox_override("panel",box(INK,tint.darkened(.6)))
 		menu_parent.add_child(card)
-		var contract_action: bool = shopping and i==0 and planned_round() in [13,14] and run_mode!="Route Map"
+		var contract_action: bool = shopping and i==0 and (planned_round() in [13,14] or dispatch_available(next_round)) and run_mode!="Route Map"
 		var route_action: bool = shopping and i==0 and run_mode=="Route Map" and next_round>1
 		var cash_action: bool = shopping and i==0 and endless_started
 		var pilot_name="%s  /  %s"%[pilot_display_name(i),localized(q.rig)]
@@ -4126,10 +4151,12 @@ func draw_dock():
 		if contract_action:
 			var offer_text := "Contract: Rescue pods" if contract_pick=="evac" else "Contract: Escort tug"
 			if planned_round()==14: offer_text="Last Call accepted" if last_call else "Last Call available"
+			if dispatch_available(next_round): offer_text=FlightContracts.TITLES.get(entry.get("dispatch",""),"Dispatch: Standard")
 			var choice := dock_button(offer_text,Vector2(x+width-214,163),198,"contract",i)
 			choice.disabled=inactive
 			choice.add_theme_font_size_override("font_size",14)
 			choice.tooltip_text="Toggle the next flight contract. The tug pays scrap and the pods earn a module reroll." if planned_round()==13 else "Agree to 10 more seconds next wave to earn a rare Exchange offer."
+			if dispatch_available(next_round): choice.tooltip_text="Cycle the next contract: standard scrap, numbered flight gates, or scanner fields. Extra routes award a module reroll to each pilot."
 		if route_action:
 			var route_label := localized("Change route")
 			var change_route := dock_button(route_label,Vector2(x+width-214,163),198,"route",i)
@@ -4223,7 +4250,7 @@ func draw_dock():
 			elif q.wallet<entry.cost: roll.tooltip_text=localized("Need %d more scrap")%(int(entry.cost)-int(q.wallet))
 			var patch=dock_button(localized("Patch · %d scrap")%DOCK_REPAIR_COST,Vector2(x+24+footer_width,527),footer_width,"repair",i)
 			patch.disabled=inactive or not can_patch_hull(i)
-			if q.hp<=0: patch.tooltip_text=localized("A wingmate can revive this pilot in flight.")
+			if q.hp<=0: patch.tooltip_text=localized("A wingmate can recover you under Services or revive you in flight.")
 			elif q.hp>=q.maxhp: patch.tooltip_text=localized("Hull already full.")
 			elif q.wallet<DOCK_REPAIR_COST: patch.tooltip_text=localized("Need %d more scrap")%(DOCK_REPAIR_COST-int(q.wallet))
 			else:
@@ -4629,7 +4656,7 @@ func switch_manifest():
 func finish(won,pilot_index=0):
 	if result_recorded: return
 	result_recorded=true
-	if online.mode!=online.GUEST:
+	if online.mode!=online.GUEST and run_mode!="Test Range":
 		FlightSave.remove(settings_path,not run_crew.is_empty())
 	var unlocked_before=unlocked_danger
 	var nightmare_before=danger_unlocked(6)

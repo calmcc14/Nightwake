@@ -1155,7 +1155,14 @@ func check_dock_offers(game):
 		var patch_button=offers[9]
 		var ready_button=offers[10]
 		check(fourth_offer.position.y+fourth_offer.size.y<reroll_button.position.y and reroll_button.position.x+reroll_button.size.x<patch_button.position.x and patch_button.position.x+patch_button.size.x<ready_button.position.x, "All three footer buttons fit beneath the final offer")
-	var item=game.dock[0].stock[0]
+	# This fixture covers a locked cargo purchase. Pets are also legitimate
+	# first offers, but equip into pet_owned instead of cargo.
+	var item="Ballast plate"
+	var stock: Array=game.dock[0].stock
+	stock.erase(item)
+	if stock.size()>=game.DOCK_OFFER_LIMIT: stock.pop_back()
+	stock.push_front(item)
+	game.show_shop()
 	var wallet=lead.wallet
 	check(game.pilot_menu_buttons[0][0].disabled and not game.pilot_menu_buttons[0][1].disabled, "An unaffordable offer still has an active Lock button")
 	game.confirm_pilot_row(0)
@@ -1179,6 +1186,8 @@ func check_dock_offers(game):
 	game.flight_network.dock_action("leave","",1)
 	game.suspend_flight()
 	game.buttons[0].pressed.emit()
+	# Isolate base wave income from any independent contract bonuses.
+	game.contract={}
 	game.age=game.next_dock-.01
 	game.advance(.016)
 	check(game.state=="shop" and game.dock[0].stock.count(item)==1, "The next dock restocks a reserved item after resuming a saved flight")

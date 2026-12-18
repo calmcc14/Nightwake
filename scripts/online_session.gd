@@ -16,11 +16,15 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-const PROTOCOL = "NW15"
+# Dispatch routes introduce new objective kinds and synced presentation data.
+const PROTOCOL = "NW16"
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const SHORT_INVITE_LENGTH = 6
+const ROUTER_LEASE_SECONDS := 900
+const ROUTER_REFRESH_MS := 300000
+const ROUTER_SETUP_FAILED := "Could not open an internet port. Try Manual hosting."
 const INVITE_HOST_BYTES = 8
 const INVITE_KEY_BYTES = 16
 const INVITE_IPV4 = 1
@@ -95,6 +99,12 @@ var _invite_url = ""
 var _invite_listing: Dictionary = {}
 var _invite_renew_at = 0
 var _invite_directory_ready = false
+var _router_thread: Thread
+var _router_transport: ENetMultiplayerPeer
+var _router_gateway: RefCounted
+var _router_port := 0
+var _router_renew_at := 0
+var _router_cancelled := false
 
 func _ready():
 	if OS.has_feature("web"):
@@ -132,9 +142,18 @@ func _ready():
 func _exit_tree():
 	if _peer != null:
 		_peer.close()
+	if _router_transport != null:
+		_router_transport.close()
+	if _router_thread != null:
+		var result = _router_thread.wait_to_finish()
+		if _router_transport != null:
+			_router_gateway = result.get("gateway")
+	if _router_gateway != null:
+		_router_gateway.delete_port_mapping(_router_port, "UDP")
 
 func _process(_dt):
 	var now := Time.get_ticks_msec()
+	_poll_router(now)
 	if _deadline != 0 and now >= _deadline:
 		_join_failed("Connection timed out. Check the address and the host's UDP port.")
 	for id in _pending.keys():
@@ -185,7 +204,7 @@ func is_friend(id := 0) -> bool:
 	return pilot.get("authenticated", false) and friends.has(pilot.profile)
 
 func share_short_invite() -> String:
-	if mode != HOST:
+	if mode != HOST or is_automatic_host():
 		return ""
 	if not _short_invite.is_empty():
 		return _short_invite if _invite_url.is_empty() or _invite_directory_ready else ""
@@ -331,6 +350,95 @@ func host_wifi() -> bool:
 	_open_host(transport, local_address(), game_port, false, true)
 	return true
 
+func host_internet() -> bool:
+	if mode != OFFLINE or _matching:
+		return false
+	if _router_thread != null or _router_gateway != null:
+		_set_note("Finishing the previous router setup. Try again in a moment.")
+		return false
+	var transport := ENetMultiplayerPeer.new()
+	if transport.create_server(0, MAX_PILOTS - 1) != OK:
+		_set_note(ROUTER_SETUP_FAILED)
+		return false
+	_router_port = transport.host.get_local_port()
+	_router_thread = Thread.new()
+	if _router_thread.start(_discover_router.bind(_router_port)) != OK:
+		_router_thread = null
+		transport.close()
+		_set_note(ROUTER_SETUP_FAILED)
+		return false
+	_router_transport = transport
+	_router_cancelled = false
+	_matching = true
+	_set_note("Opening a temporary internet port…")
+	return true
+
+func is_automatic_host() -> bool:
+	return mode == HOST and _router_renew_at != 0
+
+func _discover_router(game_port: int) -> Dictionary:
+	# Some export templates omit UPnP. Keep the other connection options available there.
+	if not ClassDB.can_instantiate("UPNP"):
+		return {}
+	var router = ClassDB.instantiate("UPNP")
+	if router.discover() != OK:
+		return {}
+	var gateway = router.get_gateway()
+	if gateway == null:
+		return {}
+	var endpoint: String = gateway.query_external_address()
+	if not _is_public_ipv4(endpoint) or _renew_router_port(gateway, game_port) != OK:
+		return {}
+	return {"gateway": gateway, "endpoint": endpoint}
+
+static func _is_public_ipv4(endpoint: String) -> bool:
+	if not endpoint.is_valid_ip_address() or endpoint.contains(":") or LanDiscovery.is_local_ipv4(endpoint):
+		return false
+	var octets := endpoint.split(".")
+	var first := octets[0].to_int()
+	var second := octets[1].to_int()
+	return first > 0 and first < 224 and not (first == 100 and second >= 64 and second <= 127)
+
+static func _renew_router_port(gateway: RefCounted, game_port: int) -> int:
+	return gateway.add_port_mapping(game_port, game_port, "Nightwake co-op", "UDP", ROUTER_LEASE_SECONDS)
+
+func _poll_router(now: int):
+	if _router_thread != null:
+		if _router_thread.is_alive():
+			return
+		var result = _router_thread.wait_to_finish()
+		_router_thread = null
+		if _router_transport != null:
+			var transport := _router_transport
+			_router_transport = null
+			_router_gateway = result.get("gateway")
+			if _router_cancelled:
+				transport.close()
+			elif _router_gateway == null:
+				transport.close()
+				_matching = false
+				_set_note(ROUTER_SETUP_FAILED)
+			else:
+				_matching = false
+				_router_renew_at = now + ROUTER_REFRESH_MS
+				_open_host(transport, result.endpoint, _router_port, false, false)
+		elif is_automatic_host() and result != OK:
+			_set_note("Could not renew the internet port. New connections may fail.")
+	if _router_gateway == null:
+		return
+	if _router_renew_at == 0:
+		_router_thread = Thread.new()
+		if _router_thread.start(_router_gateway.delete_port_mapping.bind(_router_port, "UDP")) == OK:
+			_router_gateway = null
+		else:
+			_router_thread = null
+	elif now >= _router_renew_at:
+		_router_thread = Thread.new()
+		_router_renew_at = now + ROUTER_REFRESH_MS
+		if _router_thread.start(_renew_router_port.bind(_router_gateway, _router_port)) != OK:
+			_router_thread = null
+			_set_note("Could not renew the internet port. New connections may fail.")
+
 func _open_host(transport: ENetMultiplayerPeer, endpoint: String, game_port: int, listed: bool, wifi: bool):
 	_peer = transport
 	host_endpoint = endpoint
@@ -344,7 +452,7 @@ func _open_host(transport: ENetMultiplayerPeer, endpoint: String, game_port: int
 	note = _localized("Lobby open. Copy the invite and share it with your wingmate.")
 	if wifi:
 		note = _localized("Ask your wingmates to choose Find Wi-Fi games.") if lan_available else _localized("Wi-Fi discovery is unavailable. Share an invite code to connect.")
-	else:
+	elif not is_automatic_host():
 		save_profile(pilot_name, endpoint, game_port)
 	if multiplayer is SceneMultiplayer:
 		multiplayer.server_relay = false
@@ -355,17 +463,19 @@ func join_invite(code: String) -> bool:
 	var value := code.strip_edges()
 	if mode != OFFLINE or _matching:
 		return false
+	if value.length() > MAX_INVITE_LENGTH:
+		_set_note("Paste the full invite code from your wingmate's lobby.")
+		return false
 	if _is_short_invite(value.to_upper()):
 		_resolve_short_invite(value.to_upper())
 		return true
 	var legacy := value.contains("|")
 	var parts := value.split("|" if legacy else "-", true, 5 if legacy else 1)
 	var invite := {}
-	if value.length() <= MAX_INVITE_LENGTH:
-		if legacy and parts.size() == 5 and _is_key(parts[3]) and _is_key(parts[4]) and parts[2].is_valid_int():
-			invite = {"address": parts[1], "port": parts[2].to_int(), "host": parts[3], "key": parts[4]}
-		elif not legacy and parts.size() == 2:
-			invite = _decode_invite(parts[1])
+	if legacy and parts.size() == 5 and _is_key(parts[3]) and _is_key(parts[4]) and parts[2].is_valid_int():
+		invite = {"address": parts[1], "port": parts[2].to_int(), "host": parts[3], "key": parts[4]}
+	elif not legacy and parts.size() == 2:
+		invite = _decode_invite(parts[1])
 	if invite.is_empty():
 		_set_note("Paste the full invite code from your wingmate's lobby.")
 		return false
@@ -440,7 +550,7 @@ func find_public(random := false, wifi := false):
 		return
 	var rooms: Array = response.rooms
 	if rooms.is_empty():
-		_set_note("No Wi-Fi games found. Check that everyone is on the same network and try again." if wifi else "No public servers have open seats right now.")
+		_set_note("No Wi-Fi games found. Try By address with the host's IP and UDP port." if wifi else "No public servers have open seats right now.")
 		return
 	if random:
 		rooms.shuffle()
@@ -462,7 +572,7 @@ func _join_next_public():
 	_set_note("Could not join an open public server. Refresh the list and try again.")
 
 func _join(endpoint: String, endpoint_port: int, host_id: String, key: String, open := false, timeout := 12000) -> bool:
-	if mode != OFFLINE:
+	if mode != OFFLINE or (_router_transport != null and not _router_cancelled):
 		return false
 	if not _is_address(endpoint) or endpoint_port < 1024 or endpoint_port > 65535:
 		_set_note("Enter a valid server address and UDP port.")
@@ -490,6 +600,8 @@ func _join(endpoint: String, endpoint_port: int, host_id: String, key: String, o
 func close(message := "", retry := false):
 	var had_partner := has_partner()
 	_closing = true
+	_router_cancelled = true
+	_router_renew_at = 0
 	if public_lobby:
 		directory.withdraw(directory_url, PROTOCOL, host_game_port, _listing_key)
 	if not _invite_url.is_empty():
