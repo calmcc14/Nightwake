@@ -8,7 +8,6 @@ import unittest
 from zipfile import ZipFile
 import release_preflight as gate
 import runtime_identity as identity
-from test_apple_slices import Slices  # covered by the three-OS release gate
 
 SHA="c"*40; V="4.5.0"
 def fixture_pack(version, duplicate=False):

@@ -127,6 +127,8 @@ func sync_phase():
 		# Deliver the displayed countdown and its outcome even when combat frames drop.
 		var fog_countdowns: Array = game.pilots.map(func(pilot): return ceili(pilot.get("fog_left",0.0)))
 		signature.append_array([game.run_map,game.run_mode,game.active_round,warned_wardens,fog_countdowns])
+		if game.run_mode=="Boss Circuit":
+			signature.append_array([game.run_circuit, game.circuit_step, game.circuit_fight_start, game.circuit_splits.duplicate()])
 	if phase in ["shop", "upgrade"]:
 		dock_pilots = game.pilots.map(func(pilot): return [pilot.wallet, pilot.hp, pilot.get("locked_items", []).duplicate()])
 		signature.append_array([game.level, game.next_dock, game.dock.duplicate(true), dock_pilots, game.contract_pick, game.last_call, game.queued_route])
@@ -149,6 +151,7 @@ func sync_phase():
 	session.send_phase(revision, {
 		"state": phase, "map": game.run_map, "danger": game.run_danger,
 		"pilots": game.pilots, "frame": _capture_frame(),
+		"run_circuit":game.run_circuit, "circuit_splits":game.circuit_splits, "circuit_fight_start":game.circuit_fight_start,
 		"seed": game.run_seed, "route_pool": game.run_route_pool, "loadouts": game.launch_loadouts, "remix": game.run_remix,
 		"boss_started_at": game.boss_started_at, "boss_clear_seconds": game.boss_clear_seconds,
 		"dock": game.dock,
@@ -294,10 +297,13 @@ func _receive_phase(at_revision: int, data: Dictionary):
 	if _guest_dock_revision != data.guest_dock_revision:
 		_dock_pending = false
 	_guest_dock_revision = data.guest_dock_revision
-	_dash_pending = false
+	if new_flight or phase != "flight" or game.state != "flight": _dash_pending = false
 	if game.run_map != data.map: game.stage_sites.clear()
 	game.run_map = data.map
 	game.run_danger = data.danger
+	game.run_circuit = clampi(data.get("run_circuit",0),0,game.FlightModes.CIRCUIT_NAMES.size()-1)
+	game.circuit_splits = data.get("circuit_splits",[]).duplicate()
+	game.circuit_fight_start = data.get("circuit_fight_start",-1.0)
 	game.run_seed = data.get("seed",0)
 	game.run_route_pool = data.get("route_pool",[]).duplicate()
 	game.launch_loadouts = data.get("loadouts",[])

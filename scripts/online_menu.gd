@@ -277,10 +277,19 @@ func _partner(hosting: bool):
 		var plan: Dictionary = session.roster[0].get("destination", {})
 		if not plan.is_empty():
 			_single_line(game.localized("Planned stage  /  %s") % game.localized(plan.map), Vector2(615,427),480,18,game.ICE,false)
-			_single_line(game.localized("Danger %d  /  %s") % [plan.danger,game.localized(plan.mode)], Vector2(615,456),480,15,game.MUTED,false)
+			_single_line(game.localized("Danger %d  /  %s") % [plan.danger,_format_label(plan)], Vector2(615,456),480,15,game.MUTED,false)
 			if plan.has("resume"):
 				var saved: String = game.localized("Saved flight  /  %s  /  Danger %d") % [game.localized(plan.resume.map), plan.resume.danger]
+				if plan.resume.get("mode","") == "Boss Circuit": saved += "  /  " + _circuit_label(plan.resume)
 				_single_line(saved,Vector2(615,489),480,15,game.GOLD,false)
+
+func _circuit_label(plan: Dictionary) -> String:
+	var route: int = clampi(plan.get("circuit",0),0,game.FlightModes.CIRCUIT_NAMES.size()-1)
+	return game.localized(game.FlightModes.CIRCUIT_NAMES[route])
+
+func _format_label(plan: Dictionary) -> String:
+	var mode: String = plan.get("mode","Standard")
+	return game.localized(mode) + ("  /  "+_circuit_label(plan) if mode=="Boss Circuit" else "")
 
 func _select_pilot(id: int):
 	selected_pilot = id

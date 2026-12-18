@@ -83,7 +83,7 @@ func _init(flight):
 	game=flight
 	var saved = game.settings.get_value("archive","pilot",{})
 	profile=saved.duplicate(true) if saved is Dictionary else {}
-	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts","achievements","unlocks","totals","pets"]:
+	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts","achievements","unlocks","totals","pets","circuit_bests"]:
 		if not profile.get(field) is Dictionary: profile[field]={}
 	if not profile.get("log") is Array: profile.log=[]
 	var source := FileAccess.open(clip_path(),FileAccess.READ)
@@ -198,11 +198,13 @@ func result(won: bool, pilot: int):
 	if game.couriers_caught>0: trophy("First courier recovery")
 	if game.clean_contracts>0: trophy("First clean contract")
 	var boss_time: float = game.boss_clear_seconds
-	if boss_time<0 and game.boss_started_at>=0 and won: boss_time=game.age-game.boss_started_at
+	if game.run_mode!="Boss Circuit" and boss_time<0 and game.boss_started_at>=0 and won: boss_time=game.age-game.boss_started_at
 	result_record={"won":won,"map":game.run_map,"mode":game.run_mode,"hull":lead.rig,"age":game.age,
 		"score":game.score,"kills":game.kills,"contracts":game.contracts_cleared,"boss_time":boss_time,
 		"gear":lead.cargo.duplicate(),"modules":lead.modules.duplicate(),"damage":lead.get("damage_sources",{}).duplicate(),
 		"last_hits":lead.get("last_hits",[]).duplicate(true),"mastery":cleared_hulls}
+	if game.run_mode=="Boss Circuit":
+		result_record.merge(game.CircuitJournal.summarize(game,won,profile.circuit_bests))
 	update_achievements(won,pilots)
 	profile.log.push_front(result_record)
 	while profile.log.size()>24: profile.log.pop_back()
@@ -255,8 +257,15 @@ func draw_log(page: int, selected: int):
 	var selected_flight: Dictionary = logs[clampi(selected,0,logs.size()-1)]
 	game.caption("%s · %s" % [selected_flight.mode,selected_flight.hull],Vector2(450,193),25,game.ICE)
 	var boss: String = "%.1fs" % selected_flight.boss_time if selected_flight.boss_time>=0 else "—"
-	game.caption("Time %.1fs    Boss %s    Contracts %d    Kills %d" % [selected_flight.age,boss,selected_flight.contracts,selected_flight.kills],
-		Vector2(450,235),16,game.MUTED)
+	if selected_flight.has("circuit_splits"):
+		var names_line: Array=game.CircuitJournal.metrics(selected_flight,selected_flight.circuit)
+		var values:=PackedStringArray()
+		for i in 4: values.append(names_line[i][1])
+		game.caption("%s / %s / best %s"%[game.FlightModes.CIRCUIT_NAMES[selected_flight.circuit],names_line[4][1],names_line[5][1]],Vector2(450,225),16,game.ICE)
+		game.caption("Splits: "+"  /  ".join(values),Vector2(450,247),14,game.MUTED)
+	else:
+		game.caption("Time %.1fs    Boss %s    Contracts %d    Kills %d" % [selected_flight.age,boss,selected_flight.contracts,selected_flight.kills],
+			Vector2(450,235),16,game.MUTED)
 	game.wrapped_caption("Gear · "+names(selected_flight.gear),Vector2(450,273),617,15,game.WHITE)
 	game.wrapped_caption("Modules · "+names(selected_flight.modules),Vector2(450,347),617,15,game.WHITE)
 	game.wrapped_caption("Damage · "+names(selected_flight.damage),Vector2(450,421),617,15,game.GOLD)

@@ -15,6 +15,22 @@ const FORMATS := {
 	"Seeded Flight": [19,30,"Use a shared flight code to repeat a starting lineup."]
 }
 const CIRCUIT := ["lighthouse","splitter","furnace","warden"]
+const CIRCUIT_NAMES := ["Classic","Breach","Crosswind"]
+const CIRCUIT_ROSTERS := [CIRCUIT,["flagship","salvager","anchor","warden"],["switchback","weak_point","horizon","warden"]]
+const CIRCUIT_BOSS_NAMES := {"lighthouse":"Lighthouse","splitter":"Splitter","furnace":"Furnace","warden":"Warden",
+	"flagship":"Flagship","salvager":"Salvager","anchor":"Anchor Pair","switchback":"Switchback","weak_point":"Rotating Sentinel","horizon":"Horizon"}
+const CIRCUIT_TELLS := {"lighthouse":"Break reflectors to open gaps in the sweep.","splitter":"The core splits in two. The last half changes attack.",
+	"furnace":"Lure the armored hull over a vent to expose it.","warden":"Watch the marked charge lanes and gaps in its rings.",
+	"flagship":"Clear the orbiting escorts to open a firing lane.","salvager":"Break a wreck panel to shoot through the gap.",
+	"anchor":"Fly around the tether. Break either anchor to sever it.","switchback":"The warning ring marks the next turn.",
+	"weak_point":"Attack from the side of the rotating lit panel.","horizon":"Move out of its broadside as it passes."}
+
+static func circuit_lineup(index: int) -> Array:
+	return CIRCUIT_ROSTERS[clampi(index,0,CIRCUIT_ROSTERS.size()-1)]
+
+static func circuit_tell(kind: String) -> String:
+	return CIRCUIT_TELLS.get(kind,"")
+
 const BOUNTIES := [
 	["Tug Guard","Moth","Skirmisher","Return Blade","Graveyard Grid","tug"],
 	["Needle Trial","Needle","Railgunner","Cold Snap","Ring Station","clean"],

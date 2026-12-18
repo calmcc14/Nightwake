@@ -175,6 +175,8 @@ const TEXT = {
 	"Virtual joystick": "Wirtualny drążek",
 	"Touch and drag to steer.\nIn local co-op, P1 and P2 use the lower corners. P3 and P4 use the upper corners.": "Dotknij i przeciągnij palcem, aby sterować.\nW grze lokalnej P1 i P2 używają dolnych rogów, a P3 i P4 górnych.",
 	"Classic": "Klasyczny",
+	"Breach": "Wy\u0142om",
+	"Crosswind": "Boczny wiatr",
 	"Centered": "Wyśrodkowany",
 	"Lower edge": "Dolna krawędź",
 	"Find the radio cache": "Znajdź skrytkę radiową",

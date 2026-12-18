@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from apple_slices import correct_export, verify_xcode
+from install_identity import verify_android, verify_ios, MAC_ID
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
@@ -75,7 +76,8 @@ def verify(target, artifact, version):
         if target == "macos":
             p = next(n for n in names if n.endswith("/Contents/Info.plist"))
             info = plistlib.loads(z.read(p))
-            require(info["CFBundleShortVersionString"] == version, "stale Mac version")
+            require(info["CFBundleShortVersionString"] == version and info["CFBundleVersion"] == version, "stale Mac version")
+            require(info["CFBundleIdentifier"] == MAC_ID, "unexpected macOS bundle ID")
             with z.open(p.replace("Info.plist", "MacOS/" + info["CFBundleExecutable"])) as f:
                 magic, count = struct.unpack(">II", f.read(8))
                 require(magic == 0xCAFEBABE and count == 2, "not a universal app")
@@ -90,11 +92,10 @@ def verify(target, artifact, version):
             else:
                 raise ValueError("missing Linux x86-64 executable with execute bit")
         elif target == "android":
-            require("AndroidManifest.xml" in names and any(n.startswith("lib/arm64-v8a/") for n in names), "missing APK payload")
+            verify_android(z,version)
         elif target == "ios":
             verify_xcode(z)
-            project = z.read(next(n for n in names if n.endswith(".xcodeproj/project.pbxproj"))).decode()
-            require(set(re.findall(r"MARKETING_VERSION = ([^;]+);", project)) == {version}, "wrong iOS version")
+            verify_ios(z,version)
             require(any(n.endswith("NightwakePreview.pck") for n in names), "missing iOS game pack")
         elif target == "web":
             require({"index.html","nes-controller.js","index.pck","index.wasm","index.js"} <= set(names), "missing Web files")

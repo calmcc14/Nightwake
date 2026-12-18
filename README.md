@@ -1,5 +1,13 @@
 # Nightwake
 
+## What's new in 4.7.0
+
+- Boss Circuit offers Classic, Breach and Crosswind four-fight routes, tactical tells, split times and course-specific bests.
+- Local touchscreen co-op gives each pilot their own Dash and tools, including Fire, Brake, Beacon and Ping. Controls follow the crew when cameras split or rejoin.
+- Network circuit timing survives rejoining, and Wi-Fi devices keep their own fullscreen views.
+- Mobile previews now support either landscape direction.
+
+
 ## What's new in 4.6.0
 
 - Route Map expeditions now offer meaningful destination, hazard, objective, and reward choices, including unlocked maps.

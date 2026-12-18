@@ -2,12 +2,14 @@ extends "res://scripts/instruments.gd"
 
 signal tape_display_changed(enabled: bool, animate_tracking: bool)
 
+const TouchWingman = preload("res://scripts/touch_wingman.gd")
 const Synth = preload("res://scripts/sound.gd")
 const SynthScore = preload("res://scripts/synth_score.gd")
 const OnlineSession = preload("res://scripts/online_session.gd")
 const OnlineMenu = preload("res://scripts/online_menu.gd")
 const FlightNetwork = preload("res://scripts/flight_network.gd")
 const FlightSave = preload("res://scripts/flight_save.gd")
+const CircuitJournal = preload("res://scripts/circuit_journal.gd")
 const ChickenEvent = preload("res://scripts/chicken_encounter.gd")
 const ScoreRace = preload("res://scripts/score_race.gd")
 const ExchangeServices = preload("res://scripts/exchange_services.gd")
@@ -189,6 +191,7 @@ const TOUCH_FLIGHT_BUTTONS := [
 	["ping","Ping",Rect2(1035,348,98,40)]
 ]
 var touch_sticks: Dictionary = {}
+var wingman_trays: Dictionary = {}
 var rng = RandomNumberGenerator.new()
 var settings = ConfigFile.new()
 # Name, description, regular spawn multiplier, hull, speed, damage, boss count.
@@ -235,6 +238,10 @@ var draft_pool: Array = []
 var seed_source: Dictionary = {}
 var launch_loadouts: Array = []
 var mode_back_to_difficulty := false
+var selected_circuit := 0
+var run_circuit := 0
+var circuit_splits: Array = []
+var circuit_fight_start := -1.0
 var queued_route := 0
 var run_route_pool: Array = []
 var boss_started_at := -1.0
@@ -926,7 +933,17 @@ func difficulty_screen(count):
 	wrapped_caption("Matched to this flight format." if fixed_danger else DANGERS[danger][1],
 		Vector2(563,448),515,15,GOLD)
 	var preview_texture := map_backdrop(map_name)
-	if preview_texture:
+	if selected_mode=="Boss Circuit":
+		caption("CHOOSE A CIRCUIT",Vector2(73,180),17,stage_tint)
+		for idx in FlightModes.CIRCUIT_NAMES.size():
+			var route_button: Button=button(FlightModes.CIRCUIT_NAMES[idx],Vector2(72+idx*148,211),140,pick_circuit.bind(idx),idx==selected_circuit)
+			route_button.set_meta("circuit_card",idx)
+		var lineup: Array=FlightModes.circuit_lineup(selected_circuit)
+		for j in 4:
+			var kind: String=lineup[j]
+			caption("%02d   %s"%[j+1,localized(FlightModes.CIRCUIT_BOSS_NAMES[kind])],Vector2(76+(j%2)*218,268+floori(j/2.0)*33),17,WHITE,false)
+		wrapped_caption(FlightModes.circuit_tell(lineup[0]),Vector2(76,337),420,14,stage_tint)
+	elif preview_texture:
 		var preview=TextureRect.new()
 		preview.texture=preview_texture
 		preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
@@ -985,6 +1002,13 @@ func difficulty_screen(count):
 		previous.set_meta("stage_step",-1)
 		following.set_meta("stage_step",1)
 	format.set_meta("setup_format",true)
+
+func pick_circuit(index: int):
+	if state!="difficulty" or selected_mode!="Boss Circuit" or index<0 or index>=FlightModes.CIRCUIT_NAMES.size(): return
+	selected_circuit=index
+	cue("select",-15)
+	difficulty_screen(difficulty_crew)
+	focus_menu_control("circuit_card",index)
 
 func mode_screen(count: int, from_difficulty: bool):
 	state="modes"
@@ -1098,6 +1122,7 @@ func selected_destination() -> Dictionary:
 		"Seeded Flight":
 			destination.map=seed_source.get("map",selected_map)
 			destination.danger=seed_source.get("danger",selected_danger)
+		"Boss Circuit": destination.circuit=selected_circuit
 		"Bounty Board": destination.map=FlightModes.BOUNTIES[selected_bounty][4]
 	return destination
 
@@ -1365,6 +1390,7 @@ func launch_again():
 	selected_remix=run_remix
 	selected_danger=run_danger
 	selected_bounty=run_bounty
+	selected_circuit=run_circuit
 	if run_mode=="Seeded Flight":
 		seed_source={"seed":run_seed,"map":run_map,"danger":run_danger,"remix":run_remix,"loadouts":launch_loadouts.duplicate(true)}
 	if run_mode=="Draft Flight": draft_seed=run_seed
@@ -1395,6 +1421,9 @@ func launch(count,preserve_pads=false):
 	run_remix=selected_remix
 	run_mode=selected_mode
 	run_bounty=selected_bounty
+	run_circuit=selected_circuit if run_mode=="Boss Circuit" else 0
+	circuit_splits=[]
+	circuit_fight_start=-1.0
 	endless_started=false
 	circuit_step=0
 	boss_started_at=-1.0
@@ -1971,10 +2000,12 @@ func touch_pilot_at(point: Vector2) -> int:
 		return squad
 	var column := int(point.x>=SIZE.x*.5)
 	var upper_row: bool = squad>2 and point.y<SIZE.y*.5
+	if upper_row and squad==3: return 2
 	return column+(2 if upper_row else 0)
 
 func clear_touch_sticks():
-	if touch_sticks.is_empty(): return
+	if touch_sticks.is_empty() and wingman_trays.is_empty(): return
+	wingman_trays.clear()
 	touch_sticks.clear()
 	ui.queue_redraw()
 
@@ -1986,33 +2017,14 @@ func touch_direction(i: int) -> Vector2:
 	return offset.normalized()*strength
 
 func mobile_flight_button_rows() -> Array:
-	if online.running or squad==1:
-		return TOUCH_FLIGHT_BUTTONS
-	return [TOUCH_FLIGHT_BUTTONS[0]]
+	return TouchWingman.rows(self)
 
 func handle_mobile_flight_button(event: InputEventScreenTouch) -> bool:
-	if not event.pressed or event.canceled: return false
-	var point: Vector2 = make_input_local(event).position
-	for row in mobile_flight_button_rows():
-		var hitbox: Rect2 = row[2]
-		if not hitbox.has_point(point): continue
-		var command: String = row[0]
-		match command:
-			"pause": pause_run()
-			"dash": online_dash()
-			_: request_flight_action(0,command)
-		return true
-	return false
+	return TouchWingman.handle(self,event)
 
 func draw_touch_sticks():
 	if state!="flight": return
-	if mobile_flight_buttons:
-		for row in mobile_flight_button_rows():
-			var rect: Rect2 = row[2]
-			var tint := WHITE if row[0]!="dash" else PILOT_COLORS[0]
-			ui.draw_rect(rect,Color(INK,.82))
-			ui.draw_rect(rect,Color(tint,.82),false,2.0)
-			ui.draw_string(ThemeDB.fallback_font,rect.position+Vector2(0,rect.size.y*.5+6),localized(row[1]),HORIZONTAL_ALIGNMENT_CENTER,rect.size.x,18,tint)
+	if mobile_flight_buttons: TouchWingman.draw_controls(self,ui)
 	for slot in touch_sticks:
 		var stick: Dictionary = touch_sticks[slot]
 		var pilot: int = online_pilot if online.running else slot
@@ -2427,6 +2439,7 @@ func focus_menu(axis):
 
 func _process(dt):
 	sync_coop_cameras(online.mode == online.OFFLINE)
+	if mobile_flight_buttons: TouchWingman.refresh(self)
 	update_music(dt)
 	if state=="replay":
 		archive.update_replay(dt)
@@ -2491,9 +2504,9 @@ func advance(dt):
 		announce(WARDEN_PHASE_MESSAGES[0] if run_remix==0 else "WARDEN   /   "+REMIX_OPTIONS[run_remix].to_upper())
 		radio("Dispatch · Warden in sight. Keep a lane open.")
 		cue("alarm")
-	elif age>=180 and age-dt<180: announce("SECTOR 04    /    Final approach")
-	elif age>=120 and age-dt<120: announce("SECTOR 03    /    Raider wings inbound")
-	elif age>=60 and age-dt<60: announce("SECTOR 02    /    Crossing fire")
+	elif run_mode not in ["Boss Circuit","Test Range","Bounty Board"] and age>=180 and age-dt<180: announce("SECTOR 04    /    Final approach")
+	elif run_mode not in ["Boss Circuit","Test Range","Bounty Board"] and age>=120 and age-dt<120: announce("SECTOR 03    /    Raider wings inbound")
+	elif run_mode not in ["Boss Circuit","Test Range","Bounty Board"] and age>=60 and age-dt<60: announce("SECTOR 02    /    Crossing fire")
 	if age>=pressure_at and age<next_dock and (not boss_arrived or endless_started) and run_mode!="Test Range":
 		pressure_at+=32
 		var wing_size=2+mini(3,int(age/120))+(squad-1)
@@ -2560,15 +2573,16 @@ func advance(dt):
 	var crew_down := not pilots.any(func(pilot): return pilot.hp>0)
 	if crew_down and not won and weapon_traces.any(func(trace): return trace.get("fog_blast",false)):
 		return
+	if won and run_mode=="Boss Circuit": CircuitJournal.split(self)
 	if won and run_mode=="Endless Wake" and not endless_started and not crew_down:
 		start_endless()
 	elif won or crew_down:
 		finish(won)
 	elif run_mode=="Boss Circuit" and swarm.is_empty():
+		CircuitJournal.split(self)
 		circuit_step+=1
 		boss_arrived=false
-		threats.clear()
-		rounds.clear()
+		CircuitJournal.clean_arena(self)
 		level+=1
 		offer_upgrade()
 		save_flight()
@@ -2616,15 +2630,15 @@ func start_endless():
 	cue("streak",-12,1.08)
 
 func start_circuit_boss():
-	if circuit_step>=FlightModes.CIRCUIT.size(): return
-	var kind: String = FlightModes.CIRCUIT[circuit_step]
-	if kind=="warden":
-		spawn_enemy(kind)
-		announce("BOSS CIRCUIT   /   WARDEN")
-	else:
-		encounter_director.start(kind)
-		announce("BOSS CIRCUIT   /   "+Encounters.ENEMIES[kind][0].to_upper())
+	var roster: Array=FlightModes.circuit_lineup(run_circuit)
+	if circuit_step>=roster.size(): return
+	var kind: String=roster[circuit_step]
+	if kind=="warden": spawn_enemy(kind)
+	else: encounter_director.start(kind)
+	announce("%s  /  %d OF 4  /  %s"%[FlightModes.CIRCUIT_NAMES[run_circuit].to_upper(),circuit_step+1,FlightModes.CIRCUIT_BOSS_NAMES[kind].to_upper()])
+	radio(FlightModes.circuit_tell(kind))
 	boss_arrived=true
+	circuit_fight_start=age
 	if boss_started_at<0: boss_started_at=age
 	cue("alarm")
 
@@ -4144,6 +4158,10 @@ func draw_dock():
 			subtitle="Wave %d cleared  /  Each pilot earned a module reroll" % maxi(1,planned_round()-1)
 		else:
 			subtitle=localized("Wave %d cleared  /  +%d scrap each, including contract bonus")%[maxi(1,planned_round()-1),WAVE_SCRAP+int(contract.get("reward_scrap",CONTRACT_SCRAP))]
+	if not shopping and run_mode=="Boss Circuit" and circuit_step>0 and circuit_step<4:
+		var next_kind: String=FlightModes.circuit_lineup(run_circuit)[circuit_step]
+		title="Circuit service / "+FlightModes.CIRCUIT_NAMES[run_circuit]
+		subtitle="NEXT: %s   /   %s"%[FlightModes.CIRCUIT_BOSS_NAMES[next_kind],FlightModes.circuit_tell(next_kind)]
 	var local_coop=squad>1 and not online.running
 	var left=56 if squad>1 else 250
 	var width=510 if squad>1 else 650
@@ -4747,7 +4765,9 @@ func show_results():
 	draw_menu_background(.88)
 	caption("Sector cleared" if won else "Signal lost",Vector2(53,48),58,ICE if won else WHITE)
 	var difficulty := localized("NIGHTMARE") if run_danger==6 else localized("DANGER %d")%run_danger
-	caption("  /  ".join([localized(run_map),localized(run_mode),difficulty]),Vector2(56,133),17,MUTED,false)
+	var format_name: String=localized(run_mode)
+	if run_mode=="Boss Circuit": format_name+=" / "+localized(FlightModes.CIRCUIT_NAMES[run_circuit])
+	caption("  /  ".join([localized(run_map),format_name,difficulty]),Vector2(56,133),17,MUTED,false)
 	menu_card(Rect2(56,184,438,220),ICE)
 	menu_card(Rect2(514,184,582,220),GOLD)
 	caption("NEW PERSONAL BEST" if new_best else "SCORE",Vector2(80,210),16,ICE)
@@ -4762,6 +4782,7 @@ func show_results():
 		["BEST CHAIN","%d"%best_chain],
 		["CONTRACTS","%d"%contracts_cleared]
 	]
+	if run_mode=="Boss Circuit": metrics=CircuitJournal.metrics(archive.result_record,run_circuit)
 	for i in metrics.size():
 		var position=Vector2(538+i%3*184,208+int(i/3)*91)
 		caption(metrics[i][0],position,13,MUTED)

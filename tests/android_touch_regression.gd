@@ -44,7 +44,7 @@ func run() -> void:
 	expect(game.state == "pause", "Pause button opens the pause menu")
 	expect(game.touch_sticks.is_empty(), "Pausing clears active touch sticks")
 	game.launch(2)
-	expect(game.mobile_flight_button_rows().size() == 1, "Local co-op retains shared pause without stealing pilot action areas")
+	expect(game.mobile_flight_button_rows().size() == 5, "Local co-op exposes one pause plus two controls for each pilot")
 	game.mobile_flight_buttons = false
 	touch(viewport, 4, Vector2(1080, 116), true)
 	expect(game.state == "flight", "Desktop builds do not intercept touches as Android buttons")

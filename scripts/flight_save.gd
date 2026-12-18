@@ -6,6 +6,7 @@ const EXPANSION_FIELDS = {
 	"run_remix":0,"encountered":[],"secret_key":false,"secret_encounter":false,
 	"wave_delay":0,"contract_pick":"","last_call":false,"pilot_pings":[],"crew_stash":0,
 	"run_mode":"Standard","endless_started":false,"circuit_step":0,"run_bounty":0,
+	"run_circuit":0,"circuit_splits":[],"circuit_fight_start":-1.0,
 	"run_seed":0,"launch_loadouts":[],"queued_route":0,"run_route_pool":[],"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
 	"run_transmissions":[],"couriers_caught":0,"clean_contracts":0,"radio_line":"","radio_left":0.0
 }
@@ -110,6 +111,16 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 	if not data.rng_state is int or not data.rng_seed is int: return {}
 	if not data.run_danger is int or data.run_danger < 0 or data.run_danger > 6: return {}
 	if not data.get("run_mode","Standard") in preload("res://scripts/flight_modes.gd").FORMATS: return {}
+	# No Warden course or split times were stored before v4.7. An unknown legacy split (-1)
+	# may be displayed, but NaN, infinity or malformed values must never become a record.
+	var course = data.get("run_circuit",0)
+	var step = data.get("circuit_step",0)
+	var splits = data.get("circuit_splits",[])
+	if not course is int or course not in [0,1,2] or not step is int or step<0 or step>4: return {}
+	if not splits is Array or splits.size()>4: return {}
+	if not _circuit_time_ok(data.get("circuit_fight_start",-1.0)): return {}
+	for split in splits:
+		if not _circuit_time_ok(split): return {}
 	# Older Route Map runs have no frozen roster: the empty fallback is deliberately valid.
 	var branch = data.get("queued_route",0)
 	var route_pool = data.get("run_route_pool",[])
@@ -144,6 +155,10 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 		if not missile is Dictionary or not missile.get("target") is int: return {}
 		if missile.target < -1 or missile.target >= targets: return {}
 	return data
+
+static func _circuit_time_ok(value: Variant) -> bool:
+	if not (value is int or value is float): return false
+	return is_finite(float(value)) and (value==-1.0 or value>=0.0)
 
 static func restore(game, data: Dictionary):
 	# Work from a copy so a UI callback holding the checkpoint never holds live state.

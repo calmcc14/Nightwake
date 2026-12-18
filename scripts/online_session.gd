@@ -16,8 +16,8 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-# Frame chunks can arrive out of order; Route Map peers share one frozen pool.
-const PROTOCOL = "NW18"
+# Circuit route and fight timing are authoritative on the host.
+const PROTOCOL = "NW19"
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -85,6 +85,7 @@ var _allow_public = false
 var _last_lobby: Dictionary = {}
 var _challenge_key = ""
 var _flight_revision = 0
+var _flight_first_revision := 0
 var _pause_revision = 0
 var _deadline = 0
 var _closing = false
@@ -677,6 +678,7 @@ func end_flight():
 		pilot.ready = false
 	local_ready = false
 	_flight_revision = 0
+	_flight_first_revision = 0
 	_pause_revision = 0
 	reset_controls()
 
@@ -704,7 +706,8 @@ func set_destination(plan: Dictionary, saved: Dictionary = {}):
 		return
 	var destination := plan.duplicate()
 	if not saved.is_empty():
-		destination.resume = {"map": saved.run_map, "danger": saved.run_danger}
+		destination.resume = {"map": saved.run_map, "danger": saved.run_danger,
+			"mode": saved.get("run_mode","Standard"), "circuit": saved.get("run_circuit",0)}
 	if destination != _destination:
 		_destination = destination
 		_publish_roster(false)
@@ -978,6 +981,11 @@ func _update_friend(id: int):
 		friend.port = _join_port
 	save_profile(pilot_name, address, port)
 
+# A boss telegraph (or a fog countdown) refreshes the HUD without ending flight.
+# Accept input stamped before that refresh, but never across a pause, dock, or restart.
+func current_flight_input(revision: int) -> bool:
+	return _flight_first_revision > 0 and revision >= _flight_first_revision and revision <= _flight_revision
+
 func send_input(revision: int, movement: Vector2, aim: Vector2, auto_aim: bool, dash: bool):
 	if mode == GUEST and running and has_partner():
 		_controls.rpc_id(SERVER, revision, movement, aim, auto_aim)
@@ -986,7 +994,7 @@ func send_input(revision: int, movement: Vector2, aim: Vector2, auto_aim: bool, 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func _controls(revision: int, movement: Vector2, aim: Vector2, auto_aim: bool):
 	var pilot := _flight_sender()
-	if not pilot.is_empty() and revision == _flight_revision and movement.is_finite() and aim.is_finite():
+	if not pilot.is_empty() and current_flight_input(revision) and movement.is_finite() and aim.is_finite():
 		pilot.controls.merge({
 			"move": movement.limit_length(), "aim": aim.limit_length(),
 			"auto_aim": auto_aim, "at": Time.get_ticks_msec()
@@ -995,7 +1003,7 @@ func _controls(revision: int, movement: Vector2, aim: Vector2, auto_aim: bool):
 @rpc("any_peer", "call_remote", "reliable")
 func _dash(revision: int):
 	var pilot := _flight_sender()
-	if not pilot.is_empty() and revision == _flight_revision:
+	if not pilot.is_empty() and current_flight_input(revision):
 		pilot.controls.dash = true
 
 func send_flight_action(revision: int, action_name: String):
@@ -1005,7 +1013,7 @@ func send_flight_action(revision: int, action_name: String):
 @rpc("any_peer", "call_remote", "reliable")
 func _flight_action(revision: int, action_name: String):
 	var pilot := _flight_sender()
-	if not pilot.is_empty() and revision == _flight_revision and action_name in ["brake","recall","cannon","ping"]:
+	if not pilot.is_empty() and current_flight_input(revision) and action_name in ["brake","recall","cannon","ping"]:
 		var actions: Array = pilot.controls.get("actions", [])
 		if actions.size() < 8:
 			actions.append(action_name)
@@ -1017,7 +1025,7 @@ func send_pause(revision: int):
 
 @rpc("any_peer", "call_remote", "reliable")
 func _pause(revision: int):
-	if not _flight_sender().is_empty() and revision > 0 and revision in [_flight_revision, _pause_revision]:
+	if not _flight_sender().is_empty() and revision > 0 and (current_flight_input(revision) or revision == _pause_revision):
 		pause_requested.emit()
 
 func send_dock(revision: int, action: String, item: String):
@@ -1040,7 +1048,12 @@ func _dock_receipt(revision: int):
 func send_phase(revision: int, data: Dictionary, dock_revisions := {}):
 	if mode != HOST:
 		return
-	_flight_revision = revision if data.state == "flight" else 0
+	if data.state == "flight":
+		if _flight_revision == 0: _flight_first_revision = revision
+		_flight_revision = revision
+	else:
+		_flight_first_revision = 0
+		_flight_revision = 0
 	_pause_revision = revision if data.state == "pause" else 0
 	for id in guests:
 		data.pilot = pilot_slot(id)
