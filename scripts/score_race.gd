@@ -28,13 +28,26 @@ const ARENA_LABELS := ["Open Sky","Crosswind","Relay Ring"]
 const ARENA_HINTS := ["Classic intercepts. Both pilots get the same enemy sequence.",
 	"A lateral current changes direction every four seconds. Dash to cut through it.",
 	"Stay inside the moving relay ring to recharge your rail twice as fast."]
-const RULE_ROWS := [Rect2(330,230,492,54),Rect2(330,296,492,54)]
+const RULE_ROWS := [Rect2(330,223,492,48),Rect2(330,280,492,48)]
+const OPPONENT_BOX := Rect2(330,166,492,48)
+const OPPONENTS := ["Second player","Cadet CPU","Ace CPU"]
+const RIVAL_HINTS := ["Two pilots, two arenas. Highest score wins.",
+	"Cadet: circles its targets and dashes away from close threats.",
+	"Ace: hunts valuable targets, intercepts with dashes and uses the relay."]
+# Indexes 0/1/2/3 are the original public time/arena/back/start actions.
+const SETUP_ORDER := [4,0,1,2,3]
 const CHANGE_BOX := Rect2(446,449,260,44)
 const SETUP_BACK := Rect2(330,410,220,52)
 const SETUP_GO := Rect2(572,410,250,52)
 const RING_RADIUS := 66.0
 
 var preferred_pad := -1
+var reduced_motion := false
+var opponent := 0
+var rival_move := Vector2.ZERO
+var rival_aim := Vector2.UP
+var rival_rethink := 0.0
+var rival_boost := false
 var pads := PackedInt32Array([-1,-1])
 var pilots: Array[Dictionary] = []
 var mode: String = "countdown"
@@ -54,7 +67,7 @@ var stick_latches: Dictionary = {}
 var wins := [0,0]
 var ties := 0
 var rounds_played := 0
-var series_rules := Vector2i(-1,-1)
+var series_rules := Vector3i(-1,-1,-1)
 
 func _ready() -> void:
 	var connected := Input.get_connected_joypads()
@@ -68,7 +81,11 @@ func _ready() -> void:
 
 func reset_match() -> void:
 	pilots.clear()
-	var rules := Vector2i(length_index,arena_index)
+	var rules := Vector3i(length_index,arena_index,opponent)
+	rival_move=Vector2.ZERO
+	rival_aim=Vector2.UP
+	rival_rethink=0.0
+	rival_boost=false
 	if series_rules!=rules:
 		wins=[0,0]
 		ties=0
@@ -108,11 +125,14 @@ func _pad_changed(id: int, connected: bool) -> void:
 			pads[slot]=-1
 			stick_latches.erase(Vector2i(id,JOY_AXIS_LEFT_X))
 			stick_latches.erase(Vector2i(id,JOY_AXIS_LEFT_Y))
-			if mode in ["live","countdown"]: toggle_pause()
+			if (slot==0 or opponent==0) and mode in ["live","countdown"]: toggle_pause()
 
 func _notification(what: int) -> void:
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode in ["live","countdown"]:
-		toggle_pause()
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_PAUSED]:
+		clear_fingers()
+		dash_requested=[false,false]
+		rival_boost=false
+		if mode in ["live","countdown"]: toggle_pause()
 
 func toggle_pause() -> void:
 	if mode in ["live","countdown"]:
@@ -139,18 +159,19 @@ func open_setup() -> void:
 func adjust_rule(row: int, direction: int) -> void:
 	if row==0: length_index=posmod(length_index+direction,LENGTHS.size())
 	elif row==1: arena_index=posmod(arena_index+direction,ARENA_LABELS.size())
+	elif row==4: opponent=posmod(opponent+direction,OPPONENTS.size())
 	queue_redraw()
 
 func setup_action(which: int) -> void:
 	match which:
-		0,1: adjust_rule(which,1)
+		0,1,4: adjust_rule(which,1)
 		2: return_requested.emit()
 		3: reset_match()
 
 func navigate(x: int,y: int) -> void:
 	if mode=="setup":
-		if y!=0: setup_focus=posmod(setup_focus+y,4)
-		elif setup_focus<=1: adjust_rule(setup_focus,x)
+		if y!=0: setup_focus=SETUP_ORDER[posmod(SETUP_ORDER.find(setup_focus)+y,SETUP_ORDER.size())]
+		elif setup_focus in [0,1,4]: adjust_rule(setup_focus,x)
 		else: setup_focus=5-setup_focus
 	elif mode in ["paused","results"]:
 		menu_focus=posmod(menu_focus+(x if x!=0 else y),3 if mode=="results" else 2)
@@ -187,8 +208,62 @@ func aim_for(slot: int) -> Vector2:
 	var aim := Vector2(Input.get_joy_axis(pads[slot],JOY_AXIS_RIGHT_X),Input.get_joy_axis(pads[slot],JOY_AXIS_RIGHT_Y))
 	return aim.normalized() if aim.length()>.24 else Vector2.ZERO
 
+# CPU pilots only produce the same three inputs available to a human. No direct
+# scoring, hit effects, health changes, extra spawns or simulation RNG are used.
+func rival_input(step: float) -> void:
+	var p: Dictionary=pilots[1]
+	rival_boost=false
+	if p.respawn>0:
+		rival_move=Vector2.ZERO
+		rival_rethink=0.0
+		return
+	rival_rethink-=step
+	if rival_rethink>0: return
+	var ace:=opponent==2
+	rival_rethink=.125 if ace else .37
+	var pos: Vector2=p.p
+	var home:=ring_center() if ace and arena_index==2 else ARENA*.5
+	var target: Dictionary={}
+	var best:=INF
+	for enemy in p.enemies:
+		if enemy.hp<=0: continue
+		var distance: float=pos.distance_to(enemy.p)
+		var cost:=distance
+		if ace: cost+=float(enemy.hp)*5.0-float(POINTS[enemy.kind])*.60
+		if cost<best:
+			best=cost
+			target=enemy
+	var home_delta:=home-pos
+	rival_move=home_delta.limit_length(75.0)/75.0
+	if target.is_empty():
+		rival_aim=p.face
+		return
+	var bearing:=pos.direction_to(target.p)
+	var gap:=pos.distance_to(target.p)
+	rival_aim=bearing if bearing!=Vector2.ZERO else p.face
+	var side:=bearing.orthogonal()*(1.0 if sin(elapsed*.68)>=0 else -1.0)
+	var leash: Vector2=home_delta/145.0
+	if ace:
+		if gap>=20.0 and gap<97.0 and p.cool<=0.0:
+			rival_move=bearing
+			rival_boost=true
+			return
+		if gap>=97.0 and gap<198.0 and p.cool<=.22 and (arena_index!=2 or home_delta.length()<RING_RADIUS):
+			# Close the final approach with ordinary steering, not an extended dash.
+			rival_move=bearing
+		elif arena_index==2 and home_delta.length()>RING_RADIUS*.7 and gap>71.0:
+			rival_move=home_delta.normalized()
+		else:
+			rival_move=(side*.52+bearing*clampf((gap-87.0)/64.0,-1.0,1.0)+leash*.51).limit_length(1.0)
+	else:
+		rival_move=(side*.55+leash*.50-bearing*(.85 if gap<100.0 else 0.0)).limit_length(.8)
+		if gap<35.0 and p.cool<=0:
+			var away:=(-bearing+leash*.6).normalized()
+			rival_move=away if away!=Vector2.ZERO else Vector2.UP
+			rival_boost=true
+
 func _physics_process(dt: float) -> void:
-	integrate(dt,[direction_for(0),direction_for(1)],[aim_for(0),aim_for(1)],dash_requested)
+	integrate(dt,[direction_for(0),direction_for(1) if opponent==0 else Vector2.ZERO],[aim_for(0),aim_for(1) if opponent==0 else Vector2.ZERO],dash_requested)
 	dash_requested=[false,false]
 	queue_redraw()
 
@@ -208,7 +283,12 @@ func integrate(dt: float, directions: Array, aims: Array, boosts: Array) -> void
 	var right: int = pilots[1].score
 	surge(0,tier_for(right-left))
 	surge(1,tier_for(left-right))
-	for i in 2: advance_pilot(i,step,directions[i],aims[i],boosts[i])
+	advance_pilot(0,step,directions[0],aims[0],boosts[0])
+	if opponent>0:
+		rival_input(step)
+		advance_pilot(1,step,rival_move,rival_aim,rival_boost)
+	else:
+		advance_pilot(1,step,directions[1],aims[1],boosts[1])
 	if remaining<=0:
 		mode="results"
 		winner=-1 if pilots[0].score==pilots[1].score else (0 if pilots[0].score>pilots[1].score else 1)
@@ -332,6 +412,10 @@ func bank(p: Dictionary, e: Dictionary) -> void:
 
 func click_at(at: Vector2) -> bool:
 	if mode=="setup":
+		if OPPONENT_BOX.has_point(at):
+			setup_focus=4
+			adjust_rule(4,-1 if at.x<OPPONENT_BOX.get_center().x else 1)
+			return true
 		for i in 2:
 			if RULE_ROWS[i].has_point(at):
 				setup_focus=i
@@ -348,7 +432,7 @@ func click_at(at: Vector2) -> bool:
 		return true
 	if mode=="live":
 		for i in 2:
-			if DASH_BOX[i].has_point(at):
+			if (i==0 or opponent==0) and DASH_BOX[i].has_point(at):
 				dash_requested[i]=true
 				return true
 	return false
@@ -372,12 +456,13 @@ func _input(event: InputEvent) -> void:
 			elif key==KEY_ESCAPE: menu_action(1 if mode=="paused" else 0)
 			else: return
 		elif key in [KEY_ESCAPE,KEY_P]: toggle_pause()
-		elif key in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER]: dash_requested[int(key!=KEY_SPACE)]=true
+		elif key in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER]:
+			if key==KEY_SPACE or opponent==0: dash_requested[int(key!=KEY_SPACE)]=true
 		else: return
 		get_viewport().set_input_as_handled()
 	elif event is InputEventJoypadButton and event.pressed:
 		var slot:=pads.find(event.device)
-		if slot<0: return
+		if slot<0 or (opponent!=0 and slot==1 and mode!="setup"): return
 		if mode=="setup":
 			match event.button_index:
 				JOY_BUTTON_DPAD_UP: navigate(0,-1)
@@ -400,7 +485,7 @@ func _input(event: InputEvent) -> void:
 		else: return
 		get_viewport().set_input_as_handled()
 	elif event is InputEventJoypadMotion and mode in ["setup","paused","results"]:
-		if not pads.has(event.device) or event.axis not in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y]: return
+		if not pads.has(event.device) or (opponent!=0 and pads.find(event.device)==1 and mode!="setup") or event.axis not in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y]: return
 		var key := Vector2i(event.device,event.axis)
 		if absf(event.axis_value)<.35:
 			stick_latches.erase(key)
@@ -414,7 +499,7 @@ func _input(event: InputEvent) -> void:
 		if event.pressed and not event.canceled:
 			if not click_at(event.position) and mode=="live":
 				for i in 2:
-					if Rect2(ORIGINS[i],ARENA).has_point(event.position):
+					if (i==0 or opponent==0) and Rect2(ORIGINS[i],ARENA).has_point(event.position):
 						var finger := {"index":event.index,"origin":event.position,"now":event.position}
 						if not touches.has(i): touches[i]=finger
 						elif not aim_touches.has(i) and touches[i].index!=event.index: aim_touches[i]=finger
@@ -452,6 +537,12 @@ func draw_ship(slot: int, q: Vector2, face: Vector2, boost: bool) -> void:
 	draw_circle(q,3.2,DARK)
 	if boost: draw_line(q-face*9,q-face*30,TINT[slot],3.0,true)
 
+func ship_visible(inv: float) -> bool:
+	return reduced_motion or inv<=0 or int(inv*20)%2==1
+
+func pilot_label(slot: int) -> String:
+	return OPPONENTS[opponent].to_upper() if slot==1 and opponent!=0 else "PILOT %d"%[slot+1]
+
 func draw_arena(slot: int) -> void:
 	var q: Vector2=ORIGINS[slot]
 	var p := pilots[slot]
@@ -481,7 +572,7 @@ func draw_arena(slot: int) -> void:
 		var at:=q+Vector2(4+posmod(137*k+41,526),4+posmod(67*k+127,382))
 		draw_circle(at,0.8+k%2*.4,Color(tint,.18+k%3*.11))
 	draw_rect(Rect2(q,ARENA),Color(tint,.56),false,2)
-	text("PILOT %d"%[slot+1],q-Vector2(0,17),tint,20)
+	text(pilot_label(slot),q-Vector2(0,17),tint,20)
 	text("%04d"%p.score,q+Vector2(124,-14),WHITE,31)
 	for h in 4:
 		draw_circle(q+Vector2(304+20*h,-23),5.0,tint if h<p.hull else Color("#384560"))
@@ -497,8 +588,9 @@ func draw_arena(slot: int) -> void:
 		draw_arc(q+burst.p,8.0+(1.0-burst.life/.28)*21,0,TAU,20,Color(SHADES[burst.kind],burst.life/.28),2,true)
 	if p.respawn>0:
 		center_text("RESPAWNING",q+ARENA*.5,tint,26)
-	elif p.inv==0 or int(p.inv*20)%2==1:
+	elif ship_visible(p.inv):
 		draw_ship(slot,q+p.p,p.face,p.dash>0)
+		if reduced_motion and p.inv>0: draw_arc(q+p.p,18,0,TAU,24,Color(tint,.82),1.5,true)
 	if touches.has(slot):
 		var t: Dictionary=touches[slot]
 		draw_circle(t.origin,25,Color(tint,.2),false,2,true)
@@ -508,19 +600,23 @@ func draw_arena(slot: int) -> void:
 		target=target.clamp(q+Vector2.ONE*10,q+ARENA-Vector2.ONE*10)
 		draw_arc(target,8,0,TAU,16,tint,2,true)
 		draw_line(target-Vector2(12,0),target+Vector2(12,0),tint,1.0)
-	text("WASD + SPACE" if slot==0 else "ARROWS + ENTER",q+Vector2(0,431),NOTE,15)
+	var ai_seat:=slot==1 and opponent>0
+	text("CPU CONTROLS SHIP" if ai_seat else "WASD + SPACE" if slot==0 else "ARROWS + ENTER",q+Vector2(0,431),NOTE,15)
 	text("%d intercepts   /   %d dashes"%[p.intercepts,p.dashes],q+Vector2(0,452),NOTE,14)
-	framed_box(DASH_BOX[slot],"DASH" if p.cool==0 else "%.1f"%p.cool)
+	if ai_seat: center_text("CPU DASH: "+"READY" if p.cool<=0 else "CPU DASH: %.1f"%p.cool,DASH_BOX[slot].get_center()+Vector2(0,5),NOTE,14)
+	else: framed_box(DASH_BOX[slot],"DASH" if p.cool==0 else "%.1f"%p.cool)
 
 func draw_setup() -> void:
 	draw_rect(Rect2(0,0,1152,648),DARK)
-	draw_rect(Rect2(280,112,592,423),PANEL)
-	draw_rect(Rect2(280,112,592,423),Color("#54738f"),false,2.0)
-	center_text("LOCAL VERSUS",Vector2(576,163),TINT[0],35)
-	center_text("Two pilots. Separate arenas. Highest score wins.",Vector2(576,198),WHITE,18)
+	draw_rect(Rect2(260,65,632,470),PANEL)
+	draw_rect(Rect2(260,65,632,470),Color("#54738f"),false,2.0)
+	center_text("LOCAL VERSUS",Vector2(576,112),TINT[0],35)
+	center_text("Two separate arenas. Highest score wins.",Vector2(576,143),WHITE,17)
+	framed_box(OPPONENT_BOX,"<     RIVAL    /    %s     >"%OPPONENTS[opponent],setup_focus==4)
 	framed_box(RULE_ROWS[0],"<     TIME    /    %s     >"%LENGTH_LABELS[length_index],setup_focus==0)
 	framed_box(RULE_ROWS[1],"<     ARENA    /    %s     >"%ARENA_LABELS[arena_index],setup_focus==1)
-	center_text(ARENA_HINTS[arena_index],Vector2(576,380),NOTE,14)
+	center_text(RIVAL_HINTS[opponent],Vector2(576,361),TINT[1] if opponent>0 else NOTE,14)
+	center_text(ARENA_HINTS[arena_index],Vector2(576,386),NOTE,14)
 	framed_box(SETUP_BACK,"HANGAR",setup_focus==2)
 	framed_box(SETUP_GO,"START RACE",setup_focus==3)
 	center_text("Arrows / D-pad: choose     A / Enter: confirm     Start: race",Vector2(576,504),NOTE,15)
@@ -534,7 +630,7 @@ func _draw() -> void:
 	framed_box(PAUSE_BOX,"PAUSE")
 	text("%s  /  HIGHEST SCORE WINS"%str(ARENA_LABELS[arena_index]).to_upper(),Vector2(29,70),NOTE,12)
 	draw_arena(0);draw_arena(1)
-	center_text("Drag to fly. Hold a second finger to aim. Tap DASH. Controllers: left stick moves, right aims, A dashes.",Vector2(576,618),NOTE,16)
+	center_text("Fly in the left arena. Drag to move; hold a second finger to aim. The rival controls the right ship." if opponent>0 else "Drag to fly. Hold a second finger to aim. Tap DASH. Controllers: left stick moves, right aims, A dashes.",Vector2(576,618),NOTE,16)
 	if mode=="countdown":
 		draw_rect(Rect2(506,247,140,113),Color("#080e23ee"))
 		draw_rect(Rect2(506,247,140,113),Color("#49627d"),false,2)
@@ -544,11 +640,12 @@ func _draw() -> void:
 		draw_rect(Rect2(0,0,1152,648),Color(0,0,0,.64))
 		draw_rect(Rect2(305,185,542,325),PANEL)
 		draw_rect(Rect2(305,185,542,325),Color("#637da0"),false,2)
-		var msg: String = "RACE PAUSED" if mode=="paused" else ("DRAW" if winner<0 else "PILOT %d WINS"%[winner+1])
-		center_text(msg,Vector2(576,268),WHITE if winner<0 else TINT[winner],34)
+		var msg: String = "RACE PAUSED" if mode=="paused" else ("DRAW" if winner<0 else pilot_label(winner)+" WINS")
+		center_text(msg,Vector2(576,258),WHITE if winner<0 else TINT[winner],34)
+		center_text("%s  /  %ds  /  %s"%[ARENA_LABELS[arena_index],int(LENGTHS[length_index]),OPPONENTS[opponent]],Vector2(576,287),NOTE,15)
 		center_text("%04d  /  %04d"%[pilots[0].score,pilots[1].score],Vector2(576,325),NOTE,26)
 		if mode=="results":
-			center_text("SERIES   P1 %d  /  P2 %d  /  %d draws"%[wins[0],wins[1],ties],Vector2(576,359),NOTE,17)
+			center_text("SERIES   P1 %d  /  %s %d  /  %d draws"%[wins[0],pilot_label(1),wins[1],ties],Vector2(576,359),NOTE,17)
 			framed_box(CHANGE_BOX,"CHANGE RULES",menu_focus==2)
 		framed_box(BACK_BOX,"RETURN TO HANGAR",menu_focus==0)
 		framed_box(GO_BOX,"RESUME" if mode=="paused" else "REMATCH",menu_focus==1)

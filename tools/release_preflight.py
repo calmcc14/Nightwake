@@ -81,10 +81,10 @@ def validate(folder, revision, version, targets, switch=False):
         if target!="windows":
             with ZipFile(path) as z: archive_names(z)
         verify(target,path,version)
-        verify_identity(path,target,version)
+        verify_identity(path,target,version,revision)
     if switch:
         require((folder/SWITCH).is_file(),"missing requested Switch preview")
-        check_switch(folder/SWITCH,revision,version); verify_identity(folder/SWITCH,"switch",version)
+        check_switch(folder/SWITCH,revision,version); verify_identity(folder/SWITCH,"switch",version,revision)
         hashes[SWITCH]=digest(folder/SWITCH)
     return hashes
 

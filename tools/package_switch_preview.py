@@ -10,8 +10,9 @@ import sys
 import tarfile
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
-from package_release import ROOT, require, run, version_check
+from package_release import ROOT, require, run, version_check, stamp_source
 from release_preflight import archive_names, check_switch, digest
+from runtime_identity import verify_identity
 
 BASE_SHA256 = "afe9a8fd599fa147c2d115976e6dbe9e1506f3eb2d2739a0d763e5580172ab1b"
 PRESET = """[preset.0]
@@ -52,7 +53,7 @@ def main():
     src=work/"source";src.mkdir();arc=work/"source.tar"
     run(["git","archive","--output="+str(arc),revision,"--","project.godot","export_presets.cfg","*.tscn","assets","scripts"],cwd=ROOT)
     with tarfile.open(arc) as a:a.extractall(src,filter="data")
-    version=version_check(src);(src/"export_presets.cfg").write_text(PRESET,encoding="utf-8")
+    version=version_check(src);stamp_source(src,revision);(src/"export_presets.cfg").write_text(PRESET,encoding="utf-8")
     home=work/"private-profile";home.mkdir()
     env=dict(os.environ,APPDATA=str(home),LOCALAPPDATA=str(home),XDG_DATA_HOME=str(home/"data"),XDG_CONFIG_HOME=str(home/"cfg"),XDG_CACHE_HOME=str(home/"cache"))
     def engine(label,*commands,cwd=src):
@@ -76,6 +77,7 @@ def main():
     with ZipFile(temp,"x",ZIP_DEFLATED,compresslevel=6) as z:
         for n,b in sorted(files.items()):z.writestr(n,b)
     check_switch(temp,revision,version)
+    verify_identity(temp,"switch",version,revision)
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with temp.open("rb") as srcfile,args.out.open("xb") as outfile:shutil.copyfileobj(srcfile,outfile)
     print("Desktop game-data smoke and Switch archive verification passed; native boot untested.")

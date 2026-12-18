@@ -718,6 +718,7 @@ func hangar():
 	button("Local Versus",Vector2(775,503),315,launch_versus,true)
 	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
 	button("Pilot archive",Vector2(775,593),315,archive.show)
+	archive.hangar_goal()
 	setup_spatial_menu()
 	var best_label=caption("PERSONAL BEST",Vector2(56,594),13,MUTED)
 	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,590) if polish_nightmare else Vector2(179,590),19,ICE)
@@ -728,6 +729,7 @@ func launch_versus():
 	var race = ScoreRace.new()
 	race.name="ScoreRace"
 	race.preferred_pad=menu_pad_device
+	race.set("reduced_motion",reduced_motion)
 	race.return_requested.connect(hangar)
 	race.cue_requested.connect(cue)
 	ui.add_child(race)
@@ -1671,6 +1673,7 @@ func show_pause():
 	action("Cargo manifest",manifest)
 	action("Flight controls",pause_guide)
 	if archive.has_method("pause_save_button"): archive.call("pause_save_button")
+	archive.pause_goal()
 	var chicken := ChickenEvent.find(self)
 	if not chicken.is_empty() and online.mode!=online.GUEST:
 		if not chicken.accepted: action("Investigate chicken signal",chicken_menu_action.bind(true))
@@ -1869,6 +1872,7 @@ func menu_back(device := -1):
 		"difficulty": back_from_difficulty()
 		"modes": leave_modes()
 		"replay": archive.close_replay()
+		"reward_receipt": archive.close_receipt()
 		"damage_report":
 			if archive.damage_back.is_valid(): archive.damage_back.call()
 		"online","online_lobby": online_menu.back()
@@ -4864,7 +4868,7 @@ func show_results():
 		var new_label: String = "Unlocked: "+archive.new_rewards[0]
 		if archive.new_rewards.size()>1: new_label+="  +%d more"%[archive.new_rewards.size()-1]
 		caption(new_label,Vector2(350 if result_view.get("new_rig",false) and online.mode==online.GUEST else 56,503 if online.mode!=online.GUEST else 478),16,GOLD)
-		if not online.running: button("View achievements",Vector2(56,595),265,archive.show.bind("Achievements"))
+		archive.receipt_button()
 	if supported_share():
 		var share_button: Button = button("Copy flight code",Vector2(647,544),215,share_flight)
 		share_button.set_meta("share_flight",true)

@@ -6,7 +6,7 @@ On Windows, install Python 3.12+, Git, Godot 4.7.2 stable and its matching offic
 
 ```powershell
 python tools/package_release.py --check
-python tools/package_release.py --revision HEAD --out .build/release-4.8.0-final
+python tools/package_release.py --revision HEAD --out .build/release-4.9.0-final
 # Or just generate a desktop and browser preview:
 python tools/package_release.py --targets windows web
 ```
@@ -40,7 +40,7 @@ The read-only GitHub Actions preflight runs these on all three OS families when 
 Before publication, validate the actual export directory against the full **source** commit (not a later GitHub Pages-only commit). Start with the six core packages and their manifest in an otherwise clean folder; do not mix in fallback builds, release notes, credentials, or retro archives. A SHA identifies these exact bytes; it is not proof that an unsigned game or specific hardware is trusted.
 
 ```sh
-python tools/release_preflight.py .build/release-4.8.0-final --revision FULL_SOURCE_SHA --version 4.8.0 --write-checksums
+python tools/release_preflight.py .build/release-4.9.0-final --revision FULL_SOURCE_SHA --version 4.9.0 --write-checksums
 ```
 
 To refresh Pages, add `--sync-web docs` to this gate after smoke-testing the exported Web archive. The mirror first checks the checkout: it refuses a build superseded by a game-source commit, uncommitted runtime edits, or generated website files edited by hand. Documentation-only commits and repeated deployment of identical output are safe. Only the allowlisted generated browser files change; the handwritten controller adapter and documentation are retained. Use `--targets windows web` if and only if that is the entire intended preview. For a full release do not select a smaller target set just to make a failure pass.
@@ -48,8 +48,8 @@ To refresh Pages, add `--sync-web docs` to this gate after smoke-testing the exp
 **Optional original Switch homebrew preview**: take the [known 4.4.0 Switch runtime package](https://github.com/calmcc14/Nightwake/releases/download/v4.4.0-console-preview/Nightwake-Switch-Full-Homebrew-Preview.zip), not a retail or Switch 2 package. With Godot 4.7.2 on your build host:
 
 ```sh
-python tools/package_switch_preview.py --base-4-4 PATH_TO_4.4_SWITCH_ZIP --godot PATH_TO_GODOT --revision FULL_SOURCE_SHA --out .build/release-4.8.0-final/Nightwake-Switch-Full-Homebrew-Preview.zip
-python tools/release_preflight.py .build/release-4.8.0-final --revision FULL_SOURCE_SHA --version 4.8.0 --switch --write-checksums
+python tools/package_switch_preview.py --base-4-4 PATH_TO_4.4_SWITCH_ZIP --godot PATH_TO_GODOT --revision FULL_SOURCE_SHA --out .build/release-4.9.0-final/Nightwake-Switch-Full-Homebrew-Preview.zip
+python tools/release_preflight.py .build/release-4.9.0-final --revision FULL_SOURCE_SHA --version 4.9.0 --switch --write-checksums
 ```
 
 This verifies the archived runtime's published digest, retains its native core and licenses, updates its display-version metadata, and packs the selected committed game with Switch feature flags. The exact data pack is launched on desktop Godot. The final gate checks the PCK, NRO asset bounds, version metadata, checksums and recorded source. An actual Switch boot, controller test, compatibility with retail systems or storefront release is **not** implied.
@@ -61,7 +61,7 @@ The release gate reads the packed `project.binary` from every supported artifact
 For desktop builds, on the matching OS run:
 
 ```sh
-python tools/smoke_native.py PATH_TO_EXE_OR_NATIVE_ZIP --version 4.8.0 --sha256 EXPECTED_FULL_SHA256
+python tools/smoke_native.py PATH_TO_EXE_OR_NATIVE_ZIP --version 4.9.0 --sha256 EXPECTED_FULL_SHA256
 ```
 
 This runner validates structure, hash, internal version, and macOS code signature where applicable. It uses a temporary profile, runs a 180-frame headless startup and requires both FlightDeck and FlightGame to load. This is an application startup check, not evidence of live gameplay, hardware rendering, audio, controller or Steam Deck testing. Windows on ARM can run the supplied x86-64 executable under emulation.
@@ -75,3 +75,5 @@ xcodebuild -project NightwakePreview.xcodeproj -scheme NightwakePreview -configu
 An unsigned build is not an iPad update or an App Store submission. Native Apple Silicon simulator play is not supported by this template.
 
 Starting in **4.7**, phones and tablets can play in either landscape direction. Android uses userLandscape, respecting the system rotation preference; iPhone and iPad declare both landscape directions, never portrait. The release gate checks the compiled APK manifest (install ID, version code/name, arm64 ABI and orientation) and the exported Xcode project (install ID, version/build, iPhone/iPad targeting and orientations), independently of the game pack. The macOS bundle must also retain its ID and both version fields. These checks verify settings, not a physical rotation test.
+
+From **4.9**, both exporters write the immutable source commit into the isolated game copy before packing. The release gate reads that commit back from all seven runtime payloads and requires it to match the requested source, even if the display version is identical. The editor checkout is not changed. This distinguishes candidate builds; it is not a digital signature. For a matching desktop artifact, pass the same full commit to `tools/smoke_native.py --revision` as an additional check.

@@ -2,7 +2,7 @@ extends RefCounted
 ## Connects the existing combat, dock, and results screens to the lobby.
 
 const FRAME_INTERVAL = 1.0 / 30.0
-const HUD_FIELDS = ["age", "score", "xp", "level", "chain", "chain_left", "boss_arrived",
+const HUD_FIELDS = ["age", "score", "kills", "best_chain", "xp", "level", "chain", "chain_left", "boss_arrived",
 	"shake", "announcement", "announcement_left", "contract", "contracts_cleared",
 	"active_round", "active_lamps", "wave_delay", "contract_pick", "last_call", "crew_stash",
 	"run_map", "run_mode", "endless_started", "circuit_step", "run_bounty", "queued_route",
@@ -32,6 +32,8 @@ var session
 var revision = 0
 var _last_phase = []
 var _frame_clock = 0.0
+var _counts_clock := 0.0
+var _sent_counts: Dictionary = {}
 var _sounds = []
 var _dash_pending = false
 var _dock_pending = false
@@ -45,6 +47,7 @@ func _init(flight, online):
 	session = online
 	session.phase_received.connect(_receive_phase)
 	session.frame_received.connect(_receive_frame)
+	session.seat_counts_received.connect(_receive_seat_counts)
 	session.pause_requested.connect(_remote_pause)
 	session.dock_requested.connect(_remote_dock)
 	session.dock_received.connect(_dock_receipt)
@@ -56,6 +59,8 @@ func start(crew: Array):
 func reset():
 	_last_phase.clear()
 	_frame_clock = 0
+	_counts_clock=0
+	_sent_counts.clear()
 	_sounds.clear()
 	_dash_pending = false
 	_dock_pending = false
@@ -92,6 +97,11 @@ func tick(dt: float):
 		return
 	if session.mode == session.HOST:
 		sync_phase()
+		if game.state=="flight":
+			_counts_clock-=dt
+			if _counts_clock<=0.0:
+				_counts_clock=.25
+				_sync_seat_counts()
 	_frame_clock += dt
 	if _frame_clock < FRAME_INTERVAL or game.state != "flight":
 		return
@@ -106,6 +116,26 @@ func tick(dt: float):
 		session.send_frame(revision, _capture_frame())
 		_sounds.clear()
 
+# A device computes its pinned goal from its own bank, plus these five actions
+# from its host-simulated ship. Do not send achievement names or saved totals.
+func _sync_seat_counts():
+	for peer in session.guests:
+		var slot:int=session.pilot_slot(peer)
+		if slot<1 or slot>=game.pilots.size():continue
+		var stats:Dictionary=game.pilots[slot].get("collection_stats",{})
+		var row:=PackedInt32Array()
+		for key in session.ACTION_COUNTS: row.append(maxi(0,int(stats.get(key,0))))
+		if _sent_counts.get(peer)!=row:
+			_sent_counts[peer]=row
+			session.send_seat_counts(peer,revision,row)
+
+func _receive_seat_counts(at_revision:int,row:PackedInt32Array):
+	var slot:int=game.online_pilot
+	if at_revision!=revision or game.state!="flight" or slot<1 or slot>=game.pilots.size(): return
+	var stats:Dictionary=game.pilots[slot].get("collection_stats",{})
+	for i in row.size(): stats[session.ACTION_COUNTS[i]]=row[i]
+	game.pilots[slot].collection_stats=stats
+
 func remote_input_fresh(pilot := 1) -> bool:
 	return Time.get_ticks_msec() - session.controls(pilot).get("at", -1000) < 350
 
@@ -116,7 +146,7 @@ func sync_phase():
 	if session.mode != session.HOST or not session.running:
 		return
 	var phase = "pause" if game.state in ["pause", "pause_help", "manifest"] else str(game.state)
-	if game.result_recorded and phase in ["damage_report","replay"]: phase="results"
+	if game.result_recorded and phase in ["damage_report","replay","reward_receipt"]: phase="results"
 	var signature = [phase]
 	var dock_pilots = []
 	if phase=="flight":
@@ -156,8 +186,33 @@ func sync_phase():
 		"boss_started_at": game.boss_started_at, "boss_clear_seconds": game.boss_clear_seconds,
 		"dock": game.dock,
 		"next_dock": game.next_dock, "won": _won, "kills": game.kills, "best_chain": game.best_chain
-	}, _dock_revisions)
+	}, _dock_revisions, _public_pilot_rows(phase))
 	_sounds.clear()
+
+# Other devices need the public ship and its visible offers, not its owner's
+# complete wishlist, lifetime unlock lists, private damage report or counters.
+func _public_pilot_rows(phase:String) -> Array:
+	var visible:Dictionary={}
+	var visible_masteries:Dictionary={}
+	if phase=="shop":
+		for entry in game.dock:
+			for key in entry.stock:
+				visible[key]=true
+				var item:Array=game.GOODS.get(key,[])
+				if item.size()>3 and game.Catalog.MASTERY_HULLS.has(item[3]):
+					visible_masteries[game.Catalog.MASTERY_HULLS[item[3]]]=true
+	var rows:Array=[]
+	for q in game.pilots:
+		var row:Dictionary=q.duplicate()
+		for field in ["unlocked_pets","collection_stats","mastery","revives_done","last_hits","damage_sources"]:
+			row.erase(field)
+		for field in ["wishlist","collection_items","pet_owned","blueprints"]:
+			var needed:Dictionary=visible_masteries if field=="blueprints" else visible
+			if phase=="shop" and q.has(field):
+				row[field]=q[field].filter(func(k):return needed.has(k))
+			else:row.erase(field)
+		rows.append(row)
+	return rows
 
 func dock_action(action: String, item := "", pilot := 0):
 	if session.running:

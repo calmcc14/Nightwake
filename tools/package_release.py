@@ -14,6 +14,7 @@ import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from apple_slices import correct_export, verify_xcode
 from install_identity import verify_android, verify_ios, MAC_ID
+from runtime_identity import verify_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT_INPUTS = ("project.godot", "export_presets.cfg", "*.tscn", "assets", "scripts", "docs/nes-controller.js")
@@ -28,6 +29,15 @@ TARGETS = {
 
 def run(cmd, **kw):
     return subprocess.run([str(x) for x in cmd], check=True, **kw)
+
+def stamp_source(src, revision):
+    """Write nonsecret provenance only into the commit's isolated export copy."""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",revision):
+        raise ValueError("expected an immutable full git commit")
+    path=src/"project.godot"; data=path.read_text(encoding="utf-8")
+    if re.search(r"^\[nightwake_build\]\s*$",data,re.M):
+        raise ValueError("nightwake_build is reserved for release provenance")
+    path.write_bytes((data.rstrip()+"\n\n[nightwake_build]\nsource_commit=\""+revision+"\"\n").encode("utf-8"))
 
 def version_check(src):
     def field(data, key):
@@ -132,6 +142,7 @@ def main():
     with tarfile.open(tar) as a:
         a.extractall(src, filter="data")
     version = version_check(src)
+    stamp_source(src,commit)
     cfg = src/"export_presets.cfg"
     # Valid placeholder required for project-only export; Xcode users select their own team.
     cfg.write_text(cfg.read_text(encoding="utf-8").replace('application/app_store_team_id=""',
@@ -178,6 +189,7 @@ def main():
         else:
             file=file.rename(out/file.name)
         verify(target,file,version)
+        verify_identity(file,target,version,commit)
         if target=="windows":
             smoke = release/"runtime-smoke"; smoke.mkdir()
             godot("windows-smoke","--quit-after","120",exe=file,cwd=smoke)

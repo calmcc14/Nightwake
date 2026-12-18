@@ -1,4 +1,5 @@
 """Read Nightwake's actual project settings out of a Godot 4.7.2 exported game. No game code is run."""
+import re
 from pathlib import Path
 from struct import unpack_from
 from zipfile import ZipFile
@@ -19,12 +20,12 @@ def read_settings(data):
     for _ in range(count):
         n=u32(f);expect(0<n<=4096,"invalid setting key length");key=exact(f,n).decode("utf-8")
         n=u32(f);expect(n<=1024*1024,"oversized setting value");val=exact(f,n)
-        if key in required:
+        if key in required or key=="nightwake_build/source_commit":
             expect(key not in found and len(val)>=8,"duplicate or truncated identity setting")
             kind,size=unpack_from("<II",val); expect(kind==4 and 0<size<=len(val)-8,"invalid identity setting")
             found[key]=val[8:8+size].decode("utf-8")
     expect(f.read(1)==b"","unexpected data after project settings")
-    expect(found.keys()==required,"missing runtime identity");return found
+    expect(required<=found.keys(),"missing runtime identity");return found
 
 def settings_in_pack(f,embedded=False):
     f.seek(0,2); total=f.tell(); begin=0; length=total
@@ -67,9 +68,14 @@ def runtime_identity(path,target):
             embedded=False
         with z.open(name) as f:return settings_in_pack(f,embedded)
 
-def verify_identity(artifact,target,version):
+def verify_identity(artifact,target,version,expected_revision=None):
     found=runtime_identity(Path(artifact),target)
     expect(found["application/config/name"]=="Nightwake","unexpected game inside artifact")
     expect(found["application/config/version"]==version,f"{target}: embedded game is {found['application/config/version']}, expected {version}")
     expect(found["application/run/main_scene"]=="res://FlightDeck.tscn",f"{target}: embedded entry scene mismatch")
+    stamp=found.get("nightwake_build/source_commit")
+    if stamp is not None or tuple(map(int,version.split(".")))>=(4,9,0):
+        expect(isinstance(stamp,str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",stamp),f"{target}: missing or invalid embedded source commit")
+        if expected_revision is not None:
+            expect(stamp==expected_revision,f"{target}: embedded source commit {stamp} does not match requested {expected_revision}")
     return found

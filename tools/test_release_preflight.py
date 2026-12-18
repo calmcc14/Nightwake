@@ -10,8 +10,9 @@ import release_preflight as gate
 import runtime_identity as identity
 
 SHA="c"*40; V="4.5.0"
-def fixture_pack(version, duplicate=False):
+def fixture_pack(version, duplicate=False, revision=None):
     kv={"application/config/name":"Nightwake","application/config/version":version,"application/run/main_scene":"res://FlightDeck.tscn"}
+    if revision is not None:kv["nightwake_build/source_commit"]=revision
     entry=lambda b: struct.pack("<I",len(b))+b
     cfg=b"ECFG"+struct.pack("<I",len(kv))
     for key,value in kv.items():
@@ -53,6 +54,15 @@ class ReleaseGate(unittest.TestCase):
             if ok:self.assertEqual(identity.settings_in_pack(f,True)["application/config/version"],V)
             else:
                 with self.assertRaisesRegex(ValueError,"PCK directory"):identity.settings_in_pack(f,True)
+    def test_same_version_rehashed_candidate_must_have_the_right_embedded_commit(self):
+        version="4.9.0";self.data["version"]=version
+        for commit,ok in [(SHA,True),("e"*40,False),(None,False),("not-a-hash",False)]:
+            pack=fixture_pack(version,revision=commit)
+            self.exe.write_bytes(self.pe+pack+struct.pack("<Q",len(pack))+b"GDPC")
+            self.row.update(bytes=self.exe.stat().st_size,sha256=gate.digest(self.exe));self.write()
+            if ok:gate.validate(self.p,SHA,version,["windows"])
+            else:
+                with self.assertRaisesRegex(ValueError,"embedded source commit"):gate.validate(self.p,SHA,version,["windows"])
     def test_malformed_pack(self):
         with self.assertRaisesRegex(ValueError,"project.binary"):
             identity.settings_in_pack(io.BytesIO(fixture_pack(V,True)))

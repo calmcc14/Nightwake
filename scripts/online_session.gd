@@ -9,6 +9,7 @@ signal changed
 signal partner_lost
 signal phase_received(revision: int, data: Dictionary)
 signal frame_received(revision: int, data: Array)
+signal seat_counts_received(revision: int, counts: PackedInt32Array)
 signal pause_requested
 signal dock_requested(peer_id: int, revision: int, action: String, item: String)
 signal dock_received(revision: int)
@@ -16,8 +17,9 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-# Wing Link draw rows and exact checkpoint provenance are part of the wire format.
-const PROTOCOL = "NW20"
+# Team bests and owner-only action counts for live achievement estimates.
+const PROTOCOL = "NW21"
+const ACTION_COUNTS := ["crystals","dashes","hits","purchases","revives"]
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -372,7 +374,7 @@ func host_internet() -> bool:
 	_router_transport = transport
 	_router_cancelled = false
 	_matching = true
-	_set_note("Opening a temporary internet port…")
+	_set_note("Opening a temporary internet portâ€¦")
 	return true
 
 func is_automatic_host() -> bool:
@@ -498,7 +500,7 @@ func _resolve_short_invite(code: String):
 	_matching = true
 	_search_revision += 1
 	var attempt: int = _search_revision
-	_set_note("Looking up invite code…")
+	_set_note("Looking up invite codeâ€¦")
 	var response: Dictionary = await _lan.search(get_tree(), PROTOCOL, code)
 	if attempt != _search_revision:
 		return
@@ -550,7 +552,7 @@ func find_public(random := false, wifi := false):
 	var attempt: int = _search_revision
 	var results: Array = wifi_rooms if wifi else directory.rooms
 	results.clear()
-	_set_note("Looking for Wi-Fi games…" if wifi else "Searching for public servers…")
+	_set_note("Looking for Wi-Fi gamesâ€¦" if wifi else "Searching for public serversâ€¦")
 	var response: Dictionary
 	if wifi or directory_url.is_empty():
 		response = await _lan.search(get_tree(),PROTOCOL)
@@ -603,7 +605,7 @@ func _join(endpoint: String, endpoint_port: int, host_id: String, key: String, o
 	_allow_public = open
 	mode = GUEST
 	_deadline = Time.get_ticks_msec() + timeout
-	note = _localized("Connecting to %s…") % endpoint
+	note = _localized("Connecting to %sâ€¦") % endpoint
 	save_profile(pilot_name, address, port)
 	if multiplayer is SceneMultiplayer:
 		multiplayer.server_relay = false
@@ -1045,7 +1047,7 @@ func acknowledge_dock(id: int, revision: int):
 func _dock_receipt(revision: int):
 	if mode == GUEST and has_partner(): dock_received.emit(revision)
 
-func send_phase(revision: int, data: Dictionary, dock_revisions := {}):
+func send_phase(revision: int, data: Dictionary, dock_revisions := {}, public_pilots := []):
 	if mode != HOST:
 		return
 	if data.state == "flight":
@@ -1056,9 +1058,24 @@ func send_phase(revision: int, data: Dictionary, dock_revisions := {}):
 		_flight_revision = 0
 	_pause_revision = revision if data.state == "pause" else 0
 	for id in guests:
-		data.pilot = pilot_slot(id)
-		data.guest_dock_revision = dock_revisions.get(id, 0)
-		_phase.rpc_id(id, revision, data)
+		var packet:=data.duplicate()
+		var slot:=pilot_slot(id)
+		packet.pilot=slot
+		packet.guest_dock_revision=dock_revisions.get(id,0)
+		if data.has("pilots"):
+			if public_pilots.size()!=data.pilots.size() or slot<1 or slot>=public_pilots.size(): continue
+			packet.pilots=public_pilots.duplicate()
+			packet.pilots[slot]=data.pilots[slot]
+		_phase.rpc_id(id,revision,packet)
+
+func send_seat_counts(id: int, revision: int, counts: PackedInt32Array):
+	if mode==HOST and running and guests.has(id):
+		_seat_counts.rpc_id(id,revision,counts)
+
+@rpc("authority","call_remote","reliable")
+func _seat_counts(revision: int, counts: PackedInt32Array):
+	if mode==GUEST and running and has_partner() and counts.size()==ACTION_COUNTS.size():
+		seat_counts_received.emit(revision,counts)
 
 @rpc("authority", "call_remote", "reliable")
 func _phase(revision: int, data: Dictionary):

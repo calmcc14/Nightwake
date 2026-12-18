@@ -80,6 +80,9 @@ var replay_seek:Control
 var replay_play:Button
 var replay_speed_button:Button
 var replay_counter:Label
+const GoalUI=preload("res://scripts/tracked_unlock.gd")
+var new_reward_rows:Array=[]
+var receipt_back:Callable
 const ClipStore=preload("res://scripts/clip_store.gd")
 const SeekBar=preload("res://scripts/replay_seek_bar.gd")
 const SPEEDS=[.5,1.,2.]
@@ -100,6 +103,7 @@ func _init(flight):
 		if not profile.get(field) is Dictionary: profile[field]={}
 	if not profile.get("log") is Array: profile.log=[]
 	clips=ClipStore.load_clips(clip_path())
+	profile.tracked_goal=tracked_goal()
 
 func clip_path() -> String:
 	return game.settings_path.get_basename()+".clips"
@@ -127,6 +131,8 @@ func start_flight(is_resumed: bool):
 	next_route=game.age
 	resumed=is_resumed
 	result_record={}
+	new_rewards.clear()
+	new_reward_rows.clear()
 	session_key=""
 	game.ghost_route=PackedVector3Array()
 	if game.supported_share():
@@ -192,6 +198,7 @@ func collect_transmission(number: int):
 
 func result(won: bool, pilot: int):
 	new_rewards.clear()
+	new_reward_rows.clear()
 	if game.pilots.is_empty() or game.run_mode=="Test Range": return
 	var lead: Dictionary = game.pilots[pilot]
 	var cleared_hulls: Array = []
@@ -217,6 +224,7 @@ func result(won: bool, pilot: int):
 	if game.run_mode=="Boss Circuit":
 		result_record.merge(game.CircuitJournal.summarize(game,won,profile.circuit_bests))
 	update_achievements(won,pilots)
+	result_record.reward_receipt=new_reward_rows.duplicate(true)
 	profile.log.push_front(result_record)
 	while profile.log.size()>24: profile.log.pop_back()
 	if not session_key.is_empty() and route.size()>1:
@@ -283,6 +291,10 @@ func draw_log(page: int, selected: int):
 	game.wrapped_caption("Damage · "+names(selected_flight.damage),Vector2(450,421),617,15,game.GOLD)
 	if not selected_flight.last_hits.is_empty():
 		game.button("Damage report",Vector2(450,480),235,damage_report.bind(selected_flight,show.bind("Flight log",page,selected)))
+	var receipt=selected_flight.get("reward_receipt",[])
+	if receipt is Array and not receipt.is_empty():
+		var receipt_btn:Button=game.button(GoalUI.msg(self,"Reward receipt (%d)")%receipt.size(),Vector2(708,480),250,open_archived_receipt.bind(receipt,page,selected))
+		receipt_btn.set_meta("archived_receipt",true)
 	page_buttons("Flight log",page,logs.size())
 
 func names(values: Dictionary) -> String:
@@ -436,8 +448,9 @@ func paint_available(kind: String, name_key: String) -> bool:
 	var gate: String = choices[name_key][1]
 	return gate.is_empty() or profile.trophies.has(gate) or has_unlock(kind,name_key)
 
-func update_achievements(won: bool, participating: Array):
-	var totals: Dictionary = profile.totals
+# One calculation serves the checkpoint-free preview and the authoritative result.
+func flight_totals(won: bool, participating: Array, finished:bool) -> Dictionary:
+	var totals: Dictionary = profile.totals.duplicate(true)
 	for key in ["kills","contracts","clean"]:
 		var fields := {"kills":"kills","contracts":"contracts_cleared","clean":"clean_contracts"}
 		totals[key]=int(totals.get(key,0))+game.get(fields[key])
@@ -446,7 +459,7 @@ func update_achievements(won: bool, participating: Array):
 		for q in participating:
 			amount+=int(q.get("collection_stats",{}).get(key,0))
 		totals[key]=int(totals.get(key,0))+amount
-	totals.runs=int(totals.get("runs",0))+1
+	if finished: totals.runs=int(totals.get("runs",0))+1
 	totals.score=maxi(totals.get("score",0),game.score)
 	totals.chain=maxi(totals.get("chain",0),game.best_chain)
 	if game.run_mode not in ["Bounty Board","Boss Circuit"]:
@@ -458,11 +471,19 @@ func update_achievements(won: bool, participating: Array):
 			totals[key]=int(totals.get(key,0))+1
 		if game.squad>1: totals.coop_wins=int(totals.get("coop_wins",0))+1
 		if game.run_danger==6 and game.boss_arrived: totals.nightmare=int(totals.get("nightmare",0))+1
+	return totals
+
+func update_achievements(won:bool, participating:Array):
+	var totals:=flight_totals(won,participating,true)
+	profile.totals=totals
 	for row in Collection.ACHIEVEMENTS:
 		if int(totals.get(row[1],0))>=row[2] and not profile.achievements.has(row[0]):
 			profile.achievements[row[0]]=Time.get_date_string_from_system()
 			profile.unlocks[Collection.reward_key(row[4],row[5])]=true
 			new_rewards.append("%s (%s)"%[row[5],row[4]])
+			new_reward_rows.append({"achievement":row[0],"kind":row[4],"reward":row[5]})
+	# Never retain a completed target, including after opening an older save.
+	profile.tracked_goal=tracked_goal()
 
 func collection_pages(tab: String, page: int, pages: int):
 	if pages<=1: return
@@ -470,19 +491,49 @@ func collection_pages(tab: String, page: int, pages: int):
 	game.caption("%d / %d"%[page+1,pages],Vector2(780,566),15,game.MUTED)
 	game.button("Next",Vector2(863,556),130,show.bind(tab,posmod(page+1,pages)))
 
-func draw_achievements(page: int):
-	var all: Array = Collection.ACHIEVEMENTS
-	game.caption("%d / %d unlocked  /  Progress is counted when a flight ends."%[profile.achievements.size(),all.size()],Vector2(78,184),18,game.ICE)
-	var index := 0
-	for row in all.slice(page*8,page*8+8):
-		var position := Vector2(78+511*(index%2),220+int(index/2)*74)
-		var earned: bool = profile.achievements.has(row[0])
-		game.caption(row[0]+("  [UNLOCKED]" if earned else "  %d/%d"%[mini(profile.totals.get(row[1],0),row[2]),row[2]]),position,19,game.GOLD if earned else game.WHITE)
-		game.caption(row[3],position+Vector2(0,23),15,game.MUTED)
-		game.caption("Reward: %s (%s)"%[row[5],row[4]],position+Vector2(0,44),15,game.ICE)
-		index+=1
-	game.button("Legacy trophies",Vector2(338,556),210,show.bind("Legacy trophies"))
-	collection_pages("Achievements",page,ceili(all.size()/8.0))
+func achievement_row(key:String)->Array:
+	for row in Collection.ACHIEVEMENTS:
+		if row[0]==key:return row
+	return []
+
+func tracked_goal()->String:
+	var key=profile.get("tracked_goal","")
+	if key is String and not key.is_empty() and not profile.achievements.has(key) and not achievement_row(key).is_empty():return key
+	return ""
+
+func track_goal(key:String)->bool:
+	if not key.is_empty() and (achievement_row(key).is_empty() or profile.achievements.has(key)):return false
+	profile.tracked_goal=key
+	commit()
+	return true
+
+func goal_progress()->Dictionary:
+	var key:=tracked_goal()
+	if key.is_empty():return {}
+	var row:=achievement_row(key)
+	var stat:String=row[1]
+	var target:int=row[2]
+	var banked:=clampi(int(profile.totals.get(stat,0)),0,target)
+	var eligible:bool=game.run_mode!="Test Range" and not game.pilots.is_empty() and not game.result_recorded and game.state in ["flight","pause","pause_help","manifest","shop","upgrade"]
+	var projected:=banked
+	if eligible:
+		var crew:Array=game.pilots
+		if game.online_pilot>=0:
+			crew=[game.pilots[game.online_pilot]] if game.online_pilot<game.pilots.size() else []
+		projected=clampi(int(flight_totals(false,crew,false).get(stat,0)),banked,target)
+	return {"key":key,"banked":banked,"projected":projected,"target":target,"eligible":eligible}
+
+func draw_achievements(page:int):GoalUI.draw(self,page)
+func hangar_goal():GoalUI.hangar(self)
+func pause_goal():GoalUI.paused(self)
+func receipt_button():GoalUI.receipt_button(self,new_reward_rows,Vector2(56,595),game.show_results)
+func show_receipt(page:=0):
+	GoalUI.receipt(self,new_reward_rows,page,game.show_results)
+func open_archived_receipt(rows:Array,page:int,selected:int):
+	GoalUI.receipt(self,rows,0,show.bind("Flight log",page,selected))
+func close_receipt():
+	if receipt_back.is_valid():receipt_back.call()
+	else:game.show_results()
 
 func draw_pets(page: int):
 	game.button("Pilot %d  /  %s" % [pet_pilot+1,equipped_pet(pet_pilot) if not equipped_pet(pet_pilot).is_empty() else "No pet"],Vector2(78,181),275,switch_pet_pilot.bind(page))

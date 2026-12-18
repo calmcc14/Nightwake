@@ -1,5 +1,13 @@
 # Nightwake
 
+## What's new in 4.9.0
+
+- Local Versus now supports optional computer rivals Cadet and Ace, using the same health, movement, and scoring rules as players. Human vs. human remains the default.
+- Select and pin an achievement in Pilot Archive, view banked and current-flight progress, and see every new reward in your flight receipt.
+- Online pilots receive their own live action progress without sharing their private profile history.
+- Mobile Versus pauses safely when the app backgrounds; invulnerable ships stay visible under Reduced Motion.
+
+
 ## What's new in 4.8.0
 
 - Wing Link unlocks a bonus ability for the equipped pet when you own two distinct matching pieces of gear. All 15 pet categories are supported, and the normal shop previews progress.
