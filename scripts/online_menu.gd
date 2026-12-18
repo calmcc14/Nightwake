@@ -82,6 +82,15 @@ func _show_connect():
 		"address": _join_by_address(connecting)
 		"friends": _friends(connecting)
 	var back_button: Button = game.button("Cancel connection" if connecting else "Return to hangar", Vector2(56, 580), 280, back)
+	if not session.last_host_name().is_empty():
+		var rejoin: Button = game.button("Rejoin last lobby", Vector2(369, 580), 400, _rejoin, true)
+		rejoin.text += "  /  " + session.last_host_name()
+		rejoin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		rejoin.set_meta("rejoin_lobby", true)
+		rejoin.tooltip_text = game.localized("Last host: %s") % session.last_host_name()
+		rejoin.disabled = connecting
+		var forget: Button = game.button("Forget lobby", Vector2(789, 580), 306, session.forget_last_lobby)
+		forget.disabled = connecting
 	game.setup_spatial_menu(_fields_and_lists)
 	if connecting:
 		back_button.grab_focus()
@@ -351,6 +360,10 @@ func _paste_and_join():
 		invite = code
 	_save_draft()
 	session.join_invite(code)
+
+func _rejoin():
+	_save_draft()
+	session.rejoin_last_lobby()
 
 func _join_direct():
 	_save_draft()

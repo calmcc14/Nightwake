@@ -1,4 +1,5 @@
 """Small offline fixtures for release gates. No console or device is required."""
+import io
 import json
 from pathlib import Path
 import struct
@@ -6,13 +7,27 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 import release_preflight as gate
+import runtime_identity as identity
+from test_apple_slices import Slices  # covered by the three-OS release gate
 
 SHA="c"*40; V="4.5.0"
+def fixture_pack(version, duplicate=False):
+    kv={"application/config/name":"Nightwake","application/config/version":version,"application/run/main_scene":"res://FlightDeck.tscn"}
+    entry=lambda b: struct.pack("<I",len(b))+b
+    cfg=b"ECFG"+struct.pack("<I",len(kv))
+    for key,value in kv.items():
+        val=struct.pack("<II",4,len(value))+value.encode()
+        cfg+=entry(key.encode())+entry(val)
+    name=b"project.binary".ljust(16,bytes(1))
+    member=entry(name)+struct.pack("<QQ",0,len(cfg))+bytes(20)
+    return b"GDPC"+struct.pack("<5IQQ",4,4,7,2,2,40,40+len(cfg))+cfg+struct.pack("<I",2 if duplicate else 1)+member*(2 if duplicate else 1)
+
 class ReleaseGate(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.p=Path(self.temp.name); self.exe=self.p/"Nightwake.exe"
         pe=bytearray(2048);pe[:2]=b"MZ";struct.pack_into("<I",pe,60,128);pe[128:134]=b"PE\0\0\x64\x86"
+        self.pe=bytes(pe);pack=fixture_pack(V);pe+=pack+struct.pack("<Q",len(pack))+b"GDPC"
         self.exe.write_bytes(pe); self.row={"name":self.exe.name, "sha256":gate.digest(self.exe),"bytes":len(pe)}
         self.data={"version":V,"git_commit":SHA,"godot":"4.7.2.stable.fixture","artifacts":[self.row]};self.write()
     def write(self): (self.p/"manifest.json").write_text(json.dumps(self.data))
@@ -22,11 +37,18 @@ class ReleaseGate(unittest.TestCase):
         self.data["git_commit"]="a"*40;self.write()
         with self.assertRaisesRegex(ValueError,"another release"): self.run_gate()
     def test_corrupt_equal_size(self):
-        self.exe.write_bytes(b"x"*2048)
+        self.exe.write_bytes(b"x"*self.row["bytes"])
         with self.assertRaisesRegex(ValueError,"SHA-256"):self.run_gate()
     def test_mislabeled_binary(self):
-        self.exe.write_bytes(b"x"*2048);self.row["sha256"]=gate.digest(self.exe);self.write()
+        self.exe.write_bytes(b"x"*self.row["bytes"]);self.row["sha256"]=gate.digest(self.exe);self.write()
         with self.assertRaisesRegex(ValueError,"header"):self.run_gate()
+    def test_wrong_embedded_game_even_if_manifest_is_rehashed(self):
+        pack=fixture_pack("4.4.9");self.exe.write_bytes(self.pe+pack+struct.pack("<Q",len(pack))+b"GDPC")
+        self.row.update(bytes=self.exe.stat().st_size,sha256=gate.digest(self.exe));self.write()
+        with self.assertRaisesRegex(ValueError,"embedded game is"):self.run_gate()
+    def test_malformed_pack(self):
+        with self.assertRaisesRegex(ValueError,"project.binary"):
+            identity.settings_in_pack(io.BytesIO(fixture_pack(V,True)))
     def test_duplicate(self):
         self.data["artifacts"].append(self.row);self.write()
         with self.assertRaisesRegex(ValueError,"duplicate"):self.run_gate()

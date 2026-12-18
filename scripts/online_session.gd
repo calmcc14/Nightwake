@@ -16,8 +16,8 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-# Dispatch routes introduce new objective kinds and synced presentation data.
-const PROTOCOL = "NW17"
+# Frame chunks can arrive out of order; Route Map peers share one frozen pool.
+const PROTOCOL = "NW18"
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -81,6 +81,8 @@ var _expected_host = ""
 var _join_address = ""
 var _join_port = PORT
 var _allow_public = false
+# Memory only. A direct invite's room key should never be written to the pilot profile.
+var _last_lobby: Dictionary = {}
 var _challenge_key = ""
 var _flight_revision = 0
 var _pause_revision = 0
@@ -88,9 +90,8 @@ var _deadline = 0
 var _closing = false
 var _departures_pending = false
 var _frame_serial = 0
-var _partial_serial = -1
-var _partial_offset = 0
-var _partial_frame := PackedByteArray()
+var _complete_serial := -1
+var _frame_window: Dictionary = {}
 var _match_queue: Array = []
 var _matching = false
 var _search_revision = 0
@@ -525,6 +526,18 @@ func join_friend(id: String) -> bool:
 		return false
 	return _join(friend.address, friend.port, id, "")
 
+func last_host_name() -> String:
+	return _last_lobby.get("name","")
+
+func forget_last_lobby():
+	_last_lobby.clear()
+	changed.emit()
+
+func rejoin_last_lobby() -> bool:
+	if mode != OFFLINE or _matching or _last_lobby.is_empty():
+		return false
+	return _join(_last_lobby.address, _last_lobby.port, _last_lobby.host, _last_lobby.key, _last_lobby.open)
+
 func join_address(endpoint: String, endpoint_port: int) -> bool:
 	return _join(endpoint, endpoint_port, "", "", true)
 
@@ -624,7 +637,8 @@ func close(message := "", retry := false):
 	lan_available = false
 	_lan.close()
 	_departures_pending = false
-	_partial_frame.clear()
+	_frame_window.clear()
+	_complete_serial = -1
 	_room_key = ""
 	_join_key = ""
 	_expected_host = ""
@@ -808,10 +822,17 @@ func _welcome(id: String, display_name: String, proof: String, listed: bool):
 	if _expected_host.length() == INVITE_HOST_BYTES * 2:
 		matches_host = id.to_lower().begins_with(_expected_host)
 	var expected := matches_host and (not _join_key.is_empty() or authenticated)
+	# An address can be reused. A rejoin must land in the remembered pilot's room,
+	# even if somebody else now hosts a public game on the same IP and port.
+	if _allow_public and not _expected_host.is_empty() and not matches_host:
+		_join_failed("That lobby now belongs to another pilot. Find a new game or ask for an invite.")
+		return
 	if not _is_key(id) or not (expected or (_allow_public and listed)):
 		_join_failed("This lobby belongs to a different pilot. Ask for a fresh invite code.")
 		return
 	_host = {"profile": id, "name": _clean_name(display_name), "authenticated": authenticated}
+	_last_lobby = {"host": id, "name": _host.name, "address": _join_address, "port": _join_port,
+		"key": _join_key, "open": _allow_public}
 	_deadline = 0
 	_match_queue.clear()
 	_update_friend(SERVER)
@@ -1044,27 +1065,39 @@ func send_frame(revision: int, data: Array):
 		for id in guests:
 			_frame.rpc_id(id,revision,_frame_serial,bytes.size(),compressed.size(),offset,chunk)
 
-@rpc("authority", "call_remote", "unreliable_ordered", 2)
+# Independent, numbered chunks avoid ENet's ordered-unreliable sequencing discarding
+# useful earlier fragments. Keep at most two snapshots, never rewind the simulation.
+@rpc("authority", "call_remote", "unreliable", 2)
 func _frame(revision: int, serial: int, size: int, total: int, offset: int, chunk: PackedByteArray):
-	if mode != GUEST or not running or size <= 0 or size > MAX_FRAME_BYTES or total <= 0 or total > MAX_FRAME_BYTES:
+	if mode != GUEST or not running or serial <= _complete_serial or size <= 0 or size > MAX_FRAME_BYTES or total <= 0 or total > MAX_FRAME_BYTES:
 		return
-	if offset<0 or offset>=total or chunk.size()!=mini(FRAME_CHUNK_BYTES,total-offset):
+	if offset < 0 or offset >= total or offset % FRAME_CHUNK_BYTES != 0 or chunk.size() != mini(FRAME_CHUNK_BYTES,total-offset):
 		return
-	if offset==0:
-		_partial_serial=serial
-		_partial_offset=0
-		_partial_frame.clear()
-	if serial!=_partial_serial or offset!=_partial_offset:
+	if not _frame_window.has(serial):
+		if _frame_window.size() == 2:
+			var oldest: int = _frame_window.keys().min()
+			if serial < oldest: return
+			_frame_window.erase(oldest)
+		_frame_window[serial] = {"revision":revision, "size":size, "total":total, "parts":{}, "received":0}
+	var snapshot: Dictionary = _frame_window[serial]
+	if snapshot.revision != revision or snapshot.size != size or snapshot.total != total or snapshot.parts.has(offset):
 		return
-	_partial_frame.append_array(chunk)
-	_partial_offset+=chunk.size()
-	if _partial_offset!=total:
-		return
-	var bytes := _partial_frame.decompress(size,FRAME_COMPRESSION)
-	_partial_frame.clear()
+	snapshot.parts[offset] = chunk
+	snapshot.received += chunk.size()
+	if snapshot.received != total: return
+	var packed := PackedByteArray()
+	# Aligned, bounded nonoverlapping chunks that sum to total cover every offset.
+	for start in range(0,total,FRAME_CHUNK_BYTES):
+		packed.append_array(snapshot.parts[start])
+	_frame_window.erase(serial)
+	var bytes := packed.decompress(size,FRAME_COMPRESSION)
 	if bytes.size()!=size: return
 	var data = bytes_to_var(bytes)
-	if data is Array: frame_received.emit(revision,data)
+	if data is Array:
+		_complete_serial = serial
+		for previous in _frame_window.keys():
+			if previous < serial: _frame_window.erase(previous)
+		frame_received.emit(revision,data)
 
 func _flight_sender() -> Dictionary:
 	if mode != HOST or not running:

@@ -236,6 +236,7 @@ var seed_source: Dictionary = {}
 var launch_loadouts: Array = []
 var mode_back_to_difficulty := false
 var queued_route := 0
+var run_route_pool: Array = []
 var boss_started_at := -1.0
 var boss_clear_seconds := -1.0
 var archive
@@ -285,8 +286,10 @@ func begin_round():
 	var number := planned_round()
 	if active_round==number: return
 	active_round=number
+	var expedition: Dictionary={}
 	if run_mode=="Route Map" and number>1:
-		run_map=stage_for_round(number)
+		expedition=route_cards(number)[queued_route]
+		run_map=expedition.map
 		active_lamps.clear()
 		announce("ROUTE   /   "+run_map.to_upper())
 	if number==14 and last_call and run_mode!="Route Map":
@@ -298,7 +301,7 @@ func begin_round():
 	if number<=survival_waves() or endless_started:
 		spawn_ore_deposit()
 		if run_mode=="Route Map" and number>1 and queued_route==1: spawn_ore_deposit()
-	start_contract(number)
+	start_contract(number,expedition)
 	round_event=event_rounds.get(number, "")
 	if round_event=="elite": spawn_enemy("elite")
 	if not round_event.is_empty(): announce("ROUND %02d / %s INCOMING"%[number,round_event.to_upper()])
@@ -342,13 +345,15 @@ func place_transmission(number: int):
 		site=safe_flight_site(center,wreck_site-center,24.0)
 	salvage.append({"p":site,"used":false,"transmission":code})
 
-func start_contract(number: int):
+func start_contract(number: int, expedition: Dictionary={}):
 	contract={}
 	if number<=0 or (number>survival_waves() and not endless_started): return
 	var kind: String = FlightContracts.SCHEDULE[(number-1)%FlightContracts.SCHEDULE.size()]
 	if run_mode=="Bounty Board": kind=FlightModes.BOUNTIES[run_bounty][5]
-	if run_mode=="Route Map" and number>1: kind="relay" if queued_route==0 else "ore"
 	var alternate_reward := ""
+	if not expedition.is_empty():
+		kind=expedition.contract
+		alternate_reward=expedition.reward
 	if dispatch_available(number) and not dock.is_empty() and dock[0].get("dispatch_round",-1)==number:
 		var picked: String = dock[0].get("dispatch","")
 		if picked in ["circuit","survey"]:
@@ -359,12 +364,13 @@ func start_contract(number: int):
 		if kind=="evac": alternate_reward="reroll"
 	elif kind=="last_call" and not last_call:
 		kind="chain"
-	elif kind=="lock" and number>6 and squad>1:
+	elif expedition.is_empty() and kind=="lock" and number>6 and squad>1:
 		kind="split_relays"
 	var core_goals := {"ore":2,"crystals":8+4*(squad-1),"relay":4,"chain":5}
 	var goal: float = core_goals.get(kind,FlightContracts.GOALS.get(kind,1))
 	contract={"kind":kind,"goal":goal,"progress":0.0,"awarded":false}
 	if not alternate_reward.is_empty(): contract.reward=alternate_reward
+	if not expedition.is_empty(): contract.reward_scrap=expedition.reward_scrap
 	if kind=="relay":
 		var bearing=number*2.399963
 		var offset=Vector2.from_angle(bearing)*Vector2(320,185)
@@ -398,7 +404,7 @@ func settle_contract():
 		if contract.get("reward")=="reroll":
 			q.bonus_rerolls=q.get("bonus_rerolls",0)+1
 		else:
-			q.wallet+=CONTRACT_SCRAP
+			q.wallet+=int(contract.get("reward_scrap",CONTRACT_SCRAP))
 		if contract.kind=="clean": q.exchange_voucher=4
 		if contract.kind=="last_call": q.rare_offer=true
 
@@ -409,11 +415,12 @@ func planned_round() -> int:
 func boss_start_time() -> int:
 	return survival_waves()*wave_length()+wave_delay
 
+func route_cards(number: int) -> Array:
+	# Pre-4.6 checkpoints have no frozen unlock list: use the original ten maps.
+	return FlightModes.expedition(run_seed,run_map,number,MAPS if run_route_pool.is_empty() else run_route_pool,number>survival_waves())
+
 func route_options(number: int) -> Array:
-	var location := (MAPS+Collection.MAPS).find(run_map)
-	var relay_map: String = MAPS[posmod(location+1+number%3,MAPS.size())]
-	var salvage_map: String = MAPS[posmod(location+5+number%4,MAPS.size())]
-	return [relay_map,salvage_map]
+	return route_cards(number).map(func(card): return card.map)
 
 func stage_for_round(number: int) -> String:
 	return route_options(number)[queued_route] if run_mode=="Route Map" and number>1 else run_map
@@ -1393,6 +1400,7 @@ func launch(count,preserve_pads=false):
 	boss_started_at=-1.0
 	boss_clear_seconds=-1.0
 	queued_route=0
+	run_route_pool=available_maps() if run_mode=="Route Map" else []
 	lock_launch_configuration()
 	launch_loadouts=[]
 	encountered.clear()
@@ -2218,7 +2226,7 @@ func dash(i):
 	q.cool=dash_interval(q)
 	collection_count(q,"dashes")
 	if q.get("pet","")=="Streakfox":
-		var pet_position := Collection.orbit_position(q,0,age if not reduced_motion else 0.0)
+		var pet_position := Collection.orbit_position(q,0,age)
 		fire_lance(pet_position,pet_position+Vector2.from_angle(q.a),174.0,2.0,0.0,Collection.tint("dash_lance"),"Streakfox")
 	record_tandem_dash(q,i)
 	burst(q.p,q.color,8)
@@ -2268,6 +2276,7 @@ func is_switch_nes_pad(name_on_os: String) -> bool:
 		name.contains("nintendo nes controller") or name.contains("nes controller (l)") or name.contains("nes controller (r)"))
 
 func register_nes_pad(device: int):
+	if not OS.has_feature("web") and device not in Input.get_connected_joypads(): return
 	var guid := Input.get_joy_guid(device)
 	if guid==WEB_NES_GUID:
 		nes_pads[device]=false
@@ -2857,7 +2866,13 @@ func refresh_fittings(q: Dictionary):
 		var key := "%s:%d"%[buddy[0],buddy[3]]
 		var config: Array = Collection.PETS[buddy[0]] if buddy[2] else Collection.DRONES[buddy[0]]
 		var interval: float = config.back()
-		clocks[key]=previous.get(key,age+interval)
+		# Identical support drones take alternating turns, even when purchased at separate docks.
+		var due: float=previous.get(key,age+interval)
+		if not buddy[2] and buddy[3]==1 and buddy[1] in ["rate","shield"]:
+			var lead: float=clocks.get("%s:0"%buddy[0],age+interval)
+			if not previous.has(key) or is_equal_approx(due,lead):
+				due=age+fposmod(lead-age+interval*.5,interval)
+		clocks[key]=due
 	q.companion_due=clocks
 
 func update_companions(pilot: int):
@@ -2870,8 +2885,13 @@ func update_companions(pilot: int):
 		var config: Array = Collection.PETS[buddy[0]] if buddy[2] else Collection.DRONES[buddy[0]]
 		var interval: float = config.back()
 		if interval<=0.0: continue
-		var point := Collection.orbit_position(q,index,age if not reduced_motion else 0.0)
-		if companion_action(q,pilot,buddy,point): q.companion_due[key]=age+interval
+		var point := Collection.orbit_position(q,index,age)
+		if companion_action(q,pilot,buddy,point):
+			q.companion_due[key]=age+interval
+			if not buddy[2] and buddy[1] in ["rate","shield"]:
+				# Migrates already-synchronized old saves and keeps paired buffs distinct after a revive.
+				var other: String="%s:%d"%[buddy[0],1-int(buddy[3])]
+				if q.companion_due.has(other): q.companion_due[other]=maxf(q.companion_due[other],age+interval*.5)
 
 func companion_action(q: Dictionary, pilot: int, buddy: Array, point: Vector2) -> bool:
 	var stat: String = buddy[1]
@@ -3471,7 +3491,7 @@ func damage(q,impact=1.0,source := "Impact",icon := "•",fatal := false):
 	cue("hit")
 	var reprisal_power=q.get("reprisal",0)
 	if q.hp>0 and q.get("pet","")=="Bristleback":
-		var pet_position := Collection.orbit_position(q,0,age if not reduced_motion else 0.0)
+		var pet_position := Collection.orbit_position(q,0,age)
 		for shard in 10:
 			var heading := Vector2.from_angle(q.a+shard*TAU/10)
 			rounds.append({"p":pet_position+heading*5,"v":heading*440,"left":.32,
@@ -3676,7 +3696,7 @@ func barriers_along(origin: Vector2, end: Vector2) -> Array:
 	return candidates
 
 func apply_stage_contact(entity: Dictionary, dt: float, is_pilot: bool):
-	if run_map not in ["Twin Gates","Ember Reach","Darkside Array"]: return
+	if run_map not in ["Twin Gates","Ember Reach","Cinder Vault","Darkside Array"]: return
 	var gate_lock := maxf(0.0,entity.get("gate_lock",0.0)-dt)
 	if run_map=="Twin Gates": entity.gate_lock=gate_lock
 	for object in stage_sites:
@@ -3832,7 +3852,7 @@ func collect(dt) -> bool:
 				if q.get("pet","")=="Geode Pup":
 					q.pet_charge=(q.get("pet_charge",0)+1)%4
 					if q.pet_charge==0:
-						radial_hit(Collection.orbit_position(q,0,age if not reduced_motion else 0.0),
+						radial_hit(Collection.orbit_position(q,0,age),
 							100.0,2.5,Collection.tint("crystal_burst"),"Geode Pup")
 						pulsed=true
 				update_contract("crystals",1)
@@ -4123,7 +4143,7 @@ func draw_dock():
 		if contract.get("reward")=="reroll":
 			subtitle="Wave %d cleared  /  Each pilot earned a module reroll" % maxi(1,planned_round()-1)
 		else:
-			subtitle=localized("Wave %d cleared  /  +%d scrap each, including contract bonus")%[maxi(1,planned_round()-1),WAVE_SCRAP+CONTRACT_SCRAP]
+			subtitle=localized("Wave %d cleared  /  +%d scrap each, including contract bonus")%[maxi(1,planned_round()-1),WAVE_SCRAP+int(contract.get("reward_scrap",CONTRACT_SCRAP))]
 	var local_coop=squad>1 and not online.running
 	var left=56 if squad>1 else 250
 	var width=510 if squad>1 else 650
@@ -4131,14 +4151,17 @@ func draw_dock():
 	var focused_action=focused.get_meta("dock_action",[]) if focused in buttons else []
 	var focused_position=focused.position if focused in buttons else Vector2.ZERO
 	draw_menu_background(.68)
-	caption(title,Vector2(left,40),46)
-	caption(subtitle,Vector2(left,109),18,MUTED)
-	if shopping:
+	var expedition_dock: bool=shopping and run_mode=="Route Map" and next_round>1
+	if expedition_dock:
+		var columns: int=750 if squad>2 else 1040 if squad==2 else 650
+		draw_expedition_cards(route_cards(next_round),queued_route,next_round,Rect2(left,12,columns,133),subtitle)
+	else:
+		caption(title,Vector2(left,40),46)
+		caption(subtitle,Vector2(left,109),18,MUTED)
+	if shopping and not expedition_dock:
 		var destination := localized("Next: Wave %d  /  %s")%[next_round,localized(dock_map)]
 		if not endless_started and next_round>survival_waves():
 			destination=localized("Next: Warden  /  %s")%localized(dock_map)
-		if run_mode=="Route Map" and next_round>1 and next_round<=survival_waves():
-			destination+="  /  "+localized("Salvage route" if queued_route==1 else "Relay route")
 		var preview: Label = caption(destination,Vector2(left,133),13,ICE,false)
 		preview.size.x=1040 if squad>1 else 650
 		preview.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
@@ -4195,11 +4218,11 @@ func draw_dock():
 			choice.tooltip_text="Toggle the next flight contract. The tug pays scrap and the pods earn a module reroll." if planned_round()==13 else "Agree to 10 more seconds next wave to earn a rare Exchange offer."
 			if dispatch_available(next_round): choice.tooltip_text="Cycle the next contract: standard scrap, numbered flight gates, or scanner fields. Extra routes award a module reroll to each pilot."
 		if route_action:
-			var route_label := localized("Change route")
+			var route_label := localized("Change route")+"  ["+("A" if queued_route==0 else "B")+"]"
 			var change_route := dock_button(route_label,Vector2(x+width-214,163),198,"route",i)
 			change_route.disabled=inactive
 			change_route.add_theme_font_size_override("font_size",14)
-			change_route.tooltip_text=localized("Toggle between an extra ore deposit and a relay contract in the next stage." if next_round<=survival_waves() else "Change the stage for the Warden fight.")
+			change_route.tooltip_text=localized("Choose Patrol for normal traffic and a module reroll, or Salvage for heavier traffic, extra ore and 5 scrap per pilot on success." if next_round<=survival_waves() else "Choose the arena and traffic for the Warden fight.")
 		if cash_action:
 			var bank := dock_button("Cash out",Vector2(x+width-214,163),198,"cash",i)
 			bank.disabled=inactive

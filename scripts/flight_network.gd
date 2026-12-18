@@ -149,7 +149,7 @@ func sync_phase():
 	session.send_phase(revision, {
 		"state": phase, "map": game.run_map, "danger": game.run_danger,
 		"pilots": game.pilots, "frame": _capture_frame(),
-		"seed": game.run_seed, "loadouts": game.launch_loadouts, "remix": game.run_remix,
+		"seed": game.run_seed, "route_pool": game.run_route_pool, "loadouts": game.launch_loadouts, "remix": game.run_remix,
 		"boss_started_at": game.boss_started_at, "boss_clear_seconds": game.boss_clear_seconds,
 		"dock": game.dock,
 		"next_dock": game.next_dock, "won": _won, "kills": game.kills, "best_chain": game.best_chain
@@ -299,6 +299,7 @@ func _receive_phase(at_revision: int, data: Dictionary):
 	game.run_map = data.map
 	game.run_danger = data.danger
 	game.run_seed = data.get("seed",0)
+	game.run_route_pool = data.get("route_pool",[]).duplicate()
 	game.launch_loadouts = data.get("loadouts",[])
 	game.run_remix = data.get("remix",0)
 	game.boss_started_at = data.get("boss_started_at",-1.0)

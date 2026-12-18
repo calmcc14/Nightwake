@@ -222,7 +222,7 @@ func show(tab := "Flight log", page := 0, selected := 0):
 	var tab_widths := [107,129,112,115,148,147,108,102]
 	for index in TABS.size():
 		var name_key: String = TABS[index]
-		game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab)
+		game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab or (name_key=="Pets" and tab=="Drone guide"))
 		game.buttons.back().add_theme_font_size_override("font_size",14)
 		tab_x+=tab_widths[index]+7
 	game.menu_card(Rect2(56,169,1040,365),game.ICE)
@@ -235,10 +235,11 @@ func show(tab := "Flight log", page := 0, selected := 0):
 		"Achievements": draw_achievements(page)
 		"Legacy trophies": draw_legacy_trophies()
 		"Pets": draw_pets(page)
+		"Drone guide": draw_drone_guide()
 		"Replays": draw_clips()
 	game.button("Return to hangar",Vector2(56,560),253,game.hangar)
 	game.setup_spatial_menu()
-	game.buttons[TABS.find(tab) if tab in TABS else TABS.find("Achievements")].grab_focus()
+	game.buttons[TABS.find(tab) if tab in TABS else TABS.find("Pets") if tab=="Drone guide" else TABS.find("Achievements")].grab_focus()
 	game.focus_spatial_menu_at(previous_position)
 
 func draw_log(page: int, selected: int):
@@ -476,9 +477,52 @@ func draw_pets(page: int):
 		var label: String = pet+("  [equipped]" if selected else "  [locked]" if not earned else "")
 		var control: Button = game.button(label,position,390,equip_pet.bind(pet,page))
 		control.disabled=not earned
-		game.caption(info[1],position+Vector2(0,46),15,Collection.tint(info[0]))
+		control.icon=game.icons.get(game.PET_ICON_BY_CATEGORY.get(info[0],""))
+		control.add_theme_constant_override("icon_max_width",25)
+		control.size.y=33
+		var action: String=game.localized(info[1])
+		var cadence: String=companion_cadence(info[0],info[2])
+		var note: String=cadence
+		if not earned:
+			for ach in Collection.ACHIEVEMENTS:
+				if ach[4]=="pet" and ach[5]==pet:
+					note+="   /   "+game.localized("Unlock: %s")%game.localized(ach[3])
+					break
+		game.caption(action,position+Vector2(0,36),15,Collection.tint(info[0]),false)
+		game.caption(note,position+Vector2(0,59),13,game.MUTED,false)
+		control.tooltip_text=action+"   /   "+note
 		index+=1
+	game.button("Drone guide",Vector2(338,556),205,show.bind("Drone guide"))
 	collection_pages("Pets",page,ceili(names.size()/6.0))
+
+func companion_cadence(stat: String, interval: float) -> String:
+	if interval>0:
+		var seconds:=String.num(interval,1).trim_suffix(".0")
+		if game.polish_nightmare: seconds=seconds.replace(".",",")
+		return game.localized("Cycle: %s s")%seconds
+	var trigger: String={"dash_lance":"Trigger: dash","crystal_burst":"Trigger: 4 crystals","reprisal":"Trigger: hull hit"}.get(stat,"Trigger: event")
+	return game.localized(trigger)
+
+func draw_drone_guide():
+	game.caption("Drone guide",Vector2(78,181),23,game.ICE)
+	game.caption("Installed drone items fly and act automatically. No pet slot needed.",Vector2(257,189),15,game.MUTED)
+	var index:=0
+	for key in Collection.DRONES:
+		var info: Array=Collection.DRONES[key]
+		var pos:=Vector2(78+(index%2)*510,222+floori(index*.5)*73)
+		var icon:=TextureRect.new()
+		icon.texture=game.icons.get(key)
+		icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		icon.size=Vector2(35,35)
+		icon.position=pos+Vector2(0,3)
+		game.menu_parent.add_child(icon)
+		game.caption(key,pos+Vector2(43,0),18,game.WHITE)
+		game.caption(companion_cadence(info[0],info[1]),pos+Vector2(280,3),14,Collection.tint(info[0]),false)
+		game.caption(Collection.DRONE_NOTES.get(key,"Deploys a drone that repairs 1 hull every 14s."),pos+Vector2(43,26),14,game.MUTED)
+		index+=1
+	game.button("Pets",Vector2(338,556),205,show.bind("Pets"))
 
 func switch_pet_pilot(page: int):
 	pet_pilot=(pet_pilot+1)%4

@@ -48,7 +48,42 @@ func press_pad(deck, control: int, device := 9):
 	event.pressed = true
 	deck._input(event)
 
+func check_chunk_delivery():
+	var session = preload("res://scripts/online_session.gd").new()
+	session.mode = session.GUEST
+	session.running = true
+	var seen := []
+	session.frame_received.connect(func(at, data): seen.append([at,data]))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31911
+	var entropy := PackedByteArray()
+	for index in 4300: entropy.append(rng.randi() & 255)
+	var data := ["sample",entropy]
+	var source := var_to_bytes(data)
+	var payload := source.compress(session.FRAME_COMPRESSION)
+	var offsets := range(0,payload.size(),session.FRAME_CHUNK_BYTES)
+	check(offsets.size() >= 3, "Chunk fixture spans several packets")
+	var send := func(serial: int, index: int):
+		var offset: int = offsets[index]
+		session._frame(7,serial,source.size(),payload.size(),offset,payload.slice(offset,offset+session.FRAME_CHUNK_BYTES))
+	# The first frame loses a chunk, another overlaps it, and the newest arrives backwards.
+	send.call(40,0)
+	send.call(41,1)
+	for i in range(offsets.size()-1, -1, -1):
+		send.call(42,i)
+		send.call(42,i)
+	check(seen.size()==1 and seen[0]==[7,data], "Reordered and duplicate chunks emit one exact, newest complete snapshot")
+	for i in offsets.size(): send.call(41,i)
+	check(seen.size()==1, "Late completion cannot rewind a displayed frame")
+	for id in range(50,70): send.call(id,0)
+	check(session._frame_window.size()==2 and seen.size()==1, "Loss is bounded to two incomplete frames")
+	for i in range(1,offsets.size()): send.call(69,i)
+	check(seen.size()==2 and session._frame_window.is_empty(), "The next complete snapshot recovers without waiting for lost chunks")
+	session.directory.free()
+	session.free()
+
 func _run_checks():
+	check_chunk_delivery()
 	var host = make_deck("Host")
 	var guest = make_deck("Guest")
 	host.online_menu.display_name = "Lead"
@@ -62,7 +97,7 @@ func _run_checks():
 		return
 	var invite: String = host.online.invite_code()
 	check(invite.length() == 47, "An IPv4 invite with a custom port is 47 characters")
-	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW16-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with incompatible encounter snapshots")
+	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW17-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with incompatible encounter snapshots")
 	var custom_port: int = host.online.host_game_port
 	host.online.host_game_port = host.online.PORT
 	var default_invite: String = host.online.invite_code()
@@ -83,7 +118,7 @@ func _run_checks():
 	guest.online_menu._join()
 	check(guest.online.mode == guest.online.GUEST, "A well-formed invite with the wrong key reaches the lobby check")
 	check(await wait_for(func(): return guest.online.mode == guest.online.OFFLINE), "Incorrect invites are rejected")
-	check(not host.online.has_partner(), "A rejected invite never enters the lobby")
+	check(not host.online.has_partner() and guest.online.last_host_name().is_empty(), "A rejected invite never enters or replaces the remembered lobby")
 	check(await wait_for(func(): return host.online.partner_id == 0), "A rejected connection releases the guest slot")
 	guest.online_menu.invite = invite
 	guest.online_menu._join()
@@ -300,6 +335,7 @@ func _run_checks():
 	await process_frame
 	host = make_deck("Host")
 	guest = make_deck("Guest")
+	check(guest.online.last_host_name().is_empty(), "Room keys and rejoin history are not restored from the profile")
 	check(host.online.profile_id == host_id and guest.online.profile_id == guest_id, "Pilot identities survive a reload")
 	check(host.online.friends.has(guest_id) and guest.online.friends.has(host_id), "Friends survive a reload")
 	host.online_menu._host()
@@ -315,8 +351,25 @@ func _run_checks():
 	check(await wait_for(func(): return host.online.friends.is_empty() and guest.online.friends.is_empty()), "Removing a connected friend revokes both saved entries")
 	guest.online_refresh_loadout(true)
 	check(await wait_for(host.online_can_launch), "The rejoined wingmate can ready up")
+	guest.archive.profile.unlocks.erase("map/Cinder Vault")
+	host.archive.profile.unlocks["map/Cinder Vault"] = true
+	host.selected_mode = "Route Map"
 	host.launch(2)
 	check(await wait_for(func(): return guest.state == "flight"), "The new lobby can launch a separate run")
+	check(not guest.available_maps().has("Cinder Vault") and host.run_route_pool.has("Cinder Vault"), "The host actually owns an expedition map the guest lacks")
+	check(guest.run_route_pool==host.run_route_pool and guest.run_seed==host.run_seed, "Private local unlocks do not change the guest's frozen expedition pool or seed")
+	host.next_dock = 2 * host.wave_length() + host.wave_delay
+	host.start_exchange()
+	check(await wait_for(func(): return guest.state == "shop"), "The expedition enters the shared Exchange")
+	check(guest.route_cards(2)==host.route_cards(2), "Both devices preview identical route names, contracts and rewards")
+	var route_button=host.buttons.filter(func(b): return b.get_meta("dock_action",[])==[0,"route",""])
+	var guest_route=guest.buttons.filter(func(b): return b.get_meta("dock_action",[])==[0,"route",""])
+	check(route_button.size()==1 and guest_route.size()==1 and guest_route[0].disabled, "Only the local host may decide the crew's branch")
+	if route_button.size()==1: route_button[0].pressed.emit()
+	check(await wait_for(func(): return guest.queued_route==1 and guest.dock_map==host.dock_map), "Host branch choice reaches the guest preview")
+	host.flight_network.dock_action("leave","",0)
+	guest.flight_network.dock_action("leave","",1)
+	check(await wait_for(func(): return guest.state=="flight" and guest.run_map==host.run_map), "Both crews depart on the selected stage")
 	host.score = 4321
 	guest.online.close()
 	check(await wait_for(func(): return host.state == "online_lobby" and not host.online.has_partner()), "Guest departure during flight releases the lobby for a new wingmate")
@@ -324,12 +377,32 @@ func _run_checks():
 	guest.online_menu.invite = "%s|%s|%d|%s|%s" % [host.online.PROTOCOL, host.online.host_endpoint, host.online.host_game_port, host.online.profile_id, host.online._room_key]
 	guest.online_menu._join()
 	check(await wait_for(func(): return host.online.has_partner() and guest.online.has_partner()), "The wingmate can reconnect using an older invite format")
+	guest.online.close()
+	check(await wait_for(func(): return not host.online.has_partner()), "First reconnection releases its seat")
+	var rejoin=guest.buttons.filter(func(b): return b.get_meta("rejoin_lobby",false))
+	check(rejoin.size()==1 and rejoin[0].text.contains(host.online.pilot_name), "Disconnected guest is offered the named lobby, without needing their invite again")
+	if rejoin.size()==1: rejoin[0].pressed.emit()
+	check(await wait_for(func(): return host.online.has_partner() and guest.online.has_partner()), "One-click rejoins the same private host without a saved friendship")
 	guest.online_refresh_loadout(true)
 	check(await wait_for(func(): return host.online.partner_ready and not host.online_checkpoint().is_empty()), "The returning wingmate can resume the saved flight")
 	host.restore_flight(host.online_checkpoint())
 	check(await wait_for(func(): return guest.state == "flight" and guest.score == 4321), "Resume restores the run after a network disconnect")
 	host.finish(false)
 	host.online.close()
+	check(await wait_for(func(): return guest.online.mode==guest.online.OFFLINE), "Unplanned host disconnection returns to the connection screen")
+	check(host.online.host("127.0.0.1",custom_port,true), "Host can reopen an address-join lobby")
+	guest.online.join_address("127.0.0.1",custom_port)
+	check(await wait_for(func(): return guest.online.has_partner()), "Address joins can be remembered too")
+	host.online.close()
+	check(await wait_for(func(): return guest.online.mode==guest.online.OFFLINE), "A lost address-join lobby can be retried")
+	var alternate=make_deck("AnotherHost")
+	check(alternate.online.host("127.0.0.1",custom_port,true), "A different host can reuse the address")
+	guest.online.rejoin_last_lobby()
+	check(await wait_for(func(): return guest.online.mode==guest.online.OFFLINE), "Rejoin never silently admits a different host at the same address")
+	check(guest.online.last_host_name()==host.online.pilot_name and not guest.online.has_partner(), "A failed retry does not replace the remembered host")
+	guest.online.forget_last_lobby()
+	check(guest.online.last_host_name().is_empty() and not guest.online.rejoin_last_lobby() and guest.buttons.all(func(b):return not b.has_meta("rejoin_lobby")), "Forgetting removes the rejoin control and clears the room key")
+	alternate.online.close()
 	_done()
 
 func _done():

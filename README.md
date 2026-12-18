@@ -1,5 +1,14 @@
 # Nightwake
 
+## What's new in 4.6.0
+
+- Route Map expeditions now offer meaningful destination, hazard, objective, and reward choices, including unlocked maps.
+- Improved drone scheduling, Cinder Vault hazard behavior, and gameplay consistency when Reduced Motion is enabled.
+- Companion field guide and clearer expedition cards.
+- Faster online rejoin and more resilient out-of-order snapshot handling. Use matching 4.6.0 versions.
+- Improved release verification: embedded game identity checks and accurate iOS architecture metadata.
+
+
 ## What's new in 4.5.0
 
 - A rare optional encounter with a 12-phase boss, original visuals and an evolving soundtrack. Follow the signal to investigate.

@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
+from apple_slices import correct_export, verify_xcode
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
@@ -91,6 +92,7 @@ def verify(target, artifact, version):
         elif target == "android":
             require("AndroidManifest.xml" in names and any(n.startswith("lib/arm64-v8a/") for n in names), "missing APK payload")
         elif target == "ios":
+            verify_xcode(z)
             project = z.read(next(n for n in names if n.endswith(".xcodeproj/project.pbxproj"))).decode()
             require(set(re.findall(r"MARKETING_VERSION = ([^;]+);", project)) == {version}, "wrong iOS version")
             require(any(n.endswith("NightwakePreview.pck") for n in names), "missing iOS game pack")
@@ -168,7 +170,9 @@ def main():
             shutil.copyfile(src/"docs/nes-controller.js",file.parent/"nes-controller.js")
             file=checked_zip(file.parent,out/"Nightwake-Web.zip")
         elif target=="ios":
-            (file.parent/"START-HERE-Xcode.txt").write_text("Unsigned project only. Open NightwakePreview.xcodeproj on a Mac, choose your signing team, then build for an authorized device. To preserve an existing installation, verify the team and bundle ID first. Do not uninstall the game or override device-management restrictions.\n")
+            actual = dict(correct_export(file.parent))
+            ios_note = "Actual Godot runtime slices: device=" + ",".join(actual["device"]) + "; simulator=" + ",".join(actual["simulator"]) + ". Check simulator architecture before building.\n"
+            (file.parent/"START-HERE-Xcode.txt").write_text(ios_note + "Unsigned project only. Open NightwakePreview.xcodeproj on a Mac, choose your signing team, then build for an authorized device. To preserve an existing installation, verify the team and bundle ID first. Do not uninstall the game or override device-management restrictions.\n")
             file=checked_zip(file.parent,out/"Nightwake-iOS-Xcode-Unsigned.zip")
         else:
             file=file.rename(out/file.name)

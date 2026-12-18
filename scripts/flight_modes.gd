@@ -21,6 +21,41 @@ const BOUNTIES := [
 	["Pod Recovery","Scout","Guardian","Magnet Launcher","Solar Tide","evac"]
 ]
 
+# A fork always pairs a calmer objective with a richer, busier salvage sector.
+# Objectives cycle without replacement within each six-stop block. Previewing never
+# advances the combat RNG; the map deck is the host's launch-time unlock snapshot.
+const PATROL_WORK := ["relay","survey","tug","evac","circuit","lock"]
+const SALVAGE_WORK := ["ore","jettison","antenna","chain","crystals","bounty"]
+const WORK_LABEL := {"relay":"Hold the relay", "survey":"Scan three fields", "tug":"Escort the tug",
+	"evac":"Recover three pods","circuit":"Fly four gates in order","lock":"Hit nodes in order",
+	"ore":"Mine the ore","jettison":"Deliver the cargo","antenna":"Defend the antenna",
+	"chain":"Chain five targets","crystals":"Gather crystals","bounty":"Defeat the mark"}
+const TERRAIN_HINT := {"Heliopause":"Drifting cover","Ember Reach":"Erupting vents","Graveyard Grid":"Wreck corridors",
+	"Ring Station":"Rotating gates","Darkside Array":"Dark sectors","Glass Reef":"Shot-splitting prisms",
+	"Twin Gates":"Paired portals","Solar Tide":"Crosswinds","Broken Moon":"Shifting passages",
+	"Aurora Veil":"Targeting interference","Frostline":"Ice prisms and wind","Cinder Vault":"Vents and wreck walls"}
+const SALVAGE_PAYOUT := 5
+
+static func expedition(run_seed: int, origin: String, wave: int, map_pool: Array, finale: bool) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed=hash("Nightwake expedition/maps/%s/%s/%s"%[run_seed,origin,wave])
+	var maps := map_pool.filter(func(k): return k!=origin and TERRAIN_HINT.has(k))
+	if maps.size()<2: maps=TERRAIN_HINT.keys().filter(func(k): return k!=origin and k not in ["Frostline","Cinder Vault"])
+	var destinations := sample(rng,maps,2)
+	var cards: Array=[]
+	for branch in 2:
+		rng.seed=hash("Nightwake expedition/work/%s/%s/%s"%[run_seed,branch,floori(float(maxi(0,wave-2))/6.0)])
+		var jobs := sample(rng,PATROL_WORK if branch==0 else SALVAGE_WORK,6)
+		var kind: String="" if finale else jobs[posmod(wave-2,6)]
+		var map_name: String=destinations[branch]
+		cards.append({"map":map_name,"label":"Patrol" if branch==0 else "Salvage",
+			"objective":"Defeat the Warden" if finale else WORK_LABEL[kind],
+			"hazard":TERRAIN_HINT[map_name],"risk":"Standard traffic" if branch==0 else "Heavy traffic",
+			"payout":"No contract" if finale else "1 module reroll" if branch==0 else "5 scrap each",
+			"contract":kind,"reward":"" if finale else "reroll" if branch==0 else "scrap",
+			"reward_scrap":SALVAGE_PAYOUT if not finale and branch==1 else 0})
+	return cards
+
 static func daily(date: String, maps: Array, hulls: Array, builds: Array, weapons: Array) -> Dictionary:
 	var deterministic := RandomNumberGenerator.new()
 	deterministic.seed=hash("Nightwake daily "+date)

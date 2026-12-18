@@ -1,5 +1,6 @@
 extends Node2D
 
+const ExpeditionDisplay := preload("res://scripts/expedition_display.gd")
 const ChickenSignal := preload("res://scripts/chicken_signal.gd")
 const Collection := preload("res://scripts/flight_collection.gd")
 ## The camera projects world coordinates into the design viewport. HUD and menus stay fixed during shake.
@@ -492,13 +493,21 @@ func draw_equipment(fittings: Array):
 		draw_circle(tip,1.5,tint.lightened(.4))
 		if copies>1: draw_circle(tip+Vector2(3.6,0),1.65,tint.lightened(.48))
 
+func draw_expedition_cards(cards: Array, selected: int, number: int, bounds: Rect2, dock_note: String):
+	ExpeditionDisplay.add(self,cards,selected,number,bounds,dock_note)
+
+func companion_display_position(q: Dictionary,index: int,at: float) -> Vector2:
+	# The orbit is real simulation position: freezing it would misplace attacks.
+	return Collection.orbit_position(q,index,at)
+
 func draw_companions(q: Dictionary, offset: Vector2, at: float):
 	var slots: Array = q.get("companions",[])
 	for index in slots.size():
 		var buddy: Array = slots[index]
-		var point := Collection.orbit_position(q,index,at if not reduced_motion else 0.0)+offset
+		var point := companion_display_position(q,index,at)+offset
 		var tint := Collection.tint(buddy[1])
-		draw_world_transform(point,q.a)
+		# Aim-independent skins stay upright in reduced motion instead of spinning with the pilot.
+		draw_world_transform(point,0.0 if reduced_motion else q.a)
 		if buddy[2]:
 			poly([Vector2(-7,0),Vector2(-5,-7),Vector2(0,-5),Vector2(5,-7),Vector2(8,0),Vector2(4,6),Vector2(-5,5)],Color("#192139"))
 			draw_circle(Vector2.ZERO,5.5,tint.darkened(.13))
@@ -510,6 +519,22 @@ func draw_companions(q: Dictionary, offset: Vector2, at: float):
 			draw_line(Vector2(-5,-7),Vector2(3,-5),tint,2.7,true)
 			draw_line(Vector2(-5,7),Vector2(3,5),tint,2.7,true)
 			draw_circle(Vector2(3.5,0),2.5,tint.lightened(.36))
+		match buddy[1]:
+			"hull":
+				draw_line(Vector2(-3,0),Vector2(3,0),INK,1.8,true)
+				draw_line(Vector2(0,-3),Vector2(0,3),INK,1.8,true)
+			"shield":
+				draw_arc(Vector2.ZERO,8.6,-1.25,1.25,10,tint,1.5,true)
+			"pull":
+				draw_arc(Vector2(-1,0),3.5,-PI*.5,PI*.5,8,WHITE,1.3,true)
+			"spread":
+				for n in [-1,0,1]:
+					draw_line(Vector2(4,n),Vector2(8,n*2.3),tint.lightened(.5),1.2,true)
+			"blade":
+				draw_line(Vector2(-2,-6),Vector2(6,-10),WHITE,1.4,true)
+				draw_line(Vector2(-2,6),Vector2(6,10),WHITE,1.4,true)
+			"pierce":
+				draw_line(Vector2(1,0),Vector2(11,0),WHITE,1.5,true)
 		draw_world_transform()
 
 func enemy_art(e,offset,visible: Rect2):

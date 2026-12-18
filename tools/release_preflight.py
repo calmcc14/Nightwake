@@ -11,6 +11,7 @@ import sys
 from tempfile import NamedTemporaryFile
 from zipfile import ZipFile
 from package_release import TARGETS, require, verify
+from runtime_identity import verify_identity
 
 NAMES = {"windows":"Nightwake.exe","macos":"Nightwake-macOS.zip","linux":"Nightwake-Linux-x86_64.zip",
          "web":"Nightwake-Web.zip","android":"Nightwake-Android-Preview.apk","ios":"Nightwake-iOS-Xcode-Unsigned.zip"}
@@ -80,9 +81,11 @@ def validate(folder, revision, version, targets, switch=False):
         if target!="windows":
             with ZipFile(path) as z: archive_names(z)
         verify(target,path,version)
+        verify_identity(path,target,version)
     if switch:
         require((folder/SWITCH).is_file(),"missing requested Switch preview")
-        check_switch(folder/SWITCH,revision,version); hashes[SWITCH]=digest(folder/SWITCH)
+        check_switch(folder/SWITCH,revision,version); verify_identity(folder/SWITCH,"switch",version)
+        hashes[SWITCH]=digest(folder/SWITCH)
     return hashes
 
 def sync_web(folder, docs):

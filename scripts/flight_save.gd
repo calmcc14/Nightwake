@@ -6,7 +6,7 @@ const EXPANSION_FIELDS = {
 	"run_remix":0,"encountered":[],"secret_key":false,"secret_encounter":false,
 	"wave_delay":0,"contract_pick":"","last_call":false,"pilot_pings":[],"crew_stash":0,
 	"run_mode":"Standard","endless_started":false,"circuit_step":0,"run_bounty":0,
-	"run_seed":0,"launch_loadouts":[],"queued_route":0,"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
+	"run_seed":0,"launch_loadouts":[],"queued_route":0,"run_route_pool":[],"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
 	"run_transmissions":[],"couriers_caught":0,"clean_contracts":0,"radio_line":"","radio_left":0.0
 }
 const FIELDS = [
@@ -110,6 +110,14 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 	if not data.rng_state is int or not data.rng_seed is int: return {}
 	if not data.run_danger is int or data.run_danger < 0 or data.run_danger > 6: return {}
 	if not data.get("run_mode","Standard") in preload("res://scripts/flight_modes.gd").FORMATS: return {}
+	# Older Route Map runs have no frozen roster: the empty fallback is deliberately valid.
+	var branch = data.get("queued_route",0)
+	var route_pool = data.get("run_route_pool",[])
+	if not branch is int or branch not in [0,1] or not route_pool is Array: return {}
+	var seen_maps := {}
+	for destination in route_pool:
+		if not destination is String or destination.is_empty() or seen_maps.has(destination): return {}
+		seen_maps[destination]=true
 	for field in ["rounds","missiles","swarm","salvage","threats","dust","weapon_traces","environment_warnings","ore_deposits","rift_mines","return_blades"]:
 		if not data.get(field, []) is Array: return {}
 	for pilot in data.pilots:

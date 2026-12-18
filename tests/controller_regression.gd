@@ -110,6 +110,12 @@ func check_online_menus():
 	check(game.online_menu.display_name == "q" and focus() is LineEdit, "Online editor saves the value and retains focus across refresh")
 
 	if not choose("Wi-Fi"): return
+	# Entering this tab launches a real asynchronous scan. Search locks activation;
+	# inject deterministic fixture rows only after normal navigation is re-enabled.
+	var timeout := Time.get_ticks_msec()+4000
+	while game.online.is_searching() and Time.get_ticks_msec()<timeout: await process_frame
+	check(not game.online.is_searching(), "The controller's Wi-Fi scan completes")
+	game.online.wifi_rooms.clear()
 	for i in 3:
 		game.online.wifi_rooms.append({"name": "Pilot %d" % (i+1), "address": "127.0.0.1", "port": 30000+i, "pilots": 1})
 	game.online_menu.refresh()
@@ -258,7 +264,7 @@ func run_checks():
 	await process_frame
 
 	check_modes()
-	check_online_menus()
+	await check_online_menus()
 	check_local_crew()
 	check_replays()
 	check_switch_nes()

@@ -10,6 +10,14 @@ func check(ok, message):
 func _initialize():
 	call_deferred("run_checks")
 
+# This fixture measures an uninterrupted ordinary campaign; the optional encounter has its own suite.
+func ordinary_campaign_seed(game):
+	var seed_value := 69420
+	while game.ChickenEvent.qualifies(seed_value):
+		seed_value+=1
+	game.run_seed=seed_value
+	game.rng.seed=seed_value
+
 func aim_axis(device, axis, value):
 	var event = InputEventJoypadMotion.new()
 	event.device = device
@@ -958,6 +966,7 @@ func run_checks():
 	check(game.best_chain==5 and game.score==175 and game.pilots[0].wallet==3,"Five-kill chain awards score with no scrap injection")
 
 	game.launch(1)
+	ordinary_campaign_seed(game)
 	game.music = false
 	game.sound = false
 	for i in (0 if "--controls-only" in OS.get_cmdline_user_args() else 35000):
@@ -972,6 +981,7 @@ func run_checks():
 	# Exactly nineteen docks precede the twentieth and final round.
 	game.selected_danger=0
 	game.launch(1)
+	ordinary_campaign_seed(game)
 	for number in range(1,20):
 		game.age=game.next_dock-.001
 		game.pilots[0].shield=100
