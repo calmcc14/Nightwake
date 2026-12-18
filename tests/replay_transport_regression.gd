@@ -1,0 +1,104 @@
+extends SceneTree
+## Real FlightDeck UI and exact captured frame data. No physical controller or mobile device required.
+const Deck=preload("res://FlightDeck.tscn")
+var g
+var a
+var view:SubViewport
+var errors:=0
+func _initialize():run.call_deferred()
+func check(ok:bool,msg:String):
+	if not ok:
+		push_error(msg);errors+=1
+func input_key(key:Key):
+	var ev:=InputEventKey.new()
+	ev.keycode=key;ev.physical_keycode=key;ev.pressed=true
+	view.push_input(ev,true)
+	ev=ev.duplicate();ev.pressed=false;view.push_input(ev,true)
+func pad(button:int):
+	var e:=InputEventJoypadButton.new();e.device=7;e.button_index=button;e.pressed=true
+	view.push_input(e,true);e=e.duplicate();e.pressed=false;view.push_input(e,true)
+func pointer(pos:Vector2,down:bool):
+	var e:=InputEventMouseButton.new()
+	e.position=pos;e.global_position=pos;e.button_index=MOUSE_BUTTON_LEFT;e.pressed=down
+	view.push_input(e,true)
+func screen(id:int,pos:Vector2,pressed:bool):
+	var e:=InputEventScreenTouch.new();e.index=id;e.position=pos;e.pressed=pressed
+	view.push_input(e,true)
+func click(b:Control):
+	var at:=b.get_global_transform_with_canvas()*(b.size*.5)
+	pointer(at,true);pointer(at,false)
+func capture_png(name:String):
+	if "--capture-recorder" not in OS.get_cmdline_user_args():return
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var img:=view.get_texture().get_image()
+	check(not img.is_empty() and img.save_png("res://.build/tactical-test/"+name+".png")==OK,"GPU snapshot")
+func run():
+	var disp=Deck.instantiate()
+	g=disp.get_node("GameViewport/FlightGame")
+	g.settings_path="user://recorder-transport-%d.cfg"%OS.get_process_id()
+	g.online.profile_path=g.settings_path+".online"
+	root.add_child(disp)
+	view=disp.game_viewport
+	g.set_process(false);g.set_physics_process(false);g.sound=false;g.music=false
+	g.launch(2)
+	a=g.archive
+	var gap:=.25
+	for i in 41:
+		g.age=10.+gap*i;g.pilots[0].p=Vector2(500.+i,440);a.capture()
+	check(a.recent.size()==33 and is_equal_approx(float(a.recent[0].time),12.),"Rolling capture is exactly eight seconds, with both pilots")
+	input_key(KEY_F8)
+	check(a.clips.size()==1 and a.clips[0].frames.back().ships[0][0]==Vector2(540,440),"F8 saves a deep snapshot of the latest movement")
+	g.mobile_flight_buttons=true
+	var pause_pos:Vector2=g.mobile_flight_button_rows()[0][2].get_center()
+	screen(0,pause_pos,true);screen(0,pause_pos,false)
+	check(g.state=="pause","Touch flight action opens Pause")
+	var saves=g.buttons.filter(func(b): return b.has_meta("recorder_pause_save"))
+	check(saves.size()==1,"Pause has one recorder action")
+	if saves.is_empty():quit(1);return
+	click(saves[0]);check(a.clips.size()==2 and saves[0].has_meta("clip_saved") and g.state=="pause","Touch-friendly pause save reports success without unpausing")
+	click(saves[0]);check(a.clips.size()==2,"Repeated tap cannot evict another clip")
+	a.show("Replays")
+	a.open_replay(0,false)
+	check(g.state=="replay" and a.replay_frame_index==0 and a.replay_play.has_focus(),"Replay opens focused on playback toggle")
+	a.update_replay(.50)
+	check(a.replay_frame_index==2 and g.replay_frame.ships[0][0]==Vector2(510,440),"Playback renders the precise recorded ship position at 0.5s")
+	input_key(KEY_K)
+	check(a.replay_paused and a.replay_play.text=="Play","Keyboard K and status agree")
+	input_key(KEY_PERIOD)
+	check(a.replay_frame_index==3 and is_equal_approx(a.replay_clock,.75),"Keyboard steps one real frame")
+	pad(JOY_BUTTON_LEFT_SHOULDER)
+	check(a.replay_frame_index==2 and is_equal_approx(a.replay_clock,.5),"Shoulder button steps one real frame back")
+	input_key(KEY_S);check(a.replay_speed==2,"Keyboard selects double-speed")
+	input_key(KEY_K);a.update_replay(.75)
+	check(is_equal_approx(a.replay_clock,2.),"Double-speed advances simulated time by exactly 2x")
+	var bar:Control=a.replay_seek
+	var at:Vector2=bar.position+Vector2(12+(bar.size.x-24)*.75,bar.size.y*.5)
+	screen(6,at,true);screen(6,at,false)
+	check(a.replay_paused and is_equal_approx(a.replay_clock,6.) and a.replay_frame_index==24,"Touch seek pauses at the selected timeline position")
+	var at_end:Vector2=bar.position+Vector2(bar.size.x-12,bar.size.y*.5)
+	screen(10,at,true)
+	var drag:=InputEventScreenDrag.new();drag.index=10;drag.position=at_end;drag.relative=at_end-at;view.push_input(drag,true)
+	screen(10,at_end,false)
+	check(a.replay_frame_index==32 and is_equal_approx(a.replay_clock,8.),"Touch drags the same finger to final frame without looping")
+	input_key(KEY_K);a.update_replay(100.)
+	check(a.replay_paused and is_equal_approx(a.replay_clock,8.),"Natural end holds final frame")
+	input_key(KEY_K);check(not a.replay_paused and is_zero_approx(a.replay_clock),"Play at end restarts the clip")
+	var jump=g.buttons.filter(func(b):return b.get_meta("recorder","")=="next_second")[0]
+	jump.grab_focus()
+	pad(JOY_BUTTON_A);check(a.replay_paused and is_equal_approx(a.replay_clock,1.),"Controller can choose visible jump buttons")
+	g.polish_nightmare=true
+	a.open_replay(0,false);a.seek_fraction(.5)
+	check(a.replay_counter.text.contains("Klatka") and a.replay_play.text=="Odtw\u00f3rz","Polish transport labels and frame readout")
+	await capture_png("flight-recorder-transport")
+	a.close_replay()
+	check(g.state=="archive","Back returns to the archive")
+	for pg in 3:
+		a.show("Wing Links",pg)
+		var labels=g.ui.get_children().filter(func(n):return n is Label)
+		for pet in g.Collection.PETS.keys().slice(pg*5,pg*5+5):
+			var stat:String=g.Collection.PETS[pet][0]
+			check(labels.any(func(n):return n.text==a.rt(g.Collection.WING_ABILITIES[stat])),"Exact translated wing power: "+pet)
+	if "--capture-recorder" in OS.get_cmdline_user_args(): await capture_png("wing-link-handbook")
+	print("Flight Recorder transport + Wing handbook: %s (%d failures)"%["PASS" if errors==0 else "FAIL",errors])
+	quit(1 if errors else 0)

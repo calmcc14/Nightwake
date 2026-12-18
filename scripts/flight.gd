@@ -1670,6 +1670,7 @@ func show_pause():
 	action("Resume flight",pause_run)
 	action("Cargo manifest",manifest)
 	action("Flight controls",pause_guide)
+	if archive.has_method("pause_save_button"): archive.call("pause_save_button")
 	var chicken := ChickenEvent.find(self)
 	if not chicken.is_empty() and online.mode!=online.GUEST:
 		if not chicken.accepted: action("Investigate chicken signal",chicken_menu_action.bind(true))
@@ -2246,6 +2247,7 @@ func dash(i):
 	if q.get("pet","")=="Streakfox":
 		var pet_position := Collection.orbit_position(q,0,age)
 		fire_lance(pet_position,pet_position+Vector2.from_angle(q.a),174.0,2.0,0.0,Collection.tint("dash_lance"),"Streakfox")
+		if q.get("wing_link",false): fire_lance(pet_position,pet_position-Vector2.from_angle(q.a),104.0,1.0,0.0,Collection.tint("dash_lance"),"Streakfox")
 	record_tandem_dash(q,i)
 	burst(q.p,q.color,8)
 	weapon_traces.append({"p":q.p,"radius":34.0,"life":.23,"color":q.color})
@@ -2858,6 +2860,7 @@ func buy_pet(key: String, pilot: int):
 	var price := pet_price(key,pilot)
 	if q.wallet<price: return
 	q.wallet-=price
+	if price>0: collection_count(q,"purchases")
 	entry.stock.erase(key)
 	q.get("locked_items",[]).erase(key)
 	var owned: Array = q.get("pet_owned",[])
@@ -2878,6 +2881,7 @@ func collection_count(q: Dictionary, key: String):
 	q.collection_stats=stats
 
 func refresh_fittings(q: Dictionary):
+	q.wing_link=pets_allowed() and Collection.wing_link_progress(q,GOODS).active
 	q.fittings=Collection.fittings(q.cargo,GOODS)
 	q.companions=Collection.companion_slots(q.cargo,q.get("pet",""))
 	var previous: Dictionary = q.get("companion_due",{})
@@ -2913,31 +2917,56 @@ func update_companions(pilot: int):
 				var other: String="%s:%d"%[buddy[0],1-int(buddy[3])]
 				if q.companion_due.has(other): q.companion_due[other]=maxf(q.companion_due[other],age+interval*.5)
 
+func wing_clear_shots(center: Vector2, radius: float, limit: int) -> void:
+	# Mark rather than erase; reprisal may be executing inside the threat loop.
+	var nearby: Array=threats.filter(func(b): return b.left>0 and (b.p as Vector2).distance_squared_to(center)<=radius*radius)
+	nearby.sort_custom(func(a,b): return (a.p as Vector2).distance_squared_to(center)<(b.p as Vector2).distance_squared_to(center))
+	for ix in mini(limit,nearby.size()):
+		nearby[ix].left=0.0
+		weapon_traces.append({"p":nearby[ix].p,"radius":8.0,"life":.14,"color":ICE})
+
+func wing_repair_patient(q: Dictionary) -> Dictionary:
+	var chosen: Dictionary=q
+	var fraction: float=q.hp/q.maxhp
+	for ally in pilots:
+		if ally.hp<=0 or ally.hp>=ally.maxhp or (q.p as Vector2).distance_squared_to(ally.p)>150.0*150.0: continue
+		var ratio: float=ally.hp/ally.maxhp
+		if ratio<fraction:
+			chosen=ally
+			fraction=ratio
+	return chosen
+
 func companion_action(q: Dictionary, pilot: int, buddy: Array, point: Vector2) -> bool:
 	var stat: String = buddy[1]
 	var tint := Collection.tint(stat)
+	var linked: bool=bool(buddy[2]) and q.get("wing_link",false) and q.get("pet","")==buddy[0]
 	match stat:
 		"hull":
-			if q.hp>=q.maxhp: return false
-			repair_hull(q,1)
+			var patient: Dictionary=wing_repair_patient(q) if linked else q
+			if patient.hp>=patient.maxhp: return false
+			repair_hull(patient,1.5 if linked and is_same(patient,q) else 1.0)
 		"shield":
 			q.shield=maxf(q.shield,.8)
+			if linked: wing_clear_shots(q.p,98.0,1)
 		"rate":
 			q.pet_rate_until=age+1.9
+			if linked: q.fire=maxf(0,q.fire-.25)
 		"reach":
-			q.pet_reach_until=age+2.2
+			q.pet_reach_until=age+(3.4 if linked else 2.2)
 		"speed":
 			q.pet_speed_until=age+1.9
+			if linked: q.shield=maxf(q.shield,.35)
 		"recovery":
 			if q.cool<=.25: return false
-			q.cool=maxf(0,q.cool-.75)
+			q.cool=maxf(0,q.cool-(1.25 if linked else .75))
 		"income":
-			q.wallet+=1
+			q.wallet+=2 if linked and q.wallet<8 else 1
 		"pull":
 			var moved := false
+			var reach: float=285.0 if linked else 205.0
 			for pickup in salvage:
 				if pickup.used or pickup.get("repair",false) or pickup.get("key",false) or pickup.has("transmission"): continue
-				if pickup.p.distance_squared_to(point)>205.0*205.0: continue
+				if pickup.p.distance_squared_to(point)>reach*reach: continue
 				pickup.p=pickup.p.move_toward(q.p,160.0)
 				moved=true
 			if not moved: return false
@@ -2946,15 +2975,22 @@ func companion_action(q: Dictionary, pilot: int, buddy: Array, point: Vector2) -
 			if target==null: return false
 			var distance: float = point.distance_to(target.p)
 			if stat=="blade":
-				if distance>82.0: return false
-				radial_hit(point,82.0,1.7,tint,buddy[0])
+				var radius: float=112.0 if linked else 82.0
+				if distance>radius: return false
+				radial_hit(point,radius,1.7,tint,buddy[0])
 			else:
 				if distance>325.0: return false
-				for angle in ([-.16,0.0,.16] if stat=="spread" else [0.0]):
+				var angles: Array=[-.30,-.16,0.0,.16,.30] if linked and stat=="spread" else [-.16,0.0,.16] if stat=="spread" else [0.0]
+				for angle in angles:
 					var heading := point.direction_to(target.p).rotated(angle)
 					rounds.append({"p":point,"v":heading*470.0,"left":.76,
 						"power":3.0 if stat=="power" else 1.8 if stat=="pierce" else 1.15,
-						"color":tint,"pierce":2 if stat=="pierce" else 0,"pilot":pilot,"weapon":buddy[0],"hit":[]})
+						"color":tint,"pierce":(3 if linked else 2) if stat=="pierce" else 0,"pilot":pilot,"weapon":buddy[0],"hit":[]})
+				if linked and stat=="power":
+					var flank=nearest(point,swarm.filter(func(e): return not is_same(e,target)))
+					if flank!=null and point.distance_squared_to(flank.p)<=325.0*325.0:
+						rounds.append({"p":point,"v":point.direction_to(flank.p)*470.0,"left":.76,"power":1.5,
+							"color":tint,"pierce":0,"pilot":pilot,"weapon":buddy[0],"hit":[]})
 		_: return false
 	weapon_traces.append({"p":point,"radius":18.0,"life":.25,"color":tint})
 	return true
@@ -3511,6 +3547,7 @@ func damage(q,impact=1.0,source := "Impact",icon := "•",fatal := false):
 	cue("hit")
 	var reprisal_power=q.get("reprisal",0)
 	if q.hp>0 and q.get("pet","")=="Bristleback":
+		if q.get("wing_link",false): wing_clear_shots(q.p,112.0,2)
 		var pet_position := Collection.orbit_position(q,0,age)
 		for shard in 10:
 			var heading := Vector2.from_angle(q.a+shard*TAU/10)
@@ -3640,11 +3677,12 @@ func move_ammo(dt):
 			decoy_hit.left=maxf(0.0,decoy_hit.left-.4)
 			b.left=0
 		elif impact!=null:
+			# A round that already hit cannot consume one of a linked pet's defensive clears.
+			b.left=0
 			if impact.has("objective"): contract_director.hit(impact,b.get("impact",1.0))
 			elif impact.get("dodge_armed",false) and impact.boost>0 and impact.shield>0:
 				reward_dodge(impact,origin.lerp(b.p,earliest),b.v)
 			else: damage(impact,b.get("impact",1.0),b.get("source","Incoming fire"),"▲" if b.gold else "•")
-			b.left=0
 		if not cover.is_empty(): b.left=0
 	var bounds := Rect2(Vector2(-25,32),ARENA_SIZE+Vector2(50,30))
 	rounds=rounds.filter(func(b):return b.left>0 and bounds.has_point(b.p))
@@ -3874,6 +3912,10 @@ func collect(dt) -> bool:
 					if q.pet_charge==0:
 						radial_hit(Collection.orbit_position(q,0,age),
 							100.0,2.5,Collection.tint("crystal_burst"),"Geode Pup")
+						if q.get("wing_link",false):
+							for gem in salvage:
+								if is_same(g,gem) or not Collection.loose_crystal(gem): continue
+								if (gem.p as Vector2).distance_squared_to(q.p)<=160.0*160.0: gem.p=gem.p.move_toward(q.p,64.0)
 						pulsed=true
 				update_contract("crystals",1)
 				q.cool=maxf(0.0,q.cool-gear_modifier(q,"crystal_dash"))
@@ -4260,6 +4302,9 @@ func draw_dock():
 		if local_coop and i<2: details+="  /  "+localized("WASD + Space" if i==0 else "Arrows + Enter")
 		caption(details,Vector2(x+16,205),15,MUTED)
 		var message=PolishNightmare.translate_dock_note(entry.note) if polish_nightmare else entry.note
+		if shopping and not q.get("pet","").is_empty() and message.is_empty():
+			var wing: Dictionary=Collection.wing_link_progress(q,GOODS)
+			message="%s / Wing Link %s / two different %s parts"%[wing.pet,"ACTIVE" if wing.active else "%d/2"%wing.count,wing.category]
 		if shopping and entry.ready: message=localized("Ready for launch")
 		if not message.is_empty():
 			var status=caption(message,Vector2(x+16,231),14,tint)
@@ -4294,6 +4339,12 @@ func draw_dock():
 				tooltip=description+"\nEquips for this flight." if is_pet else item_description(key,i)
 				offer.size.y=32
 				var notes: Array[String] = []
+				var link: Dictionary=Collection.wing_link_progress(q,GOODS,key)
+				if is_pet or (not link.pet.is_empty() and Collection.category(key,GOODS)==link.category):
+					var badge: String="Wing Link: ACTIVE" if link.active else "Wing Link: %d/2"%mini(2,link.preview_count)
+					if link.will_activate: badge="ACTIVATES WING LINK"
+					notes.append(badge)
+					tooltip+="\n%s / %s: %s"%( [badge,link.pet,link.ability] )
 				if not extras.is_empty() and not extras[1].is_empty(): notes.append(localized(extras[1]))
 				if key==entry.get("discount_item",""):
 					notes.push_front(localized("Last Hull Discount"))
@@ -4510,7 +4561,7 @@ func buy(key,pilot=0):
 	var q=pilots[pilot]
 	var entry=dock[pilot]
 	if entry.ready or not GOODS.has(key) or (key not in entry.stock and key!=entry.get("delivery","")): return
-	if Collection.GOODS.has(key) and not equipment_available(key,pilot): return
+	if not equipment_available(key,pilot): return
 	var price=price_for(key,pilot)
 	if q.wallet<price or q.cargo.get(key,0)>=2: return
 	entry.note="%s installed  /  %d scrap spent"%[key,price]
@@ -4680,6 +4731,10 @@ func manifest(page=0):
 	var line_icons={}
 	var q=pilots[active_pilot]
 	var cargo=q.cargo
+	if not q.get("pet","").is_empty():
+		var wing: Dictionary=Collection.wing_link_progress(q,GOODS)
+		lines.append("%s / WING LINK %s / %s"%[wing.pet,"ACTIVE" if wing.active else "%d/2"%wing.count,wing.ability])
+		lines.append("Matching %s parts: %s"%[wing.category,", ".join(wing.items) if not wing.items.is_empty() else "none"])
 	for name_key in SIGNATURE_FUSIONS:
 		if q.links.has(name_key):
 			lines.append(name_key+"  /  "+SIGNATURE_FUSIONS[name_key][2])

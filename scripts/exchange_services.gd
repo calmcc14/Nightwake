@@ -24,7 +24,7 @@ func gift_choices(pilot: int, recipient := -1) -> Array:
 	var shelf: Array = game.dock[recipient].stock
 	if game.dock[recipient].ready: return []
 	if shelf.size()>=game.DOCK_OFFER_LIMIT and shelf.all(func(key):return key in receiver.locked_items): return []
-	return game.dock[pilot].stock.filter(func(key): return game.GOODS.has(key) and receiver.cargo.get(key,0)<2 and key not in shelf)
+	return game.dock[pilot].stock.filter(func(key): return game.GOODS.has(key) and game.equipment_available(key,recipient) and receiver.cargo.get(key,0)<2 and key not in shelf)
 
 func choices(pilot: int, service: String) -> Array:
 	match service:

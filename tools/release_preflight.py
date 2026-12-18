@@ -10,7 +10,7 @@ import struct
 import sys
 from tempfile import NamedTemporaryFile
 from zipfile import ZipFile
-from package_release import TARGETS, require, verify
+from package_release import ROOT, EXPORT_INPUTS, TARGETS, require, verify
 from runtime_identity import verify_identity
 
 NAMES = {"windows":"Nightwake.exe","macos":"Nightwake-macOS.zip","linux":"Nightwake-Linux-x86_64.zip",
@@ -88,6 +88,32 @@ def validate(folder, revision, version, targets, switch=False):
         hashes[SWITCH]=digest(folder/SWITCH)
     return hashes
 
+def guard_web_mirror(repo, docs, folder, revision):
+    """Protect a live checkout's Pages files from a superseded build or concurrent edits."""
+    import subprocess
+    repo=Path(repo).resolve();docs=Path(docs).resolve()
+    require(docs==repo/"docs","Pages mirroring must target the tracked project docs directory")
+    def git(*args):
+        return subprocess.run(["git",*args],cwd=repo,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout
+    # Distinguish committed, indexed, unstaged and new/untracked inputs. Never modify Git to make a check pass.
+    comparisons=([revision,"HEAD"],["--cached",revision],[revision])
+    for scope in comparisons:
+        require(not git("diff","--name-only","-z",*scope,"--",*EXPORT_INPUTS),
+                "Pages mirror refused: game source differs from the requested build; rebuild the current commit")
+    require(not git("ls-files","--others","--exclude-standard","-z","--",*EXPORT_INPUTS),
+            "Pages mirror refused: project has uncommitted new game inputs")
+    generated=sorted(WEB-{"nes-controller.js"}); paths=["docs/"+n for n in generated]
+    status=git("status","--porcelain=v1","--no-renames","--untracked-files=all","-z","--",*paths)
+    with ZipFile(folder/NAMES["web"]) as z:
+        for record in status.split(b"\0"):
+            if not record:continue
+            path=record[3:].decode("utf-8");name=Path(path).name
+            require(path in paths and record[:1]==b" ","Pages mirror refused: generated file is staged, untracked or conflicted: "+path)
+            file=docs/name
+            require(file.is_file() and not file.is_symlink(),"Pages mirror refused: generated file was removed: "+path)
+            with z.open(name) as src:
+                require(digest(file)==file_digest(src,"sha256").hexdigest(),"Pages mirror refused: generated file has local edits: "+path)
+
 def sync_web(folder, docs):
     # Handwritten controller helper stays in source control; checkout EOLs may differ.
     with ZipFile(folder/NAMES["web"]) as z:
@@ -112,7 +138,9 @@ def main():
     args=ap.parse_args()
     hashes=validate(args.directory,args.revision,args.version,args.targets,args.switch)
     if args.sync_web:
-        require("web" in args.targets,"no verified Web artifact selected"); sync_web(args.directory,args.sync_web)
+        require("web" in args.targets,"no verified Web artifact selected")
+        guard_web_mirror(ROOT,args.sync_web,args.directory,args.revision)
+        sync_web(args.directory,args.sync_web)
     sums="".join(f"{h}  {n}\n" for n,h in sorted(hashes.items()))
     if args.write_checksums: (args.directory/SUMS).write_bytes(sums.encode())
     elif (args.directory/SUMS).exists(): require((args.directory/SUMS).read_text()==sums,"existing checksum file does not match")

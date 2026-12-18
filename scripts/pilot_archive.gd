@@ -74,6 +74,19 @@ var new_rewards: Array[String] = []
 var replay_index := -1
 var replay_clock := 0.0
 var replay_paused := false
+var replay_speed:=1
+var replay_frame_index:=0
+var replay_seek:Control
+var replay_play:Button
+var replay_speed_button:Button
+var replay_counter:Label
+const ClipStore=preload("res://scripts/clip_store.gd")
+const SeekBar=preload("res://scripts/replay_seek_bar.gd")
+const SPEEDS=[.5,1.,2.]
+const SPEED_NAMES=["0.5x","1x","2x"]
+func rt(s:String)->String:return WING_GUIDE_PL.get(s,RECORDER_PL.get(s,s)) if game.polish_nightmare else s
+const WING_GUIDE_PL = {"Wing Links":"Wi\u0119\u017a skrzyd\u0142a","Equip a pet and fit two different items in its category. Two copies of one item don't count.":"Wybierz zwierzaka i zainstaluj dwa r\u00f3\u017cne przedmioty z jego kategorii. Dwie kopie jednego nie wystarcz\u0105.","Also fires a 1.5-damage ember at a second target.":"Trafia te\u017c drugi cel iskr\u0105, zadaj\u0105c 1,5 obra\u017cenia.","Each overclock advances the next rail shot by 0.25s.":"Ka\u017cde przyspieszenie skraca czas do strza\u0142u o 0,25 s.","Long-range rail windows last 3.4s instead of 2.2s.":"Premia do zasi\u0119gu trwa 3,4 s zamiast 2,2 s.","The needle can pierce one additional target.":"Ig\u0142a mo\u017ce przebi\u0107 jeszcze jeden cel.","The fan gains two wider flank shots.":"Wachlarz zyskuje dwa boczne strza\u0142y.","Repair the most wounded nearby pilot; self-repairs gain 0.5 hull.":"Naprawia pobliskiego pilota w najgorszym stanie; samonaprawa daje +0,5 kad\u0142uba.","Gather crystals from 285 units instead of 205.":"Zbiera kryszta\u0142y z 285 jednostek zamiast 205.","Each sprint gives 0.35s of shield.":"Ka\u017cdy sprint daje tarcz\u0119 na 0,35 s.","Each recharge removes 1.25s instead of 0.75s.":"Ka\u017cde \u0142adowanie skraca czas o 1,25 s zamiast 0,75 s.","The sweep reaches 112 units instead of 82.":"Zamach si\u0119ga 112 jednostek zamiast 82.","Each shield also clears one nearby incoming shot.":"Ka\u017cda tarcza usuwa tak\u017ce jeden nadlatuj\u0105cy pocisk.","When carrying under 8 scrap, earn 2 instead of 1.":"Przy zapasie poni\u017cej 8 z\u0142omu zarabia 2 zamiast 1.","Each dash also fires a short rear-facing beam.":"Ka\u017cdy unik wystrzeliwuje te\u017c kr\u00f3tk\u0105 wi\u0105zk\u0119 w ty\u0142.","Crystal pulses also pull nearby loose crystals.":"Impuls przyci\u0105ga r\u00f3wnie\u017c pobliskie lu\u017ane kryszta\u0142y.","After a surviving hit, clear up to two nearby incoming shots.":"Po przetrwaniu trafienia usuwa do dw\u00f3ch nadlatuj\u0105cych pocisk\u00f3w."}
+const RECORDER_PL = {"FLIGHT RECORDER  /  %d OF 4":"REJESTRATOR LOTU  /  %d Z 4","Save the last 8 seconds from Pause, or use F8 / Back while flying. New clips replace the oldest when all four slots are full.":"Zapisz ostatnie 8 sekund w menu pauzy albo naci\u015bnij F8 / Back podczas lotu. Gdy wszystkie cztery miejsca s\u0105 pe\u0142ne, nowy klip zast\u0105pi najstarszy.","No saved clips yet.":"Nie masz jeszcze zapisanych klip\u00f3w.","Save last 8s to Replays":"Zapisz ostatnie 8 s do powt\u00f3rek","Recorder unavailable during this encounter":"Rejestrator niedost\u0119pny w tym starciu","Recorder warming up":"Rejestrator jeszcze nagrywa","Clip saved to Replays":"Klip zapisany w Powt\u00f3rkach","Couldn't save clip. Try again.":"Nie uda\u0142o si\u0119 zapisa\u0107 klipu. Spr\u00f3buj ponownie.","Flight recorder":"Rejestrator lotu","Restart":"Od pocz\u0105tku","-1 sec":"-1 s","Prev frame":"Poprz. klatka","Next frame":"Nast. klatka","+1 sec":"+1 s","Speed: %s":"Pr\u0119dko\u015b\u0107: %s","Frame %d / %d":"Klatka %d / %d","Play":"Odtw\u00f3rz","Pause":"Pauza"}
 var return_to_results := false
 var result_record: Dictionary = {}
 var damage_back: Callable
@@ -86,10 +99,7 @@ func _init(flight):
 	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts","achievements","unlocks","totals","pets","circuit_bests"]:
 		if not profile.get(field) is Dictionary: profile[field]={}
 	if not profile.get("log") is Array: profile.log=[]
-	var source := FileAccess.open(clip_path(),FileAccess.READ)
-	if source:
-		var stored = source.get_var()
-		if stored is Array: clips=stored
+	clips=ClipStore.load_clips(clip_path())
 
 func clip_path() -> String:
 	return game.settings_path.get_basename()+".clips"
@@ -159,16 +169,17 @@ func capture():
 	if learned: commit()
 
 func save_clip() -> bool:
-	if recent.size()<2: return false
-	var duration: float = recent.back().time-recent[0].time
-	var clip := {"map":game.run_map,"name":Time.get_datetime_string_from_system().replace("T"," "),
+	if recent.size()<2 or not game.ChickenEvent.find(game).is_empty(): return false
+	var duration:float=recent.back().time-recent[0].time
+	var clip:Dictionary={"map":game.run_map,"name":Time.get_datetime_string_from_system().replace("T"," "),
 		"start":recent[0].time,"duration":duration,"frames":recent.duplicate(true)}
-	clips.push_front(clip)
-	while clips.size()>4: clips.pop_back()
-	var file := FileAccess.open(clip_path(),FileAccess.WRITE)
-	if not file: return false
-	file.store_var(clips)
-	return file.get_error()==OK
+	# Don't evict a clip, even in memory, until its replacement is verified.
+	var next:Array=clips.duplicate()
+	next.push_front(clip)
+	if next.size()>ClipStore.LIMIT: next.resize(ClipStore.LIMIT)
+	if not ClipStore.write_verified(clip_path(),next):return false
+	clips=next
+	return true
 
 func trophy(name_key: String):
 	if profile.trophies.has(name_key): return
@@ -224,7 +235,7 @@ func show(tab := "Flight log", page := 0, selected := 0):
 	var tab_widths := [107,129,112,115,148,147,108,102]
 	for index in TABS.size():
 		var name_key: String = TABS[index]
-		game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab or (name_key=="Pets" and tab=="Drone guide"))
+		game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab or (name_key=="Pets" and tab in ["Drone guide","Wing Links"]))
 		game.buttons.back().add_theme_font_size_override("font_size",14)
 		tab_x+=tab_widths[index]+7
 	game.menu_card(Rect2(56,169,1040,365),game.ICE)
@@ -238,10 +249,11 @@ func show(tab := "Flight log", page := 0, selected := 0):
 		"Legacy trophies": draw_legacy_trophies()
 		"Pets": draw_pets(page)
 		"Drone guide": draw_drone_guide()
+		"Wing Links": draw_wing_guide(page)
 		"Replays": draw_clips()
 	game.button("Return to hangar",Vector2(56,560),253,game.hangar)
 	game.setup_spatial_menu()
-	game.buttons[TABS.find(tab) if tab in TABS else TABS.find("Pets") if tab=="Drone guide" else TABS.find("Achievements")].grab_focus()
+	game.buttons[TABS.find(tab) if tab in TABS else TABS.find("Pets") if tab in ["Drone guide","Wing Links"] else TABS.find("Achievements")].grab_focus()
 	game.focus_spatial_menu_at(previous_position)
 
 func draw_log(page: int, selected: int):
@@ -501,7 +513,8 @@ func draw_pets(page: int):
 		game.caption(note,position+Vector2(0,59),13,game.MUTED,false)
 		control.tooltip_text=action+"   /   "+note
 		index+=1
-	game.button("Drone guide",Vector2(338,556),205,show.bind("Drone guide"))
+	game.button("Drone guide",Vector2(322,556),145,show.bind("Drone guide"))
+	game.button(rt("Wing Links"),Vector2(475,556),145,show.bind("Wing Links"))
 	collection_pages("Pets",page,ceili(names.size()/6.0))
 
 func companion_cadence(stat: String, interval: float) -> String:
@@ -511,6 +524,20 @@ func companion_cadence(stat: String, interval: float) -> String:
 		return game.localized("Cycle: %s s")%seconds
 	var trigger: String={"dash_lance":"Trigger: dash","crystal_burst":"Trigger: 4 crystals","reprisal":"Trigger: hull hit"}.get(stat,"Trigger: event")
 	return game.localized(trigger)
+
+func draw_wing_guide(page:int):
+	game.caption(rt("Wing Links"),Vector2(78,181),22,game.ICE)
+	game.caption(rt("Equip a pet and fit two different items in its category. Two copies of one item don't count."),Vector2(78,219),16,game.MUTED)
+	var names:=Collection.PETS.keys()
+	var row:=0
+	for pet in names.slice(page*5,page*5+5):
+		var stat:String=Collection.PETS[pet][0]
+		var y:=267+row*46
+		game.caption(pet,Vector2(78,y),18,Collection.tint(stat))
+		game.caption(rt(Collection.WING_ABILITIES[stat]),Vector2(302,y+1),16,game.WHITE)
+		row+=1
+	game.button("Pets",Vector2(338,556),205,show.bind("Pets"))
+	collection_pages("Wing Links",page,ceili(names.size()/5.0))
 
 func draw_drone_guide():
 	game.caption("Drone guide",Vector2(78,181),23,game.ICE)
@@ -564,12 +591,36 @@ func page_buttons(tab: String, page: int, count: int):
 	game.caption("%d / %d" % [page+1,pages],Vector2(229,474),15,game.MUTED)
 
 func draw_clips():
+	game.caption(rt("FLIGHT RECORDER  /  %d OF 4")%clips.size(),Vector2(78,185),18,game.ICE)
+	game.wrapped_caption(rt("Save the last 8 seconds from Pause, or use F8 / Back while flying. New clips replace the oldest when all four slots are full."),Vector2(78,219),975,15,game.MUTED)
 	if clips.is_empty():
-		game.caption("Press F8 or Back / View during flight to save its last few seconds.",Vector2(78,197),18,game.MUTED)
+		game.caption(rt("No saved clips yet."),Vector2(78,290),21,game.WHITE)
 		return
 	for index in clips.size():
 		var clip: Dictionary = clips[index]
-		game.button("%s  /  %s  /  %.1fs" % [clip.name,clip.map,clip.duration],Vector2(78,192+index*62),610,open_replay.bind(index,false))
+		game.button("%02d    %s   /   %s   /   %.1fs" % [index+1,clip.name,game.localized(clip.map),clip.duration],Vector2(78,282+index*54),948,open_replay.bind(index,false))
+
+func pause_save_button():
+	if game.run_mode=="Test Range":return
+	game.action(rt("Save last 8s to Replays"),pause_save_clip)
+	var b:Button=game.buttons.back()
+	b.set_meta("recorder_pause_save",true)
+	if not game.ChickenEvent.find(game).is_empty():
+		b.text=rt("Recorder unavailable during this encounter")
+		b.disabled=true
+	elif recent.size()<2:
+		b.text=rt("Recorder warming up")
+		b.disabled=true
+
+func pause_save_clip():
+	var b:Button=null
+	for item in game.buttons:
+		if item.has_meta("recorder_pause_save"): b=item;break
+	if b==null or b.has_meta("clip_saved"):return
+	if save_clip():
+		b.text=rt("Clip saved to Replays")
+		b.set_meta("clip_saved",true)
+	else:b.text=rt("Couldn't save clip. Try again.")
 
 func open_replay(index: int, from_results: bool):
 	if index<0 or index>=clips.size(): return
@@ -577,30 +628,101 @@ func open_replay(index: int, from_results: bool):
 	replay_index=index
 	replay_clock=0.0
 	replay_paused=false
+	replay_speed=1
+	replay_frame_index=0
 	game.state="replay"
 	game.clear_ui()
-	game.caption("Flight replay",Vector2(26,12),25,game.WHITE)
-	game.button("Play or pause",Vector2(743,11),178,toggle_replay)
-	game.button("Back",Vector2(936,11),192,close_replay)
+	game.caption(rt("Flight recorder"),Vector2(26,12),25,game.WHITE)
+	var back:Button=game.button("Back",Vector2(967,10),158,close_replay)
+	back.set_meta("recorder","back")
+	game.menu_card(Rect2(16,480,1120,153),game.ICE)
+	game.caption("J / K / L     -1s / "+rt("Play")+" / +1s      |      , / .    "+rt("Prev frame")+" / "+rt("Next frame")+"      |      LB / RB     "+rt("Prev frame")+" / "+rt("Next frame"),Vector2(33,484),14,game.MUTED,false)
+	replay_seek=SeekBar.new()
+	replay_seek.name="ReplayTimeline"
+	replay_seek.position=Vector2(32,519);replay_seek.size=Vector2(653,45)
+	replay_seek.scrubbed.connect(seek_fraction)
+	replay_seek.transport.connect(replay_shortcut)
+	replay_seek.pad_allowed=game.menu_pad_allowed
+	game.ui.add_child(replay_seek)
+	replay_counter=game.caption("",Vector2(702,526),17,game.WHITE)
+	var defs=[[rt("Restart"),"restart",jump_start,32,124],[rt("-1 sec"),"back_second",seek_by.bind(-1.),164,115],[rt("Prev frame"),"prev_frame",step_replay.bind(-1),287,151],["","play",toggle_replay,446,130],[rt("Next frame"),"next_frame",step_replay.bind(1),584,151],[rt("+1 sec"),"next_second",seek_by.bind(1.),743,115],["","speed",cycle_speed,866,253]]
+	for def in defs:
+		var b:Button=game.button(def[0],Vector2(def[3],577),def[4],def[2],def[1]=="play")
+		b.set_meta("recorder",def[1]);b.size.y=44
+		if def[1]=="play":replay_play=b
+		if def[1]=="speed":replay_speed_button=b
 	game.setup_spatial_menu()
+	replay_play.grab_focus()
 	update_replay(0)
+
+func sync_view():
+	if replay_index<0 or replay_index>=clips.size(): return
+	var clip:Dictionary=clips[replay_index]
+	var frames:Array=clip.frames
+	var now:=float(clip.start)+replay_clock
+	var low:=0;var high:=frames.size()-1
+	while low<high:
+		var mid: int=(low+high+1)>>1
+		if float(frames[mid].time)<=now+0.00001:low=mid
+		else:high=mid-1
+	replay_frame_index=low
+	game.replay_frame=frames[low]
+	game.replay_map=clip.map
+	game.replay_caption=game.localized(clip.map)
+	if is_instance_valid(replay_seek):
+		replay_seek.set_fraction(replay_clock/maxf(float(clip.duration),.0001))
+	if is_instance_valid(replay_play):replay_play.text=rt("Play") if replay_paused else rt("Pause")
+	if is_instance_valid(replay_speed_button):replay_speed_button.text=rt("Speed: %s")%SPEED_NAMES[replay_speed]
+	if is_instance_valid(replay_counter):
+		replay_counter.text=("%.1f / %.1f s     "%[replay_clock,clip.duration])+rt("Frame %d / %d")%[low+1,frames.size()]
+	game.queue_redraw()
 
 func update_replay(dt: float):
 	if replay_index<0 or replay_index>=clips.size(): return
-	var clip: Dictionary = clips[replay_index]
-	if not replay_paused: replay_clock=fposmod(replay_clock+dt,clip.duration+.6)
-	var now: float = clip.start+replay_clock
-	var frames: Array = clip.frames
-	var index := 0
-	while index+1<frames.size() and frames[index+1].time<=now: index+=1
-	game.replay_frame=frames[index]
-	game.replay_map=clip.map
-	game.replay_caption="%s  /  %.1fs" % [clip.map,minf(replay_clock,clip.duration)]
+	if not replay_paused:
+		var duration:=float(clips[replay_index].duration)
+		replay_clock=minf(duration,replay_clock+maxf(0.,dt)*SPEEDS[replay_speed])
+		if replay_clock>=duration: replay_paused=true
+	sync_view()
+
+func seek_to(at:float):
+	if replay_index<0:return
+	replay_clock=clampf(at,0.,float(clips[replay_index].duration))
+	replay_paused=true
+	sync_view()
+
+func seek_fraction(fraction:float):
+	if replay_index>=0:seek_to(float(clips[replay_index].duration)*clampf(fraction,0.,1.))
+
+func replay_shortcut(command:String):
+	match command:
+		"prev_frame":step_replay(-1)
+		"next_frame":step_replay(1)
+		"back_second":seek_by(-1)
+		"next_second":seek_by(1)
+		"play":toggle_replay()
+		"speed":cycle_speed()
+		"restart":jump_start()
+
+func jump_start():seek_to(0.)
+func seek_by(seconds:float):seek_to(replay_clock+seconds)
+func step_replay(delta:int):
+	if replay_index<0:return
+	var c:Dictionary=clips[replay_index]
+	var idx:=clampi(replay_frame_index+delta,0,c.frames.size()-1)
+	seek_to(float(c.frames[idx].time)-float(c.start))
+func cycle_speed():
+	replay_speed=(replay_speed+1)%SPEEDS.size()
+	sync_view()
 
 func toggle_replay():
+	if replay_index<0:return
+	if replay_paused and replay_clock>=float(clips[replay_index].duration): replay_clock=0.
 	replay_paused=not replay_paused
+	sync_view()
 
 func close_replay():
 	replay_index=-1
+	replay_play=null;replay_seek=null;replay_counter=null;replay_speed_button=null
 	if return_to_results: game.show_results()
 	else: show("Replays")

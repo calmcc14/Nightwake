@@ -97,7 +97,7 @@ func _run_checks():
 		return
 	var invite: String = host.online.invite_code()
 	check(invite.length() == 47, "An IPv4 invite with a custom port is 47 characters")
-	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW18-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with incompatible encounter snapshots")
+	check(not guest.online.join_invite(invite.replace(host.online.PROTOCOL + "-", "NW19-")) and guest.online.mode == guest.online.OFFLINE, "Older builds cannot join a flight with incompatible encounter snapshots")
 	var custom_port: int = host.online.host_game_port
 	host.online.host_game_port = host.online.PORT
 	var default_invite: String = host.online.invite_code()

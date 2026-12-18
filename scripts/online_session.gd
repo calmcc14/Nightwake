@@ -16,8 +16,8 @@ signal dock_received(revision: int)
 enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
-# Circuit route and fight timing are authoritative on the host.
-const PROTOCOL = "NW19"
+# Wing Link draw rows and exact checkpoint provenance are part of the wire format.
+const PROTOCOL = "NW20"
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

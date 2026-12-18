@@ -16,6 +16,7 @@ from apple_slices import correct_export, verify_xcode
 from install_identity import verify_android, verify_ios, MAC_ID
 
 ROOT = Path(__file__).resolve().parents[1]
+EXPORT_INPUTS = ("project.godot", "export_presets.cfg", "*.tscn", "assets", "scripts", "docs/nes-controller.js")
 TARGETS = {
     "windows": ("Windows Desktop", "Nightwake.exe", ["windows_release_x86_64.exe"]),
     "macos": ("macOS", "Nightwake-macOS.zip", ["macos.zip"]),
@@ -126,9 +127,8 @@ def main():
     release = Path(tempfile.mkdtemp(prefix=f"nightwake-{commit[:8]}-",dir=base))
     print("Output:", release, flush=True)
     src = release / "source"; src.mkdir()
-    paths=["project.godot", "export_presets.cfg","*.tscn", "assets", "scripts", "docs/nes-controller.js"]
     tar = release / "source.tar"
-    run(["git","archive","--format=tar",f"--output={tar}",commit,"--",*paths], cwd=ROOT)
+    run(["git","archive","--format=tar",f"--output={tar}",commit,"--",*EXPORT_INPUTS], cwd=ROOT)
     with tarfile.open(tar) as a:
         a.extractall(src, filter="data")
     version = version_check(src)

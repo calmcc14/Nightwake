@@ -106,6 +106,48 @@ static func category(key: String, goods: Dictionary) -> String:
 	var entry: Array = goods.get(key,[])
 	return entry[4] if entry.size()>4 else BASE_STATS.get(key,"")
 
+# Two different owned parts of the equipped pet's category activate its Wing Link.
+# Derived entirely from real cargo. Multiple copies, ordinary stat bonuses, and drones'
+# own actions do not stack or grant a second pet.
+const WING_ABILITIES := {
+	"power":"Also fires a 1.5-damage ember at a second target.",
+	"rate":"Each overclock advances the next rail shot by 0.25s.",
+	"reach":"Long-range rail windows last 3.4s instead of 2.2s.",
+	"pierce":"The needle can pierce one additional target.",
+	"spread":"The fan gains two wider flank shots.",
+	"hull":"Repair the most wounded nearby pilot; self-repairs gain 0.5 hull.",
+	"pull":"Gather crystals from 285 units instead of 205.",
+	"speed":"Each sprint gives 0.35s of shield.",
+	"recovery":"Each recharge removes 1.25s instead of 0.75s.",
+	"blade":"The sweep reaches 112 units instead of 82.",
+	"shield":"Each shield also clears one nearby incoming shot.",
+	"income":"When carrying under 8 scrap, earn 2 instead of 1.",
+	"dash_lance":"Each dash also fires a short rear-facing beam.",
+	"crystal_burst":"Crystal pulses also pull nearby loose crystals.",
+	"reprisal":"After a surviving hit, clear up to two nearby incoming shots."
+}
+
+static func wing_link_progress(q: Dictionary, goods: Dictionary, candidate := "") -> Dictionary:
+	var pet: String=q.get("pet","")
+	if PETS.has(candidate): pet=candidate
+	var stat: String=PETS[pet][0] if PETS.has(pet) else ""
+	var items: Array[String]=[]
+	var cargo: Dictionary=q.get("cargo",{})
+	if not stat.is_empty():
+		for key in cargo:
+			if int(cargo[key])>0 and category(key,goods)==stat: items.append(key)
+	items.sort()
+	var preview:=items.duplicate()
+	if not stat.is_empty() and goods.has(candidate) and candidate not in items and category(candidate,goods)==stat:
+		preview.append(candidate)
+		preview.sort()
+	return {"pet":pet,"category":stat,"items":items,"count":items.size(),"active":items.size()>=2,
+		"preview_items":preview,"preview_count":preview.size(),"will_activate":preview.size()>=2 and (items.size()<2 or (PETS.has(candidate) and pet!=q.get("pet",""))),
+		"ability":WING_ABILITIES.get(stat,"")}
+
+static func loose_crystal(pickup: Dictionary) -> bool:
+	return not pickup.get("used",false) and not pickup.get("key",false) and not pickup.get("repair",false) and not pickup.get("scrap",false) and not pickup.has("transmission")
+
 static func tint(stat: String) -> Color:
 	var index := STATS.find(stat)
 	return COLORS[index] if index>=0 else Color.WHITE

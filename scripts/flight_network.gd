@@ -10,7 +10,7 @@ const HUD_FIELDS = ["age", "score", "xp", "level", "chain", "chain_left", "boss_
 const StageLayout = preload("res://scripts/stage_layout.gd")
 const DRAW_FIELDS = {
 	"pilots": ["p", "a", "hp", "maxhp", "wallet", "cool", "boost", "shield", "revive", "reach", "blade", "rig", "color",
-		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail", "fog_left", "fittings", "companions", "pet_reach_until"],
+		"impact_flash", "crystal_burst", "crystal_charge", "beacon", "beacon_left", "decoy", "towing", "tow_target", "paint", "trail", "fog_left", "fittings", "companions", "wing_link", "pet_reach_until"],
 	"swarm": ["p", "face", "kind", "r", "flash", "warn", "phase", "pattern", "aim", "hp", "maxhp", "shift", "charge_to", "bounty",
 		"remix", "birth", "encounter", "jumps", "open_after", "sweep", "sweep_angle", "sweep_active", "vents", "hot", "turn_soon", "ping",
 		"clock", "phase_left", "hazards", "accepted", "phase_name"],
@@ -152,7 +152,7 @@ func sync_phase():
 		"state": phase, "map": game.run_map, "danger": game.run_danger,
 		"pilots": game.pilots, "frame": _capture_frame(),
 		"run_circuit":game.run_circuit, "circuit_splits":game.circuit_splits, "circuit_fight_start":game.circuit_fight_start,
-		"seed": game.run_seed, "route_pool": game.run_route_pool, "loadouts": game.launch_loadouts, "remix": game.run_remix,
+		"resumed": game.archive.resumed, "seed": game.run_seed, "route_pool": game.run_route_pool, "loadouts": game.launch_loadouts, "remix": game.run_remix,
 		"boss_started_at": game.boss_started_at, "boss_clear_seconds": game.boss_clear_seconds,
 		"dock": game.dock,
 		"next_dock": game.next_dock, "won": _won, "kills": game.kills, "best_chain": game.best_chain
@@ -316,7 +316,9 @@ func _receive_phase(at_revision: int, data: Dictionary):
 	game.kills = data.kills
 	game.best_chain = data.best_chain
 	_apply_frame(data.frame)
-	if new_flight: game.archive.start_flight(game.age>.75)
+	# A short restored flight is still resumed. Never infer device-local recorder/ghost
+	# eligibility from the age of the first snapshot or transmit a device's clips.
+	if new_flight: game.archive.start_flight(data.get("resumed",false))
 	if phase=="shop": game.remember_wishlist(slot,game.pilots[slot].get("wishlist",[]))
 	match phase:
 		"flight":

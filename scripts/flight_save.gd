@@ -165,9 +165,6 @@ static func restore(game, data: Dictionary):
 	var restored = data.duplicate(true)
 	for field in FIELDS:
 		game.set(field, restored[field])
-	for pilot in game.pilots:
-		pilot.gear_modifiers=game.Catalog.modifiers(pilot.cargo)
-		game.refresh_fittings(pilot)
 	for field in EXPANSION_FIELDS:
 		if restored.has(field):
 			game.set(field,restored[field])
@@ -191,6 +188,11 @@ static func restore(game, data: Dictionary):
 				if not pilot.has("pet_owned"):
 					var pet: String=pilot.get("pet","")
 					pilot.pet_owned=[pet] if not pet.is_empty() else []
+	# Derived equipment and Wing Link belong to the restored pilot, never the menu loadout.
+	# Rebuild only after run rules, ownership and age are restored; keep each live cooldown.
+	for pilot in game.pilots:
+		pilot.gear_modifiers=game.Catalog.modifiers(pilot.cargo)
+		game.refresh_fittings(pilot)
 	game.rng.seed = restored.rng_seed
 	game.rng.state = restored.rng_state
 	game.rounds = restored.rounds

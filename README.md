@@ -1,5 +1,13 @@
 # Nightwake
 
+## What's new in 4.8.0
+
+- Wing Link unlocks a bonus ability for the equipped pet when you own two distinct matching pieces of gear. All 15 pet categories are supported, and the normal shop previews progress.
+- Flight Recorder can save a recent highlight from Pause, with touch, keyboard and controller replay scrubbing, frame steps and playback speed. Safe clip saving retains previous recordings on a failed write.
+- Shop gifting respects the recipient's unlock requirements; paid first-time pet adoptions count toward shop achievements.
+- Online synchronization and reconnect fixes keep each device's recording and companion state correctly separated. Use matching 4.8.0 versions.
+
+
 ## What's new in 4.7.0
 
 - Boss Circuit offers Classic, Breach and Crosswind four-fight routes, tactical tells, split times and course-specific bests.
