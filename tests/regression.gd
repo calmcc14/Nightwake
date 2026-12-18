@@ -782,6 +782,8 @@ func run_checks():
 	var new_names={}
 	for family in game.Catalog.SETS:
 		game.launch(2)
+		# This is the positive all-equipment fixture. Mastery stock requires its actual blueprint.
+		game.pilots[0].blueprints=game.Catalog.MASTERY_HULLS.values()
 		game.pilots[0].wallet=100000
 		game.start_exchange()
 		var names=family[2].split("|")
