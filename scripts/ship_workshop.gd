@@ -159,10 +159,11 @@ func draw():
 	if shelf=="stamps":
 		gear_list.item_selected.connect(select_stamp)
 		gear_list.item_activated.connect(select_stamp)
-		g.button("Rotate 90°",gear_area+Vector2(0,310),171,rotate_stamp)
+		g.button("Rotate 90°",gear_area+Vector2(0,310),171,rotate_stamp).tooltip_text="Rotate stamp clockwise (R)"
 		scale_btn=g.button("Stamp size  /  %dx"%stamp_size,gear_area+Vector2(181,310),179,resize_stamp)
+		scale_btn.tooltip_text="Toggle 1x / 2x stamp size (X)"
 		var earned: Array=Stamps.SHELF.keys().filter(func(stamp): return stamp_unlocked(stamp))
-		g.caption("%d / %d collected  ·  Select a stamp, then click the hull."%[earned.size(),Stamps.SHELF.size()],gear_area+Vector2(0,351),14,g.MUTED,false)
+		g.caption("%d / %d collected  ·  R rotates  /  X changes size."%[earned.size(),Stamps.SHELF.size()],gear_area+Vector2(0,351),14,g.MUTED,false)
 	else:
 		gear_list.item_selected.connect(select_gear)
 		gear_list.item_activated.connect(select_gear)
@@ -357,6 +358,12 @@ func handle_editor_input(event: InputEvent) -> bool:
 			if event.keycode==KEY_Y or event.shift_pressed: redo()
 			else: undo()
 			return true
+	if shelf=="stamps" and tool=="Stamp" and not dragging and event is InputEventKey and event.pressed and not event.echo:
+		if not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed or event.shift_pressed):
+			if not g.get_viewport().gui_get_focus_owner() is LineEdit:
+				match event.keycode:
+					KEY_R: rotate_stamp();return true
+					KEY_X: resize_stamp();return true
 	return cursor_input(event)
 
 func cursor_input(event: InputEvent) -> bool:

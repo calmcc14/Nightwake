@@ -22,6 +22,10 @@ func click(cell: Vector2i):
 	e.position=Vector2(49,137)+(Vector2(cell)+Vector2(.5,.5))*12;e.global_position=e.position
 	view.push_input(e,true)
 	e=e.duplicate();e.pressed=false;view.push_input(e,true)
+func key(code: Key, repeat := false, ctrl := false):
+	var e := InputEventKey.new()
+	e.keycode=code;e.pressed=true;e.echo=repeat;e.ctrl_pressed=ctrl
+	view.push_input(e,true)
 func find_stamp(name:String) -> int:
 	for i in g.workshop.gear_list.item_count:
 		if g.workshop.gear_list.get_item_metadata(i)==name:return i
@@ -66,6 +70,18 @@ func run():
 	press("Rotate 90°")
 	press("Stamp size  /  1x")
 	verify(w.stamp_rotation==1 and w.stamp_size==2,"Rotation and size controls apply")
+	var art_before_keys: Dictionary=w.draft.duplicate(true)
+	var search := g.menu_parent.find_children("*","LineEdit",false,false)[0] as LineEdit
+	search.grab_focus()
+	key(KEY_R);key(KEY_X)
+	verify(w.stamp_rotation==1 and w.stamp_size==2,"Search focus keeps stamp shortcuts from activating")
+	search.release_focus()
+	key(KEY_R);key(KEY_X)
+	verify(w.stamp_rotation==2 and w.stamp_size==1,"R rotates and X changes scale without leaving the canvas")
+	key(KEY_R,true);key(KEY_X,false,true)
+	verify(w.stamp_rotation==2 and w.stamp_size==1,"Held keys and system chords do not change the stamp")
+	key(KEY_R);key(KEY_R);key(KEY_R);key(KEY_X)
+	verify(w.stamp_rotation==1 and w.stamp_size==2 and w.draft==art_before_keys,"Rotation wraps and shortcuts don't paint")
 	var a:=Stamps.points("Comet",cell,1,2,false,"Scout")
 	var b:=Stamps.points("Comet",cell,0,2,false,"Scout")
 	verify(a!=b and not a.is_empty(),"Rotation changes the pixel layout")
