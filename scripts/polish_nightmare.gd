@@ -419,6 +419,8 @@ const TEXT = {
 	"The host can launch again or return to the lobby.": "Gospodarz może wystartować ponownie lub wrócić do poczekalni.",
 	"SOLAR CROSSING": "OSTRZAŁ SŁONECZNY",
 	"REVIVING": "RATOWANIE",
+	"FADING": "ZANIKA",
+	"BEING TOWED": "HOLOWANIE",
 	"PILOT DOWN": "PILOT POWALONY",
 	" · YOU": " · TY",
 	"%d SCRAP": "ZŁOM: %d",

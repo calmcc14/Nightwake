@@ -2917,9 +2917,9 @@ func move_pilot(i,dt):
 			q.p=stage_slide(q.p,Vector2(q.p).move_toward(tow_point,560.0*dt),11.0).clamp(ARENA_MIN,ARENA_MAX)
 			q.revive=0.0
 			return
-		if friend!=null and q.p.distance_to(friend.p)<58: q.revive+=dt
+		if friend!=null and q.p.distance_to(friend.p)<REVIVE_RANGE: q.revive+=dt
 		else: q.revive=move_toward(q.revive,0,dt)
-		if q.revive>=2:
+		if q.revive>=REVIVE_SECONDS:
 			q.hp=minf(2,q.maxhp)
 			q.shield=2
 			q.revive=0

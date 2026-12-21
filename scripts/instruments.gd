@@ -137,6 +137,8 @@ var world_offset := Vector2.ZERO
 const COOP_SPLIT_OUT := Vector2(920, 428)
 const COOP_SPLIT_IN := Vector2(702, 324)
 const CAMERA_GUTTER := 6.0
+const REVIVE_RANGE := 58.0
+const REVIVE_SECONDS := 2.0
 const DRAW_SNAPSHOT := [
 	"map_backdrops", "arena_vignette", "nightmare_fog", "blackout_fog", "edge_fog",
 	"clock", "state", "pilots", "swarm", "ore_deposits", "rounds", "threats",
@@ -1539,19 +1541,30 @@ func draw_hangar_backdrop():
 		draw_line(Vector2(56,239),Vector2(486,239),METER_TRACK)
 		draw_line(Vector2(56,574),Vector2(486,574),METER_TRACK)
 
+func revive_marker_status(slot: int) -> String:
+	var downed: Dictionary = pilots[slot]
+	var nearby := false
+	for i in pilots.size():
+		var wing: Dictionary = pilots[i]
+		if wing.hp<=0: continue
+		if wing.get("towing",false) and wing.get("tow_target",1-i)==slot:
+			return localized("BEING TOWED")
+		if Vector2(wing.p).distance_to(downed.p)<REVIVE_RANGE: nearby=true
+	var progress := mini(99,floori(downed.revive/REVIVE_SECONDS*100.0))
+	if nearby: return "%s %d%%" % [localized("REVIVING"),progress]
+	if progress>0: return "%s %d%%" % [localized("FADING"),progress]
+	return localized("PILOT DOWN")
+
 func draw_revive_marker(p,q,pilot):
 	# The marked perimeter is the actual range for a wingmate to revive you.
-	var rescue_radius := 58.0
 	for k in 8:
-		draw_arc(p,rescue_radius,k*TAU/8.0-.18,k*TAU/8.0+.18,8,Color(REPAIR_TINT,.77),1.7,true)
+		draw_arc(p,REVIVE_RANGE,k*TAU/8.0-.18,k*TAU/8.0+.18,8,Color(REPAIR_TINT,.77),1.7,true)
 	draw_circle(p,21,Color(.04,.07,.13,.88))
 	ring(p,22,Color(q.color,.45),2)
 	if q.revive>0:
-		draw_arc(p,22,-PI/2,-PI/2+TAU*clampf(q.revive/2,0,1),40,q.color,3,true)
+		draw_arc(p,22,-PI/2,-PI/2+TAU*clampf(q.revive/REVIVE_SECONDS,0,1),40,q.color,3,true)
 	label_at(p+Vector2(-8,4),"P%d"%(pilot+1),11,q.color)
-	var status: String = localized("PILOT DOWN")
-	if q.revive>0:
-		status="%s %d%%" % [localized("REVIVING"),mini(99,floori(q.revive*50.0))]
+	var status := revive_marker_status(pilot)
 	var badge=p+Vector2(-49,27)
 	draw_rect(Rect2(badge,Vector2(98,21)),HUD_PANEL)
 	draw_string(ThemeDB.fallback_font,badge+Vector2(0,15),status,HORIZONTAL_ALIGNMENT_CENTER,98,10 if polish_nightmare else 11,WHITE)

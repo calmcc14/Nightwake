@@ -103,6 +103,23 @@ func run() -> void:
 	game.sync_coop_cameras(true)
 	check(not game.coop_split_active,"Reunion near a downed pilot restores shared framing")
 
+	game.polish_nightmare=false
+	check(game.revive_marker_status(1)=="REVIVING 0%","A nearby living wingmate can start the revive")
+	game.move_pilot(1,1.0)
+	check(game.revive_marker_status(1)=="REVIVING 50%","The live badge tracks earned rescue progress")
+	game.pilots[1].p=center+Vector2(game.REVIVE_RANGE,0)
+	game.move_pilot(1,.25)
+	check(game.revive_marker_status(1)=="FADING 37%","At the actual range boundary, stored progress is fading, not reviving")
+	game.pilots[1].p=center+Vector2(20,0)
+	game.pilots[0].towing=true
+	game.pilots[0].tow_target=1
+	check(game.revive_marker_status(1)=="BEING TOWED","Tow takes precedence even inside rescue range")
+	game.move_pilot(1,.25)
+	check(game.pilots[1].revive==0.0 and game.pilots[1].hp==0,"Tow does not accidentally revive the pilot")
+	game.pilots[0].towing=false
+	game.move_pilot(1,game.REVIVE_SECONDS)
+	check(game.pilots[1].hp>0,"Releasing the tow allows a complete ordinary revive")
+
 	for count in [3,4]:
 		game.launch(count)
 		game.pilots[0].p=center+Vector2(-510,-500)
