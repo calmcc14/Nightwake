@@ -94,3 +94,22 @@ Automatic hosting needs a router that supports temporary UPnP port forwarding an
 ### Players on the same network
 
 One player selects **Host Wi-Fi game**. Guests can use the host's invite or open the **Wi-Fi** tab, select **Find Wi-Fi games**, and join the host's lobby.
+
+### Ship Workshop preview
+
+Choose **Ship Workshop** from the hangar. Each local pilot can paint each
+available hull separately. Left-drag to paint, right-click to erase, and use
+the Fill tool, mirror switch or undo/redo as needed. Use Keyboard / controller
+cursor for arrows or D-pad, then Space or A to apply. In Gear Mounts, filter and
+select an item, then place or drag its visual on the preview. This does not buy,
+equip, or change the item. Its selected location appears when you own it in a
+local flight. Save Design stores the appearance separately from the campaign
+and Loadout Locker. The preview does not synchronize custom art in online co-op
+or apply it in local Versus or replay playback.
+
+The **Stamps** shelf has four starter designs and ten tied to existing Pilot
+Archive achievements. Previously earned achievements count immediately.
+Select a locked stamp to see its requirement; its reward is also shown in the
+archive. Stamps use the current paint color, rotate in 90° steps, have 1×/2×
+sizes, respect Mirror, and can be undone as one action. The stamps become
+ordinary cosmetic pixels when placed, so older Workshop designs still load.

@@ -152,14 +152,16 @@ static func tint(stat: String) -> Color:
 	var index := STATS.find(stat)
 	return COLORS[index] if index>=0 else Color.WHITE
 
-static func fittings(cargo: Dictionary, goods: Dictionary) -> Array:
+static func fittings(cargo: Dictionary, goods: Dictionary, mounts: Dictionary = {}) -> Array:
 	var result: Array = []
 	var names := cargo.keys()
 	names.sort()
 	for key in names:
 		var stat := category(key,goods)
 		if stat.is_empty(): continue
-		result.append([STATS.find(stat),int(hash(key)%997),int(clampi(cargo[key],1,2))])
+		var entry := [STATS.find(stat),int(hash(key)%997),int(clampi(cargo[key],1,2))]
+		if mounts.has(key): entry.append(mounts[key])
+		result.append(entry)
 	return result
 
 static func companion_slots(cargo: Dictionary, pet: String) -> Array:

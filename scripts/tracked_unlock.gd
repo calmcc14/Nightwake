@@ -1,6 +1,7 @@
 extends RefCounted
 ## Campaign tracking is per device. All drawings consume data; only the pilot's
 ## explicit tracking action writes and only the existing finish path grants rewards.
+const Stamps := preload("res://scripts/ship_stamps.gd")
 const PL={
 	"Reward receipt (%d)":"Pokwitowanie nagr\u00f3d (%d)","REWARD RECEIPT":"POKWITOWANIE NAGR\u00d3D",
 	"Banked %d/%d":"Zapisano %d/%d","This flight +%d":"Ten lot +%d","TRACKED UNLOCK":"OBSERWOWANY CEL",
@@ -36,7 +37,10 @@ static func draw(a,page:int):
 		b.add_theme_font_size_override("font_size",15);b.size.y=30;b.disabled=earned
 		b.set_meta("track_achievement",key)
 		g.caption(g.localized(row[3]),pos+Vector2(4,31),14,g.WHITE,false)
-		g.caption(msg(a,"Reward: %s")%g.localized(row[5]),pos+Vector2(4,49),14,g.GOLD if active else g.ICE,false)
+		var reward: String=msg(a,"Reward: %s")%g.localized(row[5])
+		for name in Stamps.SHELF:
+			if Stamps.requirement(name)==key: reward+="  +  "+name+" stamp"
+		g.caption(reward,pos+Vector2(4,49),14,g.GOLD if active else g.ICE,false)
 	g.button("Legacy trophies",Vector2(338,556),210,a.show.bind("Legacy trophies"))
 	a.collection_pages("Achievements",page,pages)
 

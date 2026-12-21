@@ -160,6 +160,8 @@ const CREW = {
 }
 const LoadoutLocker=preload("res://scripts/loadout_locker.gd")
 var locker
+const ShipWorkshop=preload("res://scripts/ship_workshop.gd")
+var workshop
 var wing_rig = "Scout"
 var extra_rigs: Array[String] = ["Scout","Scout"]
 var pressure_at = 48
@@ -495,6 +497,7 @@ func _ready():
 	GOODS.merge(Collection.GOODS)
 	icons = Icons.build(GOODS, MODULES, Catalog)
 	rng.randomize()
+	workshop=ShipWorkshop.new(self)
 	trials=FlightTrials.new(self)
 	encounter_director=Encounters.new(self)
 	contract_director=FlightContracts.new(self)
@@ -720,6 +723,7 @@ func hangar():
 		button("Wi-Fi & online co-op",Vector2(56,y+96),430,open_online)
 	button("Flight controls",Vector2(56,y+144),430,guide)
 	button("Settings",Vector2(56,y+192),430,options)
+	button("Ship Workshop",Vector2(56,550),430,workshop.open)
 	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
 		crew_screen(1))
@@ -1568,6 +1572,7 @@ func launch(count,preserve_pads=false):
 			if pet in q.unlocked_pets:
 				q.pet=pet
 				q.pet_owned.append(pet)
+		apply_ship_livery(q,i,not online_run)
 		refresh_fittings(q)
 		archive.assign_appearance(q,archive.appearance(i) if remote.is_empty() else preferences.get("appearance",{}))
 		fit_module(q,PATHS[build][0])
@@ -1772,6 +1777,9 @@ func _notification(what):
 
 func _input(event):
 	if is_queued_for_deletion() or state=="versus": return
+	if state=="ship_workshop" and workshop.cursor_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if state=="flight" and mobile_flight_buttons and event is InputEventScreenTouch:
 		if handle_mobile_flight_button(event):
 			get_viewport().set_input_as_handled()
@@ -1913,6 +1921,7 @@ func menu_back(device := -1):
 		"difficulty": back_from_difficulty()
 		"modes": leave_modes()
 		"replay": archive.close_replay()
+		"ship_workshop": workshop.exit()
 		"loadout_locker": locker.leave()
 		"locker_confirm": locker.draw()
 		"reward_receipt": archive.close_receipt()
@@ -2930,9 +2939,12 @@ func collection_count(q: Dictionary, key: String):
 	stats[key]=int(stats.get(key,0))+1
 	q.collection_stats=stats
 
+func apply_ship_livery(q: Dictionary, slot: int, local: bool):
+	q.workshop=ShipLivery.read(settings_path,slot,q.rig) if local else {}
+
 func refresh_fittings(q: Dictionary):
 	q.wing_link=pets_allowed() and Collection.wing_link_progress(q,GOODS).active
-	q.fittings=Collection.fittings(q.cargo,GOODS)
+	q.fittings=Collection.fittings(q.cargo,GOODS,q.get("workshop",{}).get("mounts",{}))
 	q.companions=Collection.companion_slots(q.cargo,q.get("pet",""))
 	var previous: Dictionary = q.get("companion_due",{})
 	var clocks := {}

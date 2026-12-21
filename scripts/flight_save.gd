@@ -190,7 +190,9 @@ static func restore(game, data: Dictionary):
 					pilot.pet_owned=[pet] if not pet.is_empty() else []
 	# Derived equipment and Wing Link belong to the restored pilot, never the menu loadout.
 	# Rebuild only after run rules, ownership and age are restored; keep each live cooldown.
-	for pilot in game.pilots:
+	for slot in game.pilots.size():
+		var pilot: Dictionary=game.pilots[slot]
+		game.apply_ship_livery(pilot,slot,restored.get("crew",[]).is_empty())
 		pilot.gear_modifiers=game.Catalog.modifiers(pilot.cargo)
 		game.refresh_fittings(pilot)
 	game.rng.seed = restored.rng_seed

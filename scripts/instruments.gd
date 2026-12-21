@@ -3,6 +3,8 @@ extends Node2D
 const ExpeditionDisplay := preload("res://scripts/expedition_display.gd")
 const ChickenSignal := preload("res://scripts/chicken_signal.gd")
 const Collection := preload("res://scripts/flight_collection.gd")
+const ShipLivery := preload("res://scripts/ship_livery.gd")
+var livery_cache: Array[Dictionary]=[]
 ## The camera projects world coordinates into the design viewport. HUD and menus stay fixed during shake.
 
 const PolishNightmare = preload("res://scripts/polish_nightmare.gd")
@@ -411,7 +413,7 @@ func warden_charge_end(origin: Vector2, aim: float) -> Vector2:
 	var y_distance=(bounds.y-origin.y)/ray.y if not is_zero_approx(ray.y) else INF
 	return origin+ray*clampf(minf(x_distance,y_distance),0,WARDEN_CHARGE_DISTANCE)
 
-func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := Color.TRANSPARENT, fittings: Array = []):
+func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := Color.TRANSPARENT, fittings: Array = [], pixels: Dictionary = {}):
 	draw_world_transform(p,angle,scale_factor)
 	var tail = -15-6*thrust
 	if not reduced_motion: tail-=3*sin(clock*28)*thrust
@@ -455,11 +457,21 @@ func hull(p, angle, tint, scale_factor=1.0, thrust=1.0, model="Scout", trail := 
 	poly([Vector2(12,0),Vector2(2,-3.5),Vector2(-6,0),Vector2(2,3.5)],armor)
 	draw_line(Vector2(1,-1.2),Vector2(7,-.3),tint,1.2,true)
 	draw_line(Vector2(-10,0),Vector2(-13,0),tint,1.6,true)
+	if not pixels.is_empty():
+		draw_texture_rect(livery_texture(pixels),Rect2(ShipLivery.ORIGIN,Vector2.ONE*64),false)
 	draw_equipment(fittings)
 	if polish_nightmare:
 		PolishNightmare.draw_flag(self,Rect2(-11,-12,8,5))
 		PolishNightmare.draw_flag(self,Rect2(-11,7,8,5))
 	draw_world_transform()
+
+func livery_texture(pixels: Dictionary) -> ImageTexture:
+	for entry in livery_cache:
+		if entry.pixels==pixels: return entry.texture
+	var texture := ShipLivery.paint_texture(pixels)
+	livery_cache.append({"pixels":pixels.duplicate(),"texture":texture})
+	if livery_cache.size()>12: livery_cache.pop_front()
+	return texture
 
 func draw_equipment(fittings: Array):
 	# One small physical fitting per item. Duplicate copies add a second lit panel.
@@ -476,6 +488,10 @@ func draw_equipment(fittings: Array):
 		var x := 15.0-posmod(category*7+mount*8,33)+(seed_value%5-2)
 		var y := side*(6.0+float(category%3)*4.1+float(mount%3)*2.4)
 		var base := Vector2(x,y)
+		if fitting.size()>3 and fitting[3] is Vector2:
+			base=fitting[3]
+			x=base.x
+			side=-1.0 if base.y<0 else 1.0
 		var tip := base+Vector2(2.0+(seed_value%4),side*(3.5+seed_value%3))
 		draw_line(Vector2(x*.7,side*3),base,tint.darkened(.35),2.2,true)
 		match stat:
@@ -934,7 +950,7 @@ func draw_flight_world():
 			var trail_color: Color = q.get("trail",q.color)
 			poly([p-flank,p+flank,p-wake*1.65],Color(trail_color,.19))
 			draw_line(p-wake,p,Color(trail_color,.72),3,true)
-		hull(p,q.a,q.get("paint",q.color),1.0,2.5 if q.boost>0 else .7,q.rig,q.get("trail",q.color),q.get("fittings",[]))
+		hull(p,q.a,q.get("paint",q.color),1.0,2.5 if q.boost>0 else .7,q.rig,q.get("trail",q.color),q.get("fittings",[]),q.get("workshop",{}).get("pixels",{}))
 		draw_companions(q,offset,age)
 		if q.shield>0:
 			var shield_tint=ROSE if q.get("impact_flash",0.0)>0 else q.color
@@ -1315,7 +1331,7 @@ func draw_quiet_dock(location: String, tint: Color):
 		var point := Vector2(142,347)
 		draw_circle(point,74.0,Color(INK,.85))
 		ring(point,74.0,Color(tint,.35),1.5)
-		hull(point,-PI/2,q.get("paint",q.color),2.1,.4,q.rig,q.get("trail",q.color),q.get("fittings",[]))
+		hull(point,-PI/2,q.get("paint",q.color),2.1,.4,q.rig,q.get("trail",q.color),q.get("fittings",[]),q.get("workshop",{}).get("pixels",{}))
 		label_at(Vector2(94,442),"SHIP FITTINGS",12,tint)
 		camera_zoom=previous_zoom
 		world_offset=previous_offset

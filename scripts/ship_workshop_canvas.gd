@@ -1,0 +1,25 @@
+extends "res://scripts/instruments.gd"
+
+const GRID := 12.0
+const BOARD := 384.0
+var workshop
+
+func _draw():
+	draw_rect(Rect2(0,0,BOARD,BOARD),Color("#101a30"))
+	for y in range(0,32,4):
+		for x in range(0,32,4):
+			if (x+y)%8==0: draw_rect(Rect2(x*GRID,y*GRID,4*GRID,4*GRID),Color("#152139"))
+	if workshop==null: return
+	hull(Vector2(BOARD,BOARD)*.5,0,PILOT_COLORS[workshop.seat],GRID*.5,.12,workshop.model,Color.TRANSPARENT,workshop.fittings(),workshop.draft.pixels)
+	for i in range(0,33):
+		var ink := Color("#627a99") if i%8==0 else Color("#26374d")
+		ink.a=.45 if i%8==0 else .30
+		draw_line(Vector2(i*GRID,0),Vector2(i*GRID,BOARD),ink)
+		draw_line(Vector2(0,i*GRID),Vector2(BOARD,i*GRID),ink)
+	if workshop.tool=="Stamp":
+		var ink:=Color(workshop.brush,.48)
+		for q in workshop.stamp_points():
+			draw_rect(Rect2(Vector2(q)*GRID,Vector2.ONE*GRID),ink)
+	if workshop.cursor.x>=0:
+		draw_rect(Rect2(Vector2(workshop.cursor)*GRID,Vector2.ONE*GRID),Color("#fff0ac"),false,2)
+	draw_rect(Rect2(0,0,BOARD,BOARD),ICE,false,1)
