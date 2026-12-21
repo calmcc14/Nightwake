@@ -1,0 +1,149 @@
+Item	Set	Original price	NES effect
+Ballast plate	GENERAL STOCK	12	ADD HULL AND REPAIR
+Glass lens	GENERAL STOCK	16	RAIL HITS HARDER
+Slip fins	GENERAL STOCK	11	MOVE FASTER
+Static spool	GENERAL STOCK	10	SOME SHOTS HIT TWICE
+Wake battery	GENERAL STOCK	10	DASH READY SOONER
+Scrap prism	GENERAL STOCK	8	CRYSTALS CAN PAY EXTRA
+Patch drone	GENERAL STOCK	15	PERIODIC HULL REPAIR
+Salvage tether	GENERAL STOCK	7	PICK UP FROM FARTHER
+Storm needle	Storm circuit	9	RAIL HITS HARDER
+Arc capacitor	Storm circuit	6	FIRE FASTER
+Thunder relay	Storm circuit	6	SHOTS TRAVEL FARTHER
+Lightning cage	Storm circuit	9	PASS THROUGH ONE TARGET
+Tempest coil	Storm circuit	15	ADD EXTRA RAIL SHOT
+Ember lens	Solar forge	9	RAIL HITS HARDER
+Solar crucible	Solar forge	6	SHOTS TRAVEL FARTHER
+Flare nozzle	Solar forge	6	FIRE FASTER
+Sunspot mirror	Solar forge	12	DAMAGE NEARBY ENEMIES
+Corona chamber	Solar forge	9	PASS THROUGH ONE TARGET
+Frost plate	Glacier rig	7	ADD HULL AND REPAIR
+Rime reactor	Glacier rig	9	RAIL HITS HARDER
+Icebreaker prow	Glacier rig	6	SHOTS TRAVEL FARTHER
+Cryo valve	Glacier rig	6	DASH READY SOONER
+Permafrost shell	Glacier rig	7	ADD HULL AND REPAIR
+Void compass	Void navigator	6	SHOTS TRAVEL FARTHER
+Event lens	Void navigator	5	PICK UP FROM FARTHER
+Dark sail	Void navigator	6	MOVE FASTER
+Horizon anchor	Void navigator	9	RAIL HITS HARDER
+Singularity map	Void navigator	9	PASS THROUGH ONE TARGET
+Suture bot	Medic swarm	7	ADD HULL AND REPAIR
+Triage beacon	Medic swarm	7	LONGER DASH PROTECTION
+Repair gel	Medic swarm	6	DASH READY SOONER
+Rescue harness	Medic swarm	5	PICK UP FROM FARTHER
+Phoenix cradle	Medic swarm	7	ADD HULL AND REPAIR
+Scrap scanner	Scrapper guild	5	PICK UP FROM FARTHER
+Salvage claw	Scrapper guild	10	CRYSTALS CAN PAY EXTRA
+Wreck magnet	Scrapper guild	6	SHOTS TRAVEL FARTHER
+Recycler drum	Scrapper guild	9	ADD HULL AND REPAIR
+Foundry token	Scrapper guild	8	CRYSTALS CAN PAY EXTRA
+Razor ring	Blade dancer	12	DAMAGE NEARBY ENEMIES
+Gyro bearing	Blade dancer	6	MOVE FASTER
+Plasma edge	Blade dancer	6	FIRE FASTER
+Dervish hub	Blade dancer	6	SHOTS TRAVEL FARTHER
+Halo spindle	Blade dancer	12	DAMAGE NEARBY ENEMIES
+Comet nozzle	Comet engine	6	MOVE FASTER
+Meteor fuel	Comet engine	6	DASH READY SOONER
+Ion sail	Comet engine	9	RAIL HITS HARDER
+Afterglow vent	Comet engine	7	LONGER DASH PROTECTION
+Starfall turbine	Comet engine	6	MOVE FASTER
+Rail coupler	Rail conductor	9	PASS THROUGH ONE TARGET
+Bore magnet	Rail conductor	6	SHOTS TRAVEL FARTHER
+Sabot rack	Rail conductor	9	RAIL HITS HARDER
+Linear driver	Rail conductor	6	FIRE FASTER
+Mass accelerator	Rail conductor	9	PASS THROUGH ONE TARGET
+Prism splitter	Prism choir	15	ADD EXTRA RAIL SHOT
+Echo chamber	Prism choir	6	FIRE FASTER
+Refraction grid	Prism choir	6	SHOTS TRAVEL FARTHER
+Choir resonator	Prism choir	9	RAIL HITS HARDER
+Spectrum crown	Prism choir	15	ADD EXTRA RAIL SHOT
+Bulkhead rib	Bastion frame	7	ADD HULL AND REPAIR
+Citadel brace	Bastion frame	7	LONGER DASH PROTECTION
+Rampart skin	Bastion frame	7	ADD HULL AND REPAIR
+Fortress core	Bastion frame	9	RAIL HITS HARDER
+Aegis keel	Bastion frame	6	DASH READY SOONER
+Rift skates	Rift runner	6	MOVE FASTER
+Phase rudder	Rift runner	6	DASH READY SOONER
+Blink anchor	Rift runner	7	LONGER DASH PROTECTION
+Ghost exhaust	Rift runner	8	SHOTS TRAVEL FARTHER
+Wormhole drive	Rift runner	6	MOVE FASTER
+Hunter scope	Hunter optics	6	SHOTS TRAVEL FARTHER
+Target painter	Hunter optics	9	RAIL HITS HARDER
+Falcon reticle	Hunter optics	6	FIRE FASTER
+Predator sensor	Hunter optics	6	SHOTS TRAVEL FARTHER
+Deadeye optic	Hunter optics	9	PASS THROUGH ONE TARGET
+Trawler hook	Deep trawler	5	PICK UP FROM FARTHER
+Cargo winch	Deep trawler	7	ADD HULL AND REPAIR
+Deep sonar	Deep trawler	6	SHOTS TRAVEL FARTHER
+Drift net	Deep trawler	8	CRYSTALS CAN PAY EXTRA
+Abyss dredge	Deep trawler	5	PICK UP FROM FARTHER
+Crimson cell	Blood reactor	12	RAIL HITS HARDER
+Pulse artery	Blood reactor	7	ADD HULL AND REPAIR
+Sanguine pump	Blood reactor	6	FIRE FASTER
+Heart furnace	Blood reactor	7	LONGER DASH PROTECTION
+Scarlet dynamo	Blood reactor	9	RAIL HITS HARDER
+Worker drone	Drone covenant	12	DAMAGE NEARBY ENEMIES
+Escort drone	Drone covenant	6	FIRE FASTER
+Guardian drone	Drone covenant	7	ADD HULL AND REPAIR
+Survey drone	Drone covenant	5	PICK UP FROM FARTHER
+Queen uplink	Drone covenant	15	ADD EXTRA RAIL SHOT
+Tick crystal	Chrono loom	6	FIRE FASTER
+Delay spring	Chrono loom	6	DASH READY SOONER
+Second hand	Chrono loom	7	LONGER DASH PROTECTION
+Temporal spool	Chrono loom	6	SHOTS TRAVEL FARTHER
+Epoch clock	Chrono loom	6	FIRE FASTER
+Gravity puck	Gravity well	5	PICK UP FROM FARTHER
+Dense core	Gravity well	9	RAIL HITS HARDER
+Tidal lens	Gravity well	6	SHOTS TRAVEL FARTHER
+Orbit weight	Gravity well	12	DAMAGE NEARBY ENEMIES
+Collapse engine	Gravity well	9	PASS THROUGH ONE TARGET
+Nova primer	Nova arsenal	9	RAIL HITS HARDER
+Burst chamber	Nova arsenal	15	ADD EXTRA RAIL SHOT
+Fusion wick	Nova arsenal	6	FIRE FASTER
+Supernova casing	Nova arsenal	6	SHOTS TRAVEL FARTHER
+Stellar detonator	Nova arsenal	9	RAIL HITS HARDER
+Dusk lantern	Nightwake relics	6	SHOTS TRAVEL FARTHER
+Midnight seal	Nightwake relics	7	LONGER DASH PROTECTION
+Moon shard	Nightwake relics	12	DAMAGE NEARBY ENEMIES
+Dawn fragment	Nightwake relics	8	CRYSTALS CAN PAY EXTRA
+Nightwake heart	Nightwake relics	7	ADD HULL AND REPAIR
+Railway spike	Thunder express	10	DASH FIRES A BEAM
+Slipstream fins	Thunder express	6	MOVE FASTER
+Signal lens	Thunder express	6	SHOTS TRAVEL FARTHER
+Switchback vanes	Thunder express	6	DASH READY SOONER
+Flashpoint coil	Thunder express	7	LONGER DASH PROTECTION
+Hunger core	Star eater	11	4 CRYSTALS TRIGGER PULSE
+Orbit sieve	Star eater	5	PICK UP FROM FARTHER
+Glutton valve	Star eater	8	CRYSTALS CAN PAY EXTRA
+Umbra knife	Star eater	12	DAMAGE NEARBY ENEMIES
+Event cage	Star eater	7	ADD HULL AND REPAIR
+Reprisal drum	Last light	9	HURT FIRES 4 SHARDS
+Spark fuse	Last light	9	RAIL HITS HARDER
+Grudge shield	Last light	7	LONGER DASH PROTECTION
+Fallback keel	Last light	7	ADD HULL AND REPAIR
+Halo magazine	Last light	6	FIRE FASTER
+Survey transponder	Scout survey	6	SHOTS TRAVEL FARTHER
+Survey beacon	Scout survey	5	PICK UP FROM FARTHER
+Survey stabilizer	Scout survey	6	FIRE FASTER
+Survey winch	Scout survey	8	CRYSTALS CAN PAY EXTRA
+Survey uplink	Scout survey	6	SHOTS TRAVEL FARTHER
+Pursuit fuse	Interceptor wing	6	MOVE FASTER
+Pursuit comb	Interceptor wing	6	FIRE FASTER
+Pursuit scope	Interceptor wing	6	SHOTS TRAVEL FARTHER
+Pursuit chamber	Interceptor wing	9	RAIL HITS HARDER
+Pursuit coil	Interceptor wing	9	PASS THROUGH ONE TARGET
+Citadel mesh	Anvil citadel	7	ADD HULL AND REPAIR
+Citadel spring	Anvil citadel	7	LONGER DASH PROTECTION
+Citadel plate	Anvil citadel	6	FIRE FASTER
+Citadel baffle	Anvil citadel	7	ADD HULL AND REPAIR
+Citadel halo	Anvil citadel	7	LONGER DASH PROTECTION
+Thread drive	Needle thread	6	MOVE FASTER
+Thread foil	Needle thread	9	PASS THROUGH ONE TARGET
+Thread gauge	Needle thread	6	DASH READY SOONER
+Thread lance	Needle thread	6	SHOTS TRAVEL FARTHER
+Thread helm	Needle thread	7	LONGER DASH PROTECTION
+Lantern socket	Moth lantern	12	DAMAGE NEARBY ENEMIES
+Lantern prism	Moth lantern	6	SHOTS TRAVEL FARTHER
+Lantern vane	Moth lantern	12	DAMAGE NEARBY ENEMIES
+Lantern guard	Moth lantern	7	LONGER DASH PROTECTION
+Lantern filament	Moth lantern	9	RAIL HITS HARDER

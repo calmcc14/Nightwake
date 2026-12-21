@@ -1,0 +1,59 @@
+"""Run the native 60-second offline race using real emulator frames, not a mocked clock."""
+import shutil,sys,tempfile
+from pathlib import Path
+def run(get,put,word,block,tap,frame,row,picture):
+ # Seed already earned campaign progress in memory. The trial must never touch it.
+ word('record',987);put('unlocked',4);word('clean_medals',11)
+ tap('a');tap('a');assert get('route')==2 and 'SOLO TRIAL' in row(8)
+ tap('start');assert get('state')==7 and 'SOLO TRIAL' in row(12)
+ tap('start');assert get('state')==1 and get('score_trial')==1 and get('link_role')==0 and get('seconds')==60
+ assert 'SOLO' in row(17) and 'RIVAL' not in row(0) and 'BEST' in row(0)
+ # Real weapon scoring against a repositioned encounter, never inject score.
+ block('foe',25,[80,84,1,2,0]+[0]*20);put('px',80);put('py',105);put('facing',0);put('gun',0)
+ tap('a');frame(7);assert word('score')==20,('scoring',word('score'))
+ # Unlike an actual cable race an unrelated (stale) peer score cannot change pressure.
+ word('peer_score',500);frame(66);assert get('handicap')==0 and 57<=get('seconds')<=59
+ picture('score-trial-flight')
+ # A lethal collision starts the normal two-second respawn; verify Pause freezes BOTH timers.
+ for n,v in [('px',80),('py',85),('hull',1),('invuln',0),('shield',0),('dash',0)]:put(n,v)
+ block('bolts',40,[80,84,2,70,0,0,0,0]+[0]*32);frame(8)
+ assert get('respawn') and word('score')==20
+ tap('start');sec=get('seconds');assert get('state')==3
+ frame(250);assert get('seconds')==sec and get('respawn') and get('link_role')==0
+ tap('start');frame(32);assert get('state')==1 and get('respawn')
+ frame(130);assert not get('respawn') and get('hull')>0 and word('score')==20
+ # Spend all remaining real frames. Timer continues to count during respawns.
+ prev=get('seconds');assert prev>50
+ frame((prev-1)*60);assert get('state')==1 and get('seconds') in (1,2),(get('state'),get('seconds'))
+ frame(124);assert get('state')==13 and not get('seconds') and word('trial_best')==20
+ assert 'NEW SESSION BEST' in row(5) and '0020' in row(8) and '0020' in row(10)
+ picture('score-trial-results')
+ assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
+ tap('a');assert get('state')==1 and word('score')==0 and word('trial_best')==20
+ # Restart directly from Pause with elapsed time, an active respawn and run score.
+ frame(150);assert get('seconds')<60
+ for n,v in [('px',80),('py',85),('hull',1),('invuln',0),('shield',0),('dash',0)]:put(n,v)
+ word('score',15)
+ block('bolts',40,[80,84,2,70,0,0,0,0]+[0]*32);frame(8)
+ assert get('respawn')
+ tap('start');assert get('state')==3 and 'A: RESTART TRIAL' in row(10)
+ tap('a');assert get('state')==1 and get('seconds')==60 and not get('respawn')
+ assert word('score')==0 and word('trial_best')==20 and not get('link_role')
+ assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
+ tap('start');tap('b');assert get('state')==7 and not get('score_trial') and not get('link_role') and word('trial_best')==20
+ tap('a');assert get('state')==8 and get('link_role')==1,'Host is still a real cable handshake'
+ tap('b');assert get('state')==7
+ tap('b');assert get('state')==8 and get('link_role')==2,'Join still waits for a real peer'
+ tap('b');tap('select');tap('a');assert get('state')==0 and get('route')==0
+ print('PASS: real-time solo trial: 60 seconds of emulator VBlanks, actual rail points, no rival/serial/pressure, pause freezes countdown and respawn, scored results and session best, pause restart clears score/respawn without touching progress, rematch, clean abort, campaign progress untouched, original Host and Join available.')
+if '--gba' in sys.argv:
+ sys.argv.remove('--gba');import advance_test_api as a
+ a.boot();a.frame(110)
+ def row(y):return ''.join(chr(a.readb(0,0x0600f800+(32*(y+1)+x+5)*2)) for x in range(20))
+ run(lambda n:a.r(0,n),lambda n,v:a.w(0,n,v),lambda n,v=None:a.word(0,n,v),lambda n,size,data=None:a.block(0,n,size,data),
+     lambda k:a.tap(0,{'start':a.START,'select':a.SEL,'a':a.A,'b':a.BTN_B}[k]),a.frame,row,a.screenshot)
+else:
+ import test_gb as g
+ with tempfile.TemporaryDirectory() as td:
+  g.testrom=Path(td)/g.rom.name;shutil.copy(g.rom,g.testrom);g.run();g.frame(130)
+  run(g.read,g.write,g.word,g.block,g.tap,g.frame,g.text,g.pic);g.gb.stop()

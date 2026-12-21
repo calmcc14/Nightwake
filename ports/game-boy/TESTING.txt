@@ -1,0 +1,98 @@
+Build:
+  make family GBDK_HOME=/path/to/gbdk ARM_PREFIX=/path/to/arm-none-eabi-
+  arm-none-eabi-nm --defined-only Nightwake-Advance.elf > Nightwake-Advance.sym
+
+GB/Color:
+  python3 -m pip install pyboy pillow
+  python3 test_gb.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_gb.py
+
+Pocket + Color on SameBoy (1.0.3):
+  mkdir -p toolchain/vs
+  cc -O2 -shared -fPIC -o toolchain/vs/link_clock.so test_link_clock.c
+  NW_LINK_ROMS=Nightwake-GameBoy.gb,Nightwake-GameBoyColor.gbc \
+    NW_LINK_MODELS=0x100,0x205 NW_LINK_PREFIX=family- \
+    python3 test_link.py /path/to/libsameboy.so
+
+Advance (mGBA 0.10.5, shared library with default 32-bit color output):
+  M=/path/to/mgba-source
+  B=/path/to/mgba-build
+  cc -O2 -shared -fPIC -I"$M/include" -I"$B/include" \
+    test_advance_core.c -L"$B" -Wl,-rpath,"$B" -lmgba -o /tmp/advance_test.so
+  python3 test_advance.py /tmp/advance_test.so
+
+The link tests emulate two CPUs and exchange only cartridge serial traffic
+between them. Some score and enemy states are seeded for deterministic
+threshold/transition checks; no real hardware is covered by these tests.
+
+Wingmate Update (December 2026):
+  python3 test_wingmates.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_wingmates.py
+  python3 test_wingmates_advance.py /tmp/advance_test.so
+
+These fixtures purchase all seven drone items with actual in-game A input,
+then seed deterministic encounters to verify behavior, ship headings, OAM
+tiles, dash timing and color selectors. The GBA-specific fixture checks
+the shipping native ROM's seven wing sprites, autonomous fan and dash.
+Real cartridges, screens and cables have not been physically tested.
+
+4.5 clean-flight bounty and persistent Ace Card:
+  python3 test_ace_card.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_ace_card.py
+  python3 test_ace_card.py --gba /tmp/advance_test.so
+The emulator tests trigger a guarded hit, a true hit, a later repair, and
+a forced final encounter. They exercise in-game payout math, stamp labels,
+campaign reset, gauntlet exclusion and actual battery RAM. The GB/GBC tests
+also reopen a legacy six-byte save and reload a two-stamp save. SameBoy
+checks neither Versus player receives a stamp. Physical hardware untested.
+
+4.6 Fragile Freight
+  python3 test_freight.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_freight.py
+  python3 test_freight.py --gba /tmp/advance_test.so
+All three tests use the released ROM and normal menu inputs, with seeded
+encounters. They check the new crate and receipts on-screen, free opt-in
+and unloading, protection across waves/pause/rejected dash/hull damage,
+jettison on a real buffered dash, loss/retry, independent/stacked payouts,
+wallet cap, final dock rejection, and exclusion from the Gauntlet.
+
+4.7 Boss Circuit
+  python3 test_boss_circuits.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_boss_circuits.py
+  python3 test_boss_circuits.py --gba /tmp/advance_test.so
+Each ROM's actual menus, 48 successive Gauntlet boss spawns, starting HP,
+pause/preview labels, original rail attack and win transitions are checked
+in emulator. Bosses are weakened only after their original identity and HP
+are verified. These are not physical game systems or timed player runs.
+
+4.8 Wing Link
+  python3 test_wing_link.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_wing_link.py
+  python3 test_wing_link.py --gba /tmp/advance_test.so
+For each of three real ROMs, six separate campaign loadouts cover Rail,
+Swift and Bulwark's pairs in both orders. Actual paid purchases, repeat
+requests, insufficient money, free modules, repairs, duplicates and stage
+retries verify the bill, progress flags, receipt and reset behavior.
+
+4.9 SCORE TRIAL
+Run test_score_trial.py on GB and GBC, and with --gba for Advance.
+The test gives each ROM the full minute of emulated VBlanks (not a timer
+patch), scores a genuine rail hit after repositioning an enemy, takes a
+lethal collision, pauses through its respawn, rematches, exits, and checks
+campaign and live-cable mode isolation. No physical console was used.
+
+5.0 PILOT CARDS
+Run test_pilot_cards.py on GB/GBC and with --gba for Advance. Both slots
+were saved to actual emulated battery memory, power-cycled, recalled and
+overwritten through cartridge inputs. The suite corrupts the latest record
+to test fallback and a checksum-consistent but impossible setup to verify
+value validation. A previously valid legacy checkpoint/score/stamp record
+remains byte-identical. All earlier native ROM and link regressions rerun.
+
+Solo Score Trial pause restart:
+  python3 test_score_trial.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_score_trial.py
+  python3 test_score_trial.py --gba /tmp/advance_test.so
+
+Check that the pause hint is visible and the fresh 60-second attempt resets
+points and a pending respawn without changing the session best or campaign.

@@ -1,0 +1,15 @@
+/toolchain/
+/__pycache__/
+*.gb
+*.gbc
+*.gba
+*.elf
+*.map
+*.noi
+*.sym
+*.zip
+*.sav
+*.srm
+*.log
+*.png
+*.so

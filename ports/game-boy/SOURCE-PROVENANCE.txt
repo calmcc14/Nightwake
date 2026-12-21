@@ -1,0 +1,7 @@
+The native source and fixtures are from Nightwake's own 5.0 console preview:
+https://github.com/calmcc14/Nightwake/releases/download/v5.0.0-console-preview/Nightwake-5.0-Game-Boy-Family-Pilot-Cards.zip
+SHA256 52c6e0ab8395c47dc8c733df571ce7f80d6cc117d2c4f23480d57ae16c0af30d
+
+Original documentation and source notices are retained. The original
+source archive has no standalone license file. No third-party toolchain
+or emulator files, ROMs, or Nintendo SDK files are included here.
