@@ -1575,14 +1575,24 @@ func pilot_hud_transform(slot: int) -> Transform2D:
 	var y := shift+row*(-46 if hud_layout==2 else 52)
 	return Transform2D(0.0,Vector2(x,y))
 
-func draw_hud_pilot_identity(slot: int, tint: Color, wallet: int):
+static func hull_is_critical(hp: float) -> bool:
+	return hp > 0.0 and hp <= 1.0
+
+func low_hull_badge() -> String:
+	return "! ALARM" if polish_nightmare else "! LOW"
+
+func draw_hud_pilot_identity(slot: int, tint: Color, wallet: int, critical := false):
 	var font := ThemeDB.fallback_font
 	var scrap := localized("%d SCRAP")%wallet
 	var scrap_x := 149-font.get_string_size(scrap,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
 	var marker := localized(" · YOU") if slot==online_pilot else ""
 	var marker_width := font.get_string_size(marker,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x
 	var name_x := 9.0
-	var width := maxf(1,scrap_x-name_x-marker_width-7)
+	var badge_text := low_hull_badge() if critical else ""
+	var badge_width := font.get_string_size(badge_text,HORIZONTAL_ALIGNMENT_LEFT,-1,10).x+8 if critical else 0.0
+	var badge_x := scrap_x-badge_width-6.0
+	var name_end := badge_x if critical else scrap_x
+	var width := maxf(1,name_end-name_x-marker_width-7)
 	var name_line := TextLine.new()
 	name_line.add_string(pilot_display_name(slot,true),font,12)
 	var marker_x := name_x+minf(width,name_line.get_line_width())
@@ -1590,6 +1600,10 @@ func draw_hud_pilot_identity(slot: int, tint: Color, wallet: int):
 	name_line.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_line.draw(get_canvas_item(),Vector2(name_x,21-name_line.get_line_ascent()),tint)
 	draw_string(font,Vector2(marker_x,21),marker,HORIZONTAL_ALIGNMENT_LEFT,-1,12,tint)
+	if critical:
+		var badge := Rect2(badge_x,10,badge_width,14)
+		draw_rect(badge,WHITE)
+		draw_string(font,Vector2(badge_x,21),badge_text,HORIZONTAL_ALIGNMENT_CENTER,badge_width,10,INK)
 	draw_string(font,Vector2(scrap_x,21),scrap,HORIZONTAL_ALIGNMENT_LEFT,-1,12,WHITE)
 
 func draw_hud():
@@ -1605,10 +1619,10 @@ func draw_hud():
 		draw_set_transform_matrix(pilot_hud_transform(i))
 		draw_rect(Rect2(0,6,157,40),HUD_PANEL)
 		draw_rect(Rect2(0,6,2,40),q.color)
-		var critical=q.hp>0 and q.hp<=1
+		var critical := hull_is_critical(q.hp)
 		var hull_tint=ROSE if critical else q.color
 		if critical: draw_rect(Rect2(2,26,155,20),Color(ROSE,.075))
-		draw_hud_pilot_identity(i,q.color,q.wallet)
+		draw_hud_pilot_identity(i,q.color,q.wallet,critical)
 		var segments=mini(6,q.maxhp)
 		var segment_width=43.0/segments
 		var filled=float(q.hp)/q.maxhp*segments
