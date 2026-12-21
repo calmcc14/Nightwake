@@ -204,7 +204,7 @@ static void draw(void){
   text(3,4,"SCORE TRIAL");
   text(5,2,trial_record?"NEW SESSION BEST":"TIME IS UP");
   pos=3;str("POINTS   ");num(score,4);row(8);
-  pos=3;str("BEST     ");num(trial_best,4);row(10);
+  pos=1;str("SESSION BEST ");num(trial_best,4);row(10);
   text(13,1,"A: TRY AGAIN");
   text(15,1,"START: MODE MENU");
  }else if(state>=LINK_MENU){
@@ -215,6 +215,7 @@ static void draw(void){
    text(8,0,"MORE TARGETS");
    text(11,2,"A: HOST  B: JOIN");text(12,1,"START: SOLO TRIAL");
    text(14,2,"SELECT: TITLE");
+   pos=1;str("SOLO BEST ");if(trial_best)num(trial_best,4);else str("----");row(16);
   }else if(state==LINK_WAIT){
    text(5,2,link_role==LINK_HOST?"HOST PILOT":"GUEST PILOT");
    text(8,0,peer_ready?"RIVAL CONNECTED":"WAITING FOR RIVAL");

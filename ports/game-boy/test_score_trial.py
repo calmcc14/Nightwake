@@ -5,7 +5,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  # Seed already earned campaign progress in memory. The trial must never touch it.
  word('record',987);put('unlocked',4);word('clean_medals',11)
  tap('a');tap('a');assert get('route')==2 and 'SOLO TRIAL' in row(8)
- tap('start');assert get('state')==7 and 'SOLO TRIAL' in row(12)
+ tap('start');assert get('state')==7 and 'SOLO TRIAL' in row(12) and 'SOLO BEST ----' in row(16)
  tap('start');assert get('state')==1 and get('score_trial')==1 and get('link_role')==0 and get('seconds')==60
  assert 'SOLO' in row(17) and 'RIVAL' not in row(0) and 'BEST' in row(0)
  # Real weapon scoring against a repositioned encounter, never inject score.
@@ -26,7 +26,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  prev=get('seconds');assert prev>50
  frame((prev-1)*60);assert get('state')==1 and get('seconds') in (1,2),(get('state'),get('seconds'))
  frame(124);assert get('state')==13 and not get('seconds') and word('trial_best')==20
- assert 'NEW SESSION BEST' in row(5) and '0020' in row(8) and '0020' in row(10)
+ assert 'NEW SESSION BEST' in row(5) and '0020' in row(8) and 'SESSION BEST 0020' in row(10)
  picture('score-trial-results')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
  tap('a');assert get('state')==1 and word('score')==0 and word('trial_best')==20
@@ -46,6 +46,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  assert word('score')==0 and word('trial_best')==20 and not get('link_role')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
  tap('start');tap('b');assert get('state')==7 and not get('score_trial') and not get('link_role') and word('trial_best')==20
+ assert 'SOLO BEST 0020' in row(16)
  tap('a');assert get('state')==8 and get('link_role')==1,'Host is still a real cable handshake'
  tap('b');assert get('state')==7
  tap('b');assert get('state')==8 and get('link_role')==2,'Join still waits for a real peer'
