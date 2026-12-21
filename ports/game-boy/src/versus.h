@@ -102,19 +102,22 @@ static void vs_service(u16 now){
 /* Reuse the actual link arena simulation; never open a serial connection or
    synthesize a rival score. Keep trial records in RAM, separate from SRAM. */
 static void trial_begin(u16 now){
- score_trial=1;trial_record=0;peer_score=0;vs_prepare();vs_start(now);link_phase=LP_LOBBY;
+ score_trial=1;trial_record=0;trial_restart_confirm=0;peer_score=0;vs_prepare();vs_start(now);link_phase=LP_LOBBY;
 }
 static void trial_step(u16 now){
  if(state==TRIAL_RESULT){
   if(press&J_START){score_trial=0;scene(LINK_MENU);}
   else if(press&J_A)trial_begin(now);
  }else if(state==PAUSE){
-  if(press&J_B){score_trial=0;scene(LINK_MENU);}
+  if(trial_restart_confirm){
+   if(press&(J_B|J_START)){trial_restart_confirm=0;dirty=1;}
+   else if(press&J_A)trial_begin(now);
+  }else if(press&J_B){score_trial=0;scene(LINK_MENU);}
   else if(press&J_START){
    vs_next_second+=(u16)(now-trial_paused_at);
    if(respawn)vs_respawn_at+=(u16)(now-trial_paused_at);
    scene(FLIGHT);
-  }else if(press&J_A)trial_begin(now);
+  }else if(press&J_A){trial_restart_confirm=1;dirty=1;}
  }else if(state==FLIGHT){
   if(press&J_START){trial_paused_at=now;scene(PAUSE);}
   else vs_update(now);

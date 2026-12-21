@@ -49,7 +49,7 @@ u8 wing_mask, wing_clock, dash_queue, clean_flight;
 u16 clean_medals;
 u8 card_value[2],card_gen[2],card_bank[2],card_selected,card_note;
 /* A disconnected score attack. No peer, no campaign save, no cable I/O. */
-u8 score_trial,trial_record;
+u8 score_trial,trial_record,trial_restart_confirm;
 u16 trial_best,trial_paused_at;
 /* Volatile and opt-in: never stored in the player's battery save. */
 u8 parcel, freight_paid, circuit, winglink;
@@ -273,10 +273,17 @@ static void draw(void){
   pos=0;str("CHECKPOINT ");str(codes[stage]);row(17);
  }else if(state==PAUSE){
   text(4,7,"PAUSED");
+  if(score_trial&&trial_restart_confirm){
+   text(6,3,"CONFIRM RESTART");
+   text(8,1,"LOSE CURRENT SCORE");
+   text(10,2,"A: RESTART");
+   text(12,2,"B/START: CANCEL");
+  }else {
   if(score_trial){text(6,3,"SOLO SCORE TRIAL");pos=3;str("TIME ");num(seconds,2);row(7);}
   if(route==1){pos=1;line[pos++]=25+circuit;str(" ");str(circuit_label[circuit]);str(" CIRCUIT");row(6);pos=1;str(bosses[sec()]);row(7);}
   if(!route)text(6,1,clean_flight?"ACE BOUNTY: ACTIVE":"ACE BOUNTY: MISSED");if(parcel&&!route)text(7,1,"PARCEL ABOARD");text(8,2,"START: RESUME");text(10,2,score_trial?"A: RESTART TRIAL":"A: FIRE  B: DASH");
   text(12,2,score_trial?"B: LEAVE TRIAL":"B: ABORT TO TITLE");text(15,1,"SELECT: SCRAP CANNON");
+  }
  }else if(state==CODE){
   text(4,3,"FLIGHT CHECKPOINT");pos=6;str(codes[code_choice]);row(7);
   pos=5;str("STAGE ");num(code_choice+1,2);row(9);

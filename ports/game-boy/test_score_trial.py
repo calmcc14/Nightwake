@@ -30,14 +30,19 @@ def run(get,put,word,block,tap,frame,row,picture):
  picture('score-trial-results')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
  tap('a');assert get('state')==1 and word('score')==0 and word('trial_best')==20
- # Restart directly from Pause with elapsed time, an active respawn and run score.
+ # Guard restart from Pause with elapsed time, an active respawn and run score.
  frame(150);assert get('seconds')<60
  for n,v in [('px',80),('py',85),('hull',1),('invuln',0),('shield',0),('dash',0)]:put(n,v)
  word('score',15)
  block('bolts',40,[80,84,2,70,0,0,0,0]+[0]*32);frame(8)
  assert get('respawn')
  tap('start');assert get('state')==3 and 'A: RESTART TRIAL' in row(10)
- tap('a');assert get('state')==1 and get('seconds')==60 and not get('respawn')
+ sec=get('seconds')
+ tap('a');assert get('state')==3 and 'CONFIRM RESTART' in row(6)
+ frame(180);assert get('seconds')==sec and get('respawn') and word('score')==15
+ tap('b');assert get('state')==3 and 'A: RESTART TRIAL' in row(10)
+ tap('a');tap('start');assert get('state')==3 and 'A: RESTART TRIAL' in row(10)
+ tap('a');tap('a');assert get('state')==1 and get('seconds')==60 and not get('respawn')
  assert word('score')==0 and word('trial_best')==20 and not get('link_role')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
  tap('start');tap('b');assert get('state')==7 and not get('score_trial') and not get('link_role') and word('trial_best')==20

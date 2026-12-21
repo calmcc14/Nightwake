@@ -94,5 +94,6 @@ Solo Score Trial pause restart:
   NW_GB_ROM=Nightwake-GameBoyColor.gbc NW_GB_PREFIX=color- python3 test_score_trial.py
   python3 test_score_trial.py --gba /tmp/advance_test.so
 
-Check that the pause hint is visible and the fresh 60-second attempt resets
-points and a pending respawn without changing the session best or campaign.
+Check the pause hint and restart confirmation. Cancel keeps the score,
+clock and pending respawn frozen. Confirm starts a fresh 60-second run
+without changing the session best or campaign.
