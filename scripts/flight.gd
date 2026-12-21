@@ -1118,6 +1118,8 @@ func challenge_screen():
 		var goal := localized("%d points")%card.score
 		if card.clear: goal+=localized(" + Warden clear")
 		caption(goal,Vector2(665,y+29),21,GOLD,false)
+		var card_best := ChallengeCards.best_score(settings_path,key)
+		caption(localized("Card best: %d")%card_best if card_best>=0 else localized("No card record yet"),Vector2(665,y+68),16,MUTED,false)
 		row+=1
 	button("Back",Vector2(56,580),270,leave_challenge_cards)
 	setup_spatial_menu()
@@ -4956,6 +4958,8 @@ func finish(won,pilot_index=0):
 	archive.result(won,pilot_index)
 	result_view={"won":won,"unlocked_before":unlocked_before,"nightmare_before":nightmare_before,
 		"new_rig":new_rig,"new_best":new_best}
+	if run_mode==ChallengeCards.MODE and squad==1 and online.mode!=online.GUEST and run_crew.is_empty():
+		result_view["new_card_best"]=ChallengeCards.try_record(settings_path,run_challenge,score)
 	show_results()
 	if online.mode!=online.GUEST: cue("clear" if won else "alarm")
 	flight_network.capture_result(won)
@@ -4975,9 +4979,16 @@ func show_results():
 	caption("  /  ".join([localized(run_map),format_name,difficulty]),Vector2(56,133),17,MUTED,false)
 	menu_card(Rect2(56,184,438,220),ICE)
 	menu_card(Rect2(514,184,582,220),GOLD)
-	caption("NEW PERSONAL BEST" if new_best else "SCORE",Vector2(80,210),16,ICE)
+	var is_card := run_mode==ChallengeCards.MODE
+	var score_title := "NEW PERSONAL BEST" if new_best else "SCORE"
+	if is_card:
+		score_title="NEW CARD BEST" if result_view.get("new_card_best",false) else "SCORE"
+	caption(score_title,Vector2(80,210),16,ICE)
 	caption("%07d"%score,Vector2(76,232),68)
-	if not new_best:
+	if is_card:
+		var card_best := ChallengeCards.best_score(settings_path,run_challenge)
+		if card_best>=0: caption(localized("Card best: %d")%card_best,Vector2(80,346),15,MUTED,false)
+	elif not new_best:
 		caption(localized("PERSONAL BEST")+"   %07d"%best,Vector2(80,346),15,MUTED,false)
 	var metrics=[
 		["TIME SURVIVED","%d:%02d"%[int(age)/60,int(age)%60]],

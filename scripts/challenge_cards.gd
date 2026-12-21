@@ -30,3 +30,31 @@ static func valid_checkpoint(data: Dictionary, online: bool) -> bool:
 	return not online and not start.is_empty() and data.squad==1 and data.run_danger==start.danger \
 		and data.get("run_map")==start.map and data.get("run_seed")==start.seed \
 		and data.get("run_remix")==start.remix and data.get("launch_loadouts")==start.loadouts
+
+# Increment when fixed rules or loadouts change so unlike runs are not compared.
+const RECORD_VERSION := 1
+const MAX_RECORD := 2147483647
+
+static func record_path(profile: String, key: String) -> String:
+	return "%s.card-v%d-%s.cfg"%[profile,RECORD_VERSION,key]
+
+static func best_score(profile: String, key: String) -> int:
+	if not CARDS.has(key): return -1
+	var f := ConfigFile.new()
+	if f.load(record_path(profile,key))!=OK: return -1
+	var version = f.get_value("record","version",null)
+	var points = f.get_value("record","score",null)
+	if not version is int or version!=RECORD_VERSION or not points is int: return -1
+	return points if points>=0 and points<=MAX_RECORD else -1
+
+static func try_record(profile: String, key: String, points: int) -> bool:
+	if not CARDS.has(key) or points<0 or points>MAX_RECORD or points<=best_score(profile,key): return false
+	var path := record_path(profile,key)
+	var temp := path+".tmp"
+	var f := ConfigFile.new()
+	f.set_value("record","version",RECORD_VERSION)
+	f.set_value("record","score",points)
+	if f.save(temp)!=OK: return false
+	var moved := DirAccess.rename_absolute(temp,path)
+	if moved!=OK: DirAccess.remove_absolute(temp)
+	return moved==OK

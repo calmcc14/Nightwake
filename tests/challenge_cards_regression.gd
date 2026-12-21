@@ -31,6 +31,13 @@ func run():
 	g.set_process(false)
 	g.sound=false
 	g.music=false
+	expect(Cards.best_score(g.settings_path,"slipstream")==-1,"Missing record is not a zero")
+	expect(not Cards.try_record(g.settings_path,"invalid",100) and not Cards.try_record(g.settings_path,"slipstream",-1),"Unknown card and invalid score are refused")
+	var old := ConfigFile.new()
+	old.set_value("record","version",Cards.RECORD_VERSION-1)
+	old.set_value("record","score",99999)
+	old.save(Cards.record_path(g.settings_path,"slipstream"))
+	expect(Cards.best_score(g.settings_path,"slipstream")==-1,"Stale rules version is ignored")
 	g.mode_screen(1,false)
 	expect(control("challenge_cards",true)!=null,"Flight Modes opens the separate Challenge Cards library")
 	control("challenge_cards",true).pressed.emit()
@@ -62,6 +69,10 @@ func run():
 		g.score=card.score
 		g.finish(false)
 		expect(("CARD NOT COMPLETE" if card.clear else "CARD COMPLETE") in labels(),"Results evaluate score and Warden condition separately")
+		expect(Cards.best_score(g.settings_path,key)==card.score and "NEW CARD BEST" in labels(),"Finished card persists and displays its own record")
+		expect(not Cards.try_record(g.settings_path,key,card.score-1) and not Cards.try_record(g.settings_path,key,card.score),"Lower and tied scores cannot replace a record")
+		expect(Cards.try_record(g.settings_path,key,card.score+1) and Cards.best_score(g.settings_path,key)==card.score+1,"A strictly higher score overwrites and reloads")
+		expect(Cards.best_score(g.settings_path+"-other",key)==-1,"Different settings profile does not share the record")
 		g.launch_again()
 		expect(g.run_challenge==key and g.run_seed==preset.seed and g.launch_loadouts==preset.loadouts,"Retry uses the same card and fixed seed")
 		if card.clear:
@@ -76,6 +87,9 @@ func run():
 			expect(g.state=="results" and "CARD COMPLETE" in labels(),"The real Warden clear plus score reaches Ringbreaker objective")
 		g.hangar()
 		g.challenge_screen()
+		expect(("Card best: %d"%(card.score+1)) in labels(),"Library surfaces the record next to the corresponding card")
+	for key in Cards.CARDS:
+		DirAccess.remove_absolute(Cards.record_path(g.settings_path,key))
 	g.FlightSave.remove(g.settings_path,false)
 	g.mode_screen(1,false)
 	var line: LineEdit=g.ui.get_children().filter(func(x): return x is LineEdit)[0]
