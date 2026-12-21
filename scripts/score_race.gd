@@ -35,10 +35,11 @@ const RIVAL_HINTS := ["Two pilots, two arenas. Highest score wins.",
 	"Cadet: circles its targets and dashes away from close threats.",
 	"Ace: hunts valuable targets, intercepts with dashes and uses the relay."]
 # Indexes 0/1/2/3 are the original public time/arena/back/start actions.
-const SETUP_ORDER := [4,0,1,2,3]
+const SERIES_BOX := Rect2(330,337,492,48)
+const SETUP_ORDER := [4,0,1,5,2,3]
 const CHANGE_BOX := Rect2(446,449,260,44)
-const SETUP_BACK := Rect2(330,410,220,52)
-const SETUP_GO := Rect2(572,410,250,52)
+const SETUP_BACK := Rect2(330,467,220,52)
+const SETUP_GO := Rect2(572,467,250,52)
 const RING_RADIUS := 66.0
 
 var preferred_pad := -1
@@ -68,7 +69,8 @@ var stick_latches: Dictionary = {}
 var wins := [0,0]
 var ties := 0
 var rounds_played := 0
-var series_rules := Vector3i(-1,-1,-1)
+var first_to_two := false
+var series_rules := Vector4i(-1,-1,-1,-1)
 
 func _ready() -> void:
 	var connected := Input.get_connected_joypads()
@@ -82,12 +84,12 @@ func _ready() -> void:
 
 func reset_match() -> void:
 	pilots.clear()
-	var rules := Vector3i(length_index,arena_index,opponent)
+	var rules := Vector4i(length_index,arena_index,opponent,int(first_to_two))
 	rival_move=Vector2.ZERO
 	rival_aim=Vector2.UP
 	rival_rethink=0.0
 	rival_boost=false
-	if series_rules!=rules:
+	if series_rules!=rules or series_champion()>=0:
 		wins=[0,0]
 		ties=0
 		rounds_played=0
@@ -109,6 +111,12 @@ func reset_match() -> void:
 	pause_notice=""
 	menu_focus=1
 	queue_redraw()
+
+func series_champion() -> int:
+	if not first_to_two: return -1
+	for slot in 2:
+		if wins[slot]>=2: return slot
+	return -1
 
 static func score_gap_label(own: int, other: int) -> String:
 	var gap := own - other
@@ -170,18 +178,19 @@ func adjust_rule(row: int, direction: int) -> void:
 	if row==0: length_index=posmod(length_index+direction,LENGTHS.size())
 	elif row==1: arena_index=posmod(arena_index+direction,ARENA_LABELS.size())
 	elif row==4: opponent=posmod(opponent+direction,OPPONENTS.size())
+	elif row==5 and direction!=0: first_to_two=not first_to_two
 	queue_redraw()
 
 func setup_action(which: int) -> void:
 	match which:
-		0,1,4: adjust_rule(which,1)
+		0,1,4,5: adjust_rule(which,1)
 		2: return_requested.emit()
 		3: reset_match()
 
 func navigate(x: int,y: int) -> void:
 	if mode=="setup":
 		if y!=0: setup_focus=SETUP_ORDER[posmod(SETUP_ORDER.find(setup_focus)+y,SETUP_ORDER.size())]
-		elif setup_focus in [0,1,4]: adjust_rule(setup_focus,x)
+		elif setup_focus in [0,1,4,5]: adjust_rule(setup_focus,x)
 		else: setup_focus=5-setup_focus
 	elif mode in ["paused","results"]:
 		menu_focus=posmod(menu_focus+(x if x!=0 else y),3 if mode=="results" else 2)
@@ -426,6 +435,10 @@ func click_at(at: Vector2) -> bool:
 			setup_focus=4
 			adjust_rule(4,-1 if at.x<OPPONENT_BOX.get_center().x else 1)
 			return true
+		if SERIES_BOX.has_point(at):
+			setup_focus=5
+			adjust_rule(5,1)
+			return true
 		for i in 2:
 			if RULE_ROWS[i].has_point(at):
 				setup_focus=i
@@ -619,18 +632,19 @@ func draw_arena(slot: int) -> void:
 
 func draw_setup() -> void:
 	draw_rect(Rect2(0,0,1152,648),DARK)
-	draw_rect(Rect2(260,65,632,470),PANEL)
-	draw_rect(Rect2(260,65,632,470),Color("#54738f"),false,2.0)
+	draw_rect(Rect2(260,65,632,532),PANEL)
+	draw_rect(Rect2(260,65,632,532),Color("#54738f"),false,2.0)
 	center_text("LOCAL VERSUS",Vector2(576,112),TINT[0],35)
 	center_text("Two separate arenas. Highest score wins.",Vector2(576,143),WHITE,17)
 	framed_box(OPPONENT_BOX,"<     RIVAL    /    %s     >"%OPPONENTS[opponent],setup_focus==4)
 	framed_box(RULE_ROWS[0],"<     TIME    /    %s     >"%LENGTH_LABELS[length_index],setup_focus==0)
 	framed_box(RULE_ROWS[1],"<     ARENA    /    %s     >"%ARENA_LABELS[arena_index],setup_focus==1)
-	center_text(RIVAL_HINTS[opponent],Vector2(576,361),TINT[1] if opponent>0 else NOTE,14)
-	center_text(ARENA_HINTS[arena_index],Vector2(576,386),NOTE,14)
+	framed_box(SERIES_BOX,"<     SERIES    /    %s     >"%("First to 2 wins" if first_to_two else "Open rematches"),setup_focus==5)
+	center_text(RIVAL_HINTS[opponent],Vector2(576,408),TINT[1] if opponent>0 else NOTE,14)
+	center_text(ARENA_HINTS[arena_index],Vector2(576,433),NOTE,14)
 	framed_box(SETUP_BACK,"HANGAR",setup_focus==2)
 	framed_box(SETUP_GO,"START RACE",setup_focus==3)
-	center_text("Arrows / D-pad: choose     A / Enter: confirm     Start: race",Vector2(576,504),NOTE,15)
+	center_text("Arrows / D-pad: choose     A / Enter: confirm     Start: race",Vector2(576,560),NOTE,15)
 
 func _draw() -> void:
 	if pilots.size()!=2:return
@@ -651,7 +665,9 @@ func _draw() -> void:
 		draw_rect(Rect2(0,0,1152,648),Color(0,0,0,.64))
 		draw_rect(Rect2(305,185,542,325),PANEL)
 		draw_rect(Rect2(305,185,542,325),Color("#637da0"),false,2)
+		var champion := series_champion() if mode=="results" else -1
 		var msg: String = "RACE PAUSED" if mode=="paused" else ("DRAW" if winner<0 else pilot_label(winner)+" WINS")
+		if champion>=0: msg=pilot_label(champion)+" WINS THE SERIES"
 		center_text(msg,Vector2(576,258),WHITE if winner<0 else TINT[winner],34)
 		center_text("%s  /  %ds  /  %s"%[ARENA_LABELS[arena_index],int(LENGTHS[length_index]),OPPONENTS[opponent]],Vector2(576,287),NOTE,15)
 		center_text("%04d  /  %04d"%[pilots[0].score,pilots[1].score],Vector2(576,325),NOTE,26)
@@ -661,4 +677,4 @@ func _draw() -> void:
 		if mode=="paused" and not pause_notice.is_empty():
 			center_text(pause_notice,Vector2(576,359),WHITE,15)
 		framed_box(BACK_BOX,"RETURN TO HANGAR",menu_focus==0)
-		framed_box(GO_BOX,"RESUME" if mode=="paused" else "REMATCH",menu_focus==1)
+		framed_box(GO_BOX,"RESUME" if mode=="paused" else ("NEW SERIES" if champion>=0 else "REMATCH"),menu_focus==1)

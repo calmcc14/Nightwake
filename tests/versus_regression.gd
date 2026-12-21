@@ -25,6 +25,8 @@ func run() -> void:
 	var pad:=InputEventJoypadButton.new()
 	pad.device=63;pad.pressed=true;pad.button_index=JOY_BUTTON_DPAD_UP
 	race._input(pad);race._input(pad)
+	assert(race.setup_focus==5 and not race.first_to_two)
+	race._input(pad)
 	assert(race.setup_focus==1)
 	pad.button_index=JOY_BUTTON_DPAD_RIGHT;race._input(pad)
 	assert(race.arena_index==1)
@@ -34,7 +36,7 @@ func run() -> void:
 	axis.axis_value=0;race._input(axis)
 	var key:=InputEventKey.new()
 	key.keycode=KEY_TAB;key.pressed=true;race._input(key)
-	assert(race.setup_focus==2)
+	assert(race.setup_focus==5)
 	pad.button_index=JOY_BUTTON_START;race._input(pad)
 	race.pads[0]=-1
 	race.integrate(3.01,[Vector2.ZERO,Vector2.ZERO],[Vector2.ZERO,Vector2.ZERO],[false,false])
@@ -164,6 +166,26 @@ func run() -> void:
 	assert(race.aim_touches.size()==1 and race.touches.size()==2 and race.aim_for(0)==Vector2.ZERO)
 	race.toggle_pause()
 	assert(race.aim_touches.is_empty() and race.touches.is_empty() and race.dash_requested==[false,false])
+	race.open_setup()
+	assert(race.click_at(race.SERIES_BOX.get_center()) and race.first_to_two)
+	race.setup_action(3)
+	assert(race.rounds_played==0 and race.series_champion()==-1)
+	# A draw before and between wins does not decide the series.
+	for result in [-1,0,-1,0]:
+		race.integrate(3.01,zeros,zeros,no_dash)
+		race.pilots[0].score=10 if result==0 else 0
+		race.pilots[1].score=0
+		race.remaining=.01
+		race.integrate(.02,zeros,zeros,no_dash)
+		assert(race.winner==result and race.mode=="results")
+		if race.wins[0]<2:
+			assert(race.series_champion()==-1)
+			race.menu_action(1)
+	assert(race.series_champion()==0 and race.wins==[2,0] and race.ties==2)
+	race.menu_action(1)
+	assert(race.mode=="countdown" and race.rounds_played==0 and race.wins==[0,0] and race.ties==0)
+	assert(race.first_to_two and race.series_champion()==-1)
+	race.toggle_pause()
 	race.menu_action(0)
 	await process_frame
 	assert(ui.state=="hangar")
