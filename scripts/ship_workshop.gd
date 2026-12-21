@@ -3,6 +3,8 @@ extends RefCounted
 const Livery := preload("res://scripts/ship_livery.gd")
 const Canvas := preload("res://scripts/ship_workshop_canvas.gd")
 const Stamps := preload("res://scripts/ship_stamps.gd")
+const Paint := preload("res://scripts/ship_paint_tools.gd")
+const PAINT_TOOLS := ["Pencil","Round brush","Chisel pen","Eraser","Fill","Eyedropper","Line","Rectangle"]
 const COLORS := ["#eff2fe","#182235","#82f1e6","#5b86ff","#8d69ee","#f786b7","#ff685b","#ffce7a","#c1ee80","#39916a"]
 var g
 var seat := 0
@@ -19,6 +21,17 @@ var last_cell := Vector2i(-1,-1)
 var action_before: Dictionary={}
 var pad_mode := false
 var dragging := false
+var pointer_source := -3  # -3 none; -2 mouse, -1 simulated, otherwise touch index.
+var pointer_button := 0
+var quick_eraser := false
+var stroke_origin := Vector2i(-1,-1)
+var shape_anchor := Vector2i(-1,-1)
+var show_grid := true
+var brush_radius := 1
+var paint_buttons: Dictionary={}
+var grid_btn: Button
+var width_btn: Button
+var color_picker: ColorPickerButton
 var selected_gear := ""
 var shelf := "gear"
 var selected_stamp := "Star"
@@ -26,19 +39,23 @@ var stamp_rotation := 0
 var stamp_size := 1
 var scale_btn: Button
 var canvas: Node2D
+var board: Control
 var status: Label
 var gear_list: ItemList
 var available_gear: Array = []
 var undo_btn: Button
 var redo_btn: Button
-var mode_btn: Button
 var mirror_btn: Button
 var cursor_btn: Button
 var save_btn: Button
+var previous_ship_btn: Button
+var next_ship_btn: Button
+var equip_btn: Button
 
 func _init(deck): g=deck
 
 func open():
+	show_grid=Livery.grid_visible(g.settings_path)
 	shelf="gear"
 	seat=0
 	model=g.local_hull(seat)
@@ -49,19 +66,55 @@ func load_selected():
 	saved=draft.duplicate(true)
 	undo_stack.clear();redo_stack.clear()
 	tool="Pencil";cursor=Vector2i(-1,-1);pad_mode=false;dragging=false
+	pointer_source=-3;shape_anchor=Vector2i(-1,-1)
 	draw()
 
-func switch_design(hull_change: bool):
+func available_ships() -> Array:
+	var ships: Array=g.cart_hulls()
+	if g.best<750: ships.erase("Interceptor")
+	return ships
+
+func switch_design(hull_change: bool, step := 1):
+	finish_pointer(false)
 	if draft!=saved:
-		status.text="Save or discard this design before switching."
+		update_view("Save or discard this design before switching.")
 		return
-	if hull_change: model=g.next_rig(model)
+	if hull_change:
+		var ships := available_ships()
+		if ships.is_empty(): return
+		var index := ships.find(model)
+		model=ships[posmod(index+step,ships.size())] if index>=0 else ships[0]
 	else:
 		seat=(seat+1)%4
 		model=g.local_hull(seat)
 	load_selected()
+	if hull_change:
+		var arrow: Button=previous_ship_btn if step<0 else next_ship_btn
+		arrow.grab_focus()
+
+func equip_ship():
+	finish_pointer(false)
+	if g.online.mode!=g.online.OFFLINE or not g.locker.allowed(seat):
+		update_view("Ship selection is available for normal local flights.")
+		return
+	var outfit: Dictionary=g.locker.current(seat)
+	outfit.hull=model
+	if not g.locker.valid(outfit):
+		update_view("That ship is not unlocked for this pilot.")
+		return
+	if g.local_hull(seat)==model:
+		update_view("%s is already equipped for Pilot %02d."%[model,seat+1])
+		return
+	if not g.locker.write_pref(g.locker.current_key(seat),outfit):
+		update_view("Couldn't save the ship selection. Your previous ship is still equipped.")
+		return
+	g.set_local_hull(seat,model)
+	equip_btn.text="Equipped  /  %s"%model
+	update_view("%s equipped for Pilot %02d. Save design separately to keep any paint changes."%[model,seat+1])
 
 func exit() -> void:
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
 	if pad_mode:
 		pad_mode=false
 		update_view("Cursor released.")
@@ -77,6 +130,7 @@ func draw():
 	g.caption("SHIP WORKSHOP",Vector2(47,38),38,g.WHITE,false)
 	g.caption("PAINT BAY   /   Pixels and hardpoints only. Flight stats stay the same.",Vector2(49,86),16,g.MUTED,false)
 	var wrap := Control.new()
+	board=wrap
 	wrap.position=Vector2(49,137);wrap.size=Vector2(384,384);wrap.clip_contents=true
 	wrap.mouse_filter=Control.MOUSE_FILTER_STOP
 	g.menu_parent.add_child(wrap)
@@ -85,7 +139,8 @@ func draw():
 	canvas.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	wrap.add_child(canvas)
 	wrap.gui_input.connect(board_input)
-	g.caption("Click or drag to paint   /   Right click erases",Vector2(49,531),14,g.MUTED,false)
+	wrap.mouse_exited.connect(leave_board)
+	g.caption("Drag on the hull to draw   /   Right-click erases",Vector2(49,531),14,g.MUTED,false)
 	cursor_btn=g.button("Keyboard / controller cursor",Vector2(49,558),384,toggle_cursor)
 	var gear_area := Vector2(734,137)
 	g.button("Gear mounts",gear_area,174,show_shelf.bind("gear"),shelf=="gear")
@@ -115,25 +170,51 @@ func draw():
 		g.caption("Previews don't buy or equip items.",gear_area+Vector2(0,351),14,g.MUTED,false)
 	populate_gear("")
 	g.button("Pilot %02d  /  Switch pilot"%(seat+1),Vector2(464,137),239,switch_design.bind(false))
-	g.button("Hull  /  %s"%model,Vector2(464,180),239,switch_design.bind(true))
-	mode_btn=g.button("Tool  /  Pencil",Vector2(464,223),239,next_tool)
-	mirror_btn=g.button("Mirror  /  Off",Vector2(464,266),239,toggle_mirror)
+	previous_ship_btn=g.button("<",Vector2(464,180),43,switch_design.bind(true,-1))
+	previous_ship_btn.tooltip_text="Previous ship"
+	next_ship_btn=g.button(">",Vector2(660,180),43,switch_design.bind(true,1))
+	next_ship_btn.tooltip_text="Next ship"
+	var hull_name: Label=g.caption(model,Vector2(511,187),16,g.WHITE,false)
+	hull_name.size.x=145
+	hull_name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	equip_btn=g.button("Equipped  /  %s"%model if g.local_hull(seat)==model else "Fly this ship  /  %s"%model,Vector2(734,514),360,equip_ship,g.local_hull(seat)!=model)
+	equip_btn.tooltip_text="Use this ship for the selected pilot's next local flight. Save paint separately."
+	equip_btn.disabled=g.online.mode!=g.online.OFFLINE or not g.locker.allowed(seat)
+	equip_btn.size.y=33
+	paint_buttons.clear()
+	for i in PAINT_TOOLS.size():
+		var label: String=PAINT_TOOLS[i]
+		var control: Button=g.button(label,Vector2(464+(i%2)*121,224+floori(i*.5)*34),118,pick_tool.bind(label))
+		control.add_theme_font_size_override("font_size",14)
+		control.size.y=31
+		paint_buttons[label]=control
+	grid_btn=g.button("Grid  /  On",Vector2(464,362),118,toggle_grid)
+	mirror_btn=g.button("Mirror  /  Off",Vector2(585,362),118,toggle_mirror)
+	for control in [grid_btn,mirror_btn]:
+		control.add_theme_font_size_override("font_size",14)
+		control.size.y=32
 	for i in COLORS.size():
 		var color := Color(COLORS[i])
-		var b: Button=g.button(" ",Vector2(464+(i%5)*48,312+int(float(i)/5)*38),44,choose_color.bind(color))
-		b.size.y=33;b.tooltip_text="Paint "+COLORS[i]
+		var b: Button=g.button(" ",Vector2(464+(i%5)*48,402+floori(i*.2)*35),44,choose_color.bind(color))
+		b.size.y=31;b.tooltip_text="Paint "+COLORS[i]
 		b.add_theme_stylebox_override("normal",g.box(color,color.darkened(.26)))
 		b.add_theme_stylebox_override("hover",g.box(color,Color.WHITE))
 		b.add_theme_stylebox_override("pressed",g.box(color.darkened(.15),Color.WHITE))
-	var picker := ColorPickerButton.new()
-	picker.text="Custom color"
-	picker.edit_alpha=false;picker.color=brush
-	picker.position=Vector2(464,391);picker.size=Vector2(239,35)
-	g.menu_parent.add_child(picker)
-	picker.color_changed.connect(choose_color)
-	undo_btn=g.button("Undo",Vector2(464,438),118,undo)
-	redo_btn=g.button("Redo",Vector2(585,438),118,redo)
-	g.button("Clear paint",Vector2(464,481),239,clear_paint)
+	color_picker=ColorPickerButton.new()
+	color_picker.text="Custom color"
+	color_picker.edit_alpha=false;color_picker.color=brush
+	color_picker.position=Vector2(464,474);color_picker.size=Vector2(118,32)
+	g.menu_parent.add_child(color_picker)
+	color_picker.color_changed.connect(choose_color)
+	width_btn=g.button("Pen size",Vector2(585,474),118,cycle_width)
+	width_btn.add_theme_font_size_override("font_size",14);width_btn.size.y=32
+	undo_btn=g.button("Undo",Vector2(464,514),77,undo)
+	redo_btn=g.button("Redo",Vector2(545,514),77,redo)
+	var clear: Button=g.button("Clear",Vector2(626,514),77,clear_paint)
+	clear.tooltip_text="Clear all paint and stamps (Undo restores them)"
+	for control in [undo_btn,redo_btn,clear]:
+		control.add_theme_font_size_override("font_size",14)
+		control.size.y=33
 	save_btn=g.button("Save design",Vector2(464,558),197,save,true)
 	g.button("Discard changes",Vector2(670,558),207,discard)
 	g.button("Back to hangar",Vector2(886,558),208,exit)
@@ -143,7 +224,8 @@ func draw():
 	update_view("Paint and stamps stay inside the hull.")
 
 func show_shelf(key: String):
-	if dragging: end_stroke()
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
 	shelf=key
 	tool="Stamp" if key=="stamps" else "Mount"
 	pad_mode=false
@@ -212,23 +294,39 @@ func update_view(message := ""):
 	if canvas!=null: canvas.queue_redraw()
 	if not is_instance_valid(status): return
 	if not message.is_empty(): status.text=message
-	mode_btn.text="Tool  /  "+tool
+	for name in paint_buttons:
+		var b: Button=paint_buttons[name]
+		b.add_theme_color_override("font_color",g.GOLD if name==tool else g.WHITE)
+		b.add_theme_stylebox_override("normal",g.box(Color("#254653"),g.GOLD) if name==tool else g.box(g.INK,Color("#405069")))
+	grid_btn.text="Grid  /  "+("On" if show_grid else "Off")
+	width_btn.text="Size  /  %d px"%(brush_radius*2+1)
 	mirror_btn.text="Mirror  /  "+("On" if mirror else "Off")
 	undo_btn.disabled=undo_stack.is_empty()
 	redo_btn.disabled=redo_stack.is_empty()
 	save_btn.disabled=draft==saved
 	cursor_btn.text="Cursor active  /  Esc or B releases" if pad_mode else "Keyboard / controller cursor"
 
-func next_tool():
-	var options := ["Pencil","Eraser","Fill","Stamp","Mount"]
-	tool=options[(options.find(tool)+1)%options.size()]
-	if tool=="Stamp" and shelf!="stamps": show_shelf("stamps")
-	elif tool=="Mount" and shelf!="gear": show_shelf("gear")
-	update_view("Choose an item first." if tool=="Mount" and selected_gear.is_empty() else tool+" selected.")
+func pick_tool(name: String):
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
+	tool=name
+	update_view(name+" selected. "+("Drag from a start point to an end point." if name in Paint.SHAPES else ""))
+
+func toggle_grid():
+	var next:=not show_grid
+	if Livery.save_grid(g.settings_path,next):
+		show_grid=next
+		update_view("Grid "+("shown." if show_grid else "hidden."))
+	else: update_view("Couldn't save the grid setting.")
+
+func cycle_width():
+	brush_radius=(brush_radius+1)%3
+	update_view("Brush, chisel and eraser width: %d px."%(brush_radius*2+1))
 
 func choose_color(color: Color):
 	brush=color
 	brush.a=1.0
+	if is_instance_valid(color_picker): color_picker.color=brush
 	if tool in ["Eraser","Mount"]: tool="Pencil"
 	update_view("Paint color  #"+brush.to_html(false).to_upper())
 
@@ -237,9 +335,26 @@ func toggle_mirror():
 	update_view("Paint mirror "+("on." if mirror else "off."))
 
 func toggle_cursor():
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
 	pad_mode=not pad_mode
 	if pad_mode and cursor.x<0: cursor=Vector2i(16,16)
 	update_view("Move with arrows or D-pad. Space / A applies the tool." if pad_mode else "Cursor released.")
+
+func handle_editor_input(event: InputEvent) -> bool:
+	if dragging and is_instance_valid(board):
+		if event is InputEventScreenTouch and event.pressed and event.index!=pointer_source:
+			if not board.get_global_rect().has_point(event.position):finish_pointer(false)
+		elif event is InputEventMouseButton and event.pressed and event.device!=InputEvent.DEVICE_ID_EMULATION:
+			if not board.get_global_rect().has_point(event.position):finish_pointer(false)
+	if event is InputEventKey and event.pressed and not event.echo and (event.ctrl_pressed or event.meta_pressed):
+		if g.get_viewport().gui_get_focus_owner() is LineEdit: return false
+		if event.keycode==KEY_Z or event.keycode==KEY_Y:
+			finish_pointer(false)
+			if event.keycode==KEY_Y or event.shift_pressed: redo()
+			else: undo()
+			return true
+	return cursor_input(event)
 
 func cursor_input(event: InputEvent) -> bool:
 	if not pad_mode: return false
@@ -267,7 +382,14 @@ func cursor_input(event: InputEvent) -> bool:
 		return true
 	if apply:
 		var before:=draft.duplicate(true)
-		use_at(cursor)
+		if tool in Paint.SHAPES:
+			if shape_anchor.x<0:
+				if Livery.on_hull(cursor,model):shape_anchor=cursor
+				update_view("Choose the other end, then press Space or A.")
+				return true
+			apply_shape(shape_anchor,cursor)
+			shape_anchor=Vector2i(-1,-1)
+		else:use_at(cursor)
 		record(before)
 		return true
 	return false
@@ -315,69 +437,130 @@ func redo():
 	draft=redo_stack.pop_back()
 	update_view("Redid last change.")
 
+func inside_board(cell:Vector2i) -> bool:
+	return cell.x>=0 and cell.y>=0 and cell.x<Livery.SIZE and cell.y<Livery.SIZE
+
+func leave_board():
+	# A drag that reaches the toolbar is over, even if the mouse is still down.
+	if pointer_source==-2:finish_pointer(false)
+	if not pad_mode:
+		cursor=Vector2i(-1,-1)
+		update_view()
+
 func board_input(event: InputEvent):
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
-		if event.pressed: start_stroke(event.position,event.button_index==MOUSE_BUTTON_RIGHT)
-		else: end_stroke()
+		if event.device==InputEvent.DEVICE_ID_EMULATION: return
+		if event.pressed:
+			if not dragging:
+				pointer_button=event.button_index
+				start_stroke(event.position,event.button_index==MOUSE_BUTTON_RIGHT,-2)
+		elif pointer_source==-2 and event.button_index==pointer_button:
+			var cell:=Vector2i((event.position/12.0).floor())
+			if inside_board(cell):stroke_to(cell,quick_eraser)
+			finish_pointer(inside_board(cell))
 	elif event is InputEventMouseMotion:
-		var cell := Vector2i((event.position/12.0).floor())
-		if dragging and event.button_mask==0: end_stroke()
-		if dragging and tool in ["Pencil","Eraser","Mount"]:
-			stroke_to(cell,bool(event.button_mask&MOUSE_BUTTON_MASK_RIGHT))
-		else:
-			cursor=cell
+		if event.device==InputEvent.DEVICE_ID_EMULATION: return
+		var cell:=Vector2i((event.position/12.0).floor())
+		if pointer_source==-2:
+			if event.button_mask==0:finish_pointer(false)
+			else:stroke_to(cell,quick_eraser)
+		elif not dragging and not pad_mode:
+			cursor=cell if inside_board(cell) else Vector2i(-1,-1)
 			update_view()
 	elif event is InputEventScreenTouch:
-		if event.pressed: start_stroke(event.position,false)
-		else: end_stroke()
-	elif event is InputEventScreenDrag and dragging and tool in ["Pencil","Eraser","Mount"]:
+		if event.pressed:
+			if not dragging:start_stroke(event.position,false,event.index)
+		elif pointer_source==event.index:
+			var cell:=Vector2i((event.position/12.0).floor())
+			if inside_board(cell):stroke_to(cell,false)
+			finish_pointer(inside_board(cell))
+	elif event is InputEventScreenDrag and pointer_source==event.index:
 		stroke_to(Vector2i((event.position/12.0).floor()),false)
 
-func start_stroke(position: Vector2, erase: bool):
-	if dragging: return
+func start_stroke(position: Vector2, erase: bool, source := -1):
+	if dragging:return
+	var cell:=Vector2i((position/12.0).floor())
+	if not inside_board(cell):return
+	if not (tool=="Mount" and not erase) and not Livery.on_hull(cell,model):return
 	action_before=draft.duplicate(true)
-	dragging=true
-	last_cell=Vector2i((position/12.0).floor())
-	cursor=last_cell
-	use_at(last_cell,erase)
+	dragging=true;pointer_source=source;quick_eraser=erase
+	last_cell=cell;cursor=cell;stroke_origin=cell
+	if erase or not tool in Paint.SHAPES:use_at(cell,erase)
 	update_view()
 
 func stroke_to(cell: Vector2i, erase: bool):
-	var steps := mini(64,maxi(absi(cell.x-last_cell.x),absi(cell.y-last_cell.y)))
-	if tool=="Mount" and not erase: use_at(cell)
-	else:
-		for i in range(1,steps+1):
-			use_at(Vector2i(Vector2(last_cell).lerp(Vector2(cell),float(i)/steps).round()),erase)
+	if not dragging:return
+	if not inside_board(cell):
+		finish_pointer(false)
+		cursor=Vector2i(-1,-1)
+		update_view()
+		return
+	if tool=="Mount" and not erase:use_at(cell)
+	elif erase or tool in Paint.FREEHAND:
+		for q in Paint.line(last_cell,cell):use_at(q,erase)
 	last_cell=cell;cursor=cell
 	update_view()
 
 func end_stroke():
-	if not dragging: return
+	finish_pointer(true)
+
+func finish_pointer(commit_shape: bool):
+	if not dragging:return
+	if commit_shape and not quick_eraser and tool in Paint.SHAPES:apply_shape(stroke_origin,last_cell)
 	dragging=false
+	pointer_source=-3
 	record(action_before)
 	action_before={}
 
+func shape_points() -> Array[Vector2i]:
+	var origin:=stroke_origin if dragging and not quick_eraser else shape_anchor
+	if not tool in Paint.SHAPES or not inside_board(origin) or not inside_board(cursor):return []
+	var out: Array[Vector2i]=[]
+	for pos in Paint.shape(tool,origin,cursor):
+		for q in images_of(pos):
+			if Livery.on_hull(q,model):out.append(q)
+	return out
+
+func apply_shape(a: Vector2i, b: Vector2i):
+	for cell in Paint.shape(tool,a,b):write_pixel(cell,false)
+
+func images_of(cell: Vector2i) -> Array[Vector2i]:
+	if mirror:return [cell,Vector2i(cell.x,Livery.SIZE-1-cell.y)]
+	return [cell]
+
+func write_pixel(cell: Vector2i, erase: bool):
+	for q in images_of(cell):
+		if not Livery.on_hull(q,model):continue
+		var index:=Livery.cell_index(q)
+		if erase:draft.pixels.erase(index)
+		else:draft.pixels[index]=brush
+
 func use_at(cell: Vector2i, quick_erase := false):
+	if not inside_board(cell):return
 	if tool=="Stamp" and not quick_erase:
-		if stamp_unlocked(selected_stamp) and cell.x>=0 and cell.y>=0 and cell.x<32 and cell.y<32:
+		if stamp_unlocked(selected_stamp):
 			for q in Stamps.points(selected_stamp,cell,stamp_rotation,stamp_size,mirror,model):
 				draft.pixels[Livery.cell_index(q)]=brush
 		return
 	if tool=="Mount" and not quick_erase:
-		if not selected_gear.is_empty() and cell.x>=0 and cell.y>=0 and cell.x<32 and cell.y<32:
-			draft.mounts[selected_gear]=Livery.cell_point(cell).clamp(Vector2(-30,-27),Vector2(30,27))
+		if not selected_gear.is_empty():draft.mounts[selected_gear]=Livery.cell_point(cell).clamp(Vector2(-30,-27),Vector2(30,27))
+		return
+	if not Livery.on_hull(cell,model):return
+	if tool=="Eyedropper" and not quick_erase:
+		var index:=Livery.cell_index(cell)
+		if draft.pixels.has(index):
+			choose_color(draft.pixels[index])
+			tool="Pencil"
+			update_view("Picked up the paint color. Pencil selected.")
+		else:update_view("That pixel has no paint to sample.")
 		return
 	if tool=="Fill" and not quick_erase:
-		var reflected := Vector2i(cell.x,31-cell.y)
-		flood(cell)
-		if mirror: flood(reflected)
+		for q in images_of(cell):flood(q)
 		return
-	var cells := [cell,Vector2i(cell.x,31-cell.y)] if mirror else [cell]
-	for q in cells:
-		if not Livery.on_hull(q,model): continue
-		var i := Livery.cell_index(q)
-		if quick_erase or tool=="Eraser": draft.pixels.erase(i)
-		else: draft.pixels[i]=brush
+	var erase:=quick_erase or tool=="Eraser"
+	if not quick_erase and tool in ["Round brush","Chisel pen","Eraser"]:
+		for offset in Paint.nib(tool,brush_radius):write_pixel(cell+offset,erase)
+	elif quick_erase or tool=="Pencil":write_pixel(cell,erase)
 
 func flood(start: Vector2i):
 	if not Livery.on_hull(start,model): return

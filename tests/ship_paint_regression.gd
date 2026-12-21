@@ -1,0 +1,120 @@
+extends SceneTree
+const Deck:=preload("res://FlightDeck.tscn")
+const Livery:=preload("res://scripts/ship_livery.gd")
+const Paint:=preload("res://scripts/ship_paint_tools.gd")
+var g
+var v: SubViewport
+var checks:=0
+var failures:=0
+func _initialize(): run.call_deferred()
+func expect(ok:bool,txt:String):
+	checks+=1
+	if not ok:failures+=1;push_error(txt)
+func button(label:String) -> Button:
+	for b in g.buttons:
+		if b.text==label:return b
+	return null
+func push_mouse(pos:Vector2, down:bool):
+	var e:=InputEventMouseButton.new()
+	e.position=pos;e.global_position=pos;e.button_index=MOUSE_BUTTON_LEFT;e.pressed=down
+	v.push_input(e,true)
+func drag_mouse(pos:Vector2,held:bool):
+	var e:=InputEventMouseMotion.new()
+	e.position=pos;e.global_position=pos
+	e.button_mask=MOUSE_BUTTON_MASK_LEFT if held else 0
+	v.push_input(e,true)
+func point(cell:Vector2i) -> Vector2:
+	return Vector2(49,137)+(Vector2(cell)+Vector2(.5,.5))*12
+func run():
+	var d:=Deck.instantiate()
+	g=d.get_node("GameViewport/FlightGame")
+	g.settings_path="user://paint-regression-%d.cfg"%OS.get_process_id()
+	g.online.profile_path=g.settings_path+".online"
+	root.add_child(d);v=d.game_viewport
+	g.set_process(false);g.set_physics_process(false);g.sound=false;g.music=false
+	await process_frame
+	var workshop:=button("Ship Workshop")
+	var settings:=button("Settings")
+	var quit_btn:=button("Quit Game")
+	expect(workshop!=null and settings!=null and workshop.position.y<settings.position.y,"Ship Workshop sits directly above Settings")
+	expect(quit_btn!=null and quit_btn.position.y>button("Pilot archive").position.y,"Quit Game is the bottom-most button")
+	if workshop==null:quit(1);return
+	workshop.pressed.emit()
+	await process_frame
+	var w=g.workshop
+	var a:=Vector2i(12,16)
+	var b:=Vector2i(21,16)
+	push_mouse(point(a),true)
+	drag_mouse(point(b),true)
+	push_mouse(point(b),false)
+	for cell in Paint.line(a,b):
+		expect(w.draft.pixels.has(Livery.cell_index(cell)),"Rapid pen drag is continuous")
+	expect(w.undo_stack.size()==1,"A drag is one undo step")
+	w.undo();expect(w.draft.pixels.is_empty(),"Undo clears the complete stroke")
+	var outside:=Vector2(450,288)
+	push_mouse(outside,true)
+	drag_mouse(point(a),true)
+	push_mouse(point(a),false)
+	expect(w.draft.pixels.is_empty(),"A gesture started outside the canvas never paints")
+	push_mouse(point(a),true)
+	drag_mouse(outside,true)
+	drag_mouse(point(b),true)
+	push_mouse(point(b),false)
+	expect(w.draft.pixels.size()==1 and not w.draft.pixels.has(Livery.cell_index(b)),"Leaving the board ends the drag even if it re-enters held")
+	w.undo()
+	push_mouse(point(Vector2i(0,0)),true)
+	drag_mouse(point(b),true)
+	push_mouse(point(b),false)
+	expect(w.draft.pixels.is_empty(),"Dragging from empty grid into the hull does not paint")
+	var before:Dictionary=w.draft.duplicate(true)
+	button("Grid  /  On").pressed.emit()
+	expect(not w.show_grid and not Livery.grid_visible(g.settings_path),"Grid switch persists independently")
+	expect(w.draft==before,"Grid switch never modifies paint")
+	w.pick_tool("Round brush")
+	push_mouse(point(a),true);push_mouse(point(a),false)
+	var round_count:int=w.draft.pixels.size()
+	expect(round_count>1,"Round brush has a multi-pixel nib")
+	w.undo()
+	w.pick_tool("Chisel pen")
+	push_mouse(point(a),true);push_mouse(point(a),false)
+	expect(w.draft.pixels.size()>1 and w.draft.pixels.size()<round_count,"Chisel pen has a different nib")
+	w.pick_tool("Eyedropper")
+	var original:Color=w.brush
+	w.brush=Color.RED
+	push_mouse(point(a),true);push_mouse(point(a),false)
+	expect(w.brush==original and w.tool=="Pencil","Eyedropper samples without overwriting paint")
+	w.undo()
+	w.pick_tool("Line")
+	push_mouse(point(a),true);drag_mouse(point(b),true)
+	expect(w.draft.pixels.is_empty() and w.shape_points().size()>1,"Line drag previews without committing")
+	push_mouse(point(b),false)
+	expect(w.draft.pixels.size()==Paint.line(a,b).size(),"Line commits upon release")
+	w.undo()
+	w.pick_tool("Rectangle")
+	var c:=Vector2i(18,17)
+	push_mouse(point(a),true);drag_mouse(point(c),true);push_mouse(point(c),false)
+	expect(w.draft.pixels.size()>4 and not w.draft.pixels.has(Livery.cell_index(Vector2i(15,15))),"Rectangle draws an outline")
+	w.undo()
+	w.pick_tool("Line")
+	push_mouse(point(a),true);drag_mouse(outside,true);push_mouse(outside,false)
+	expect(w.draft.pixels.is_empty(),"A shape dragged out of the canvas is canceled")
+	w.pick_tool("Pencil")
+	var t:=InputEventScreenTouch.new()
+	t.index=0;t.pressed=true;t.position=Vector2(198,335)
+	v.push_input(t,true)
+	var second:=InputEventScreenTouch.new()
+	second.index=1;second.pressed=true;second.position=outside
+	v.push_input(second,true)
+	var move:=InputEventScreenDrag.new()
+	move.index=0;move.position=point(b)
+	v.push_input(move,true)
+	t.pressed=false;v.push_input(t,true)
+	expect(not w.draft.pixels.has(Livery.cell_index(b)),"Touching another control cancels any active touch stroke")
+	w.save()
+	w.exit()
+	button("Ship Workshop").pressed.emit()
+	expect(not w.show_grid,"Saved grid setting reloads when workshop reopens")
+	d.queue_free()
+	await process_frame
+	print("SHIP PAINT: %d checks, %d failures"%[checks,failures])
+	quit(1 if failures else 0)

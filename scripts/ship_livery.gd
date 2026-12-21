@@ -62,6 +62,18 @@ static func save_design(settings_path: String, seat: int, model: String, design:
 	if seat<0 or seat>3 or not MODELS.has(model): return false
 	var cfg := load_profile(settings_path)
 	cfg.set_value("P%d"%seat,model,clean(design,model))
+	return save_profile(settings_path,cfg)
+
+static func grid_visible(settings_path: String) -> bool:
+	var value: Variant=load_profile(settings_path).get_value("editor","show_grid",true)
+	return value if value is bool else true
+
+static func save_grid(settings_path: String, visible: bool) -> bool:
+	var cfg := load_profile(settings_path)
+	cfg.set_value("editor","show_grid",visible)
+	return save_profile(settings_path,cfg)
+
+static func save_profile(settings_path: String, cfg: ConfigFile) -> bool:
 	var path := profile_path(settings_path)
 	var temp := path+".tmp"
 	var result := cfg.save(temp)

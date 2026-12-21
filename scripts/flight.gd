@@ -703,7 +703,7 @@ func hangar():
 	title.add_theme_font_override("font",title_font)
 	var web_build := OS.has_feature("web")
 	caption("Arcade survival for up to four pilots",Vector2(56,179),21,MUTED)
-	var y=266
+	var y=259
 	var checkpoint=FlightSave.read(settings_path,false)
 	if not checkpoint.is_empty():
 		button("Resume flight",Vector2(56,y),430,restore_flight.bind(checkpoint),true)
@@ -714,16 +714,17 @@ func hangar():
 		detail.size.x=234
 		detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 		detail.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		y+=48
+		y+=43
 	button("Launch solo",Vector2(56,y),430,crew_screen.bind(1),checkpoint.is_empty())
-	button("Launch local co-op",Vector2(56,y+48),430,crew_screen.bind(2))
+	button("Launch local co-op",Vector2(56,y+43),430,crew_screen.bind(2))
 	if web_build:
-		caption("Online co-op is available in the desktop builds.",Vector2(56,y+104),17,MUTED)
+		caption("Online co-op is available in the desktop builds.",Vector2(56,y+92),17,MUTED)
 	else:
-		button("Wi-Fi & online co-op",Vector2(56,y+96),430,open_online)
-	button("Flight controls",Vector2(56,y+144),430,guide)
-	button("Settings",Vector2(56,y+192),430,options)
-	button("Ship Workshop",Vector2(56,550),430,workshop.open)
+		button("Wi-Fi & online co-op",Vector2(56,y+86),430,open_online)
+	button("Flight controls",Vector2(56,y+129),430,guide)
+	button("Ship Workshop",Vector2(56,y+172),430,workshop.open)
+	button("Settings",Vector2(56,y+215),430,options)
+	if not web_build: button("Quit Game",Vector2(56,602),170,quit_game)
 	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
 		crew_screen(1))
@@ -733,8 +734,12 @@ func hangar():
 	button("Pilot archive",Vector2(775,593),315,archive.show)
 	archive.hangar_goal()
 	setup_spatial_menu()
-	var best_label=caption("PERSONAL BEST",Vector2(56,594),13,MUTED)
-	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,590) if polish_nightmare else Vector2(179,590),19,ICE)
+	var best_label=caption("PERSONAL BEST",Vector2(254,613),13,MUTED)
+	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,609) if polish_nightmare else Vector2(386,609),19,ICE)
+
+func quit_game():
+	# The hangar has no running flight to checkpoint. Existing saves stay intact.
+	if state=="hangar" and not OS.has_feature("web"): get_tree().quit()
 
 func launch_versus():
 	state="versus"
@@ -1766,6 +1771,7 @@ func _notification(what):
 		if not is_node_ready(): return
 		clear_touch_sticks()
 		nes_select_held.clear()
+		if state=="ship_workshop": workshop.finish_pointer(false)
 		if state=="flight" and not online.running:
 			pause_run() # Pauses and immediately checkpoints the local flight.
 		elif what==NOTIFICATION_APPLICATION_PAUSED and online.mode!=online.GUEST:
@@ -1777,7 +1783,7 @@ func _notification(what):
 
 func _input(event):
 	if is_queued_for_deletion() or state=="versus": return
-	if state=="ship_workshop" and workshop.cursor_input(event):
+	if state=="ship_workshop" and workshop.handle_editor_input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if state=="flight" and mobile_flight_buttons and event is InputEventScreenTouch:

@@ -113,3 +113,14 @@ Select a locked stamp to see its requirement; its reward is also shown in the
 archive. Stamps use the current paint color, rotate in 90° steps, have 1×/2×
 sizes, respect Mirror, and can be undone as one action. The stamps become
 ordinary cosmetic pixels when placed, so older Workshop designs still load.
+
+The hangar puts **Ship Workshop** above **Settings**, with **Quit Game** at the
+bottom in desktop builds. The Workshop has a **Grid** switch (saved locally),
+Pencil, Round brush, Chisel pen, Eraser, Fill, Eyedropper, Line, and Rectangle.
+Pen size cycles through one, three, and five pixels for brushes and the eraser.
+Start a stroke on the hull and drag; leaving the canvas ends it. Shapes preview
+while dragging and commit only on release in the canvas. Keyboard/controller
+cursor mode uses two presses to set a shape's endpoints. Ctrl+Z and Ctrl+Y
+(or Ctrl+Shift+Z) undo and redo. Drawing remains pixel-based with the grid hidden.
+
+In Ship Workshop, the arrows browse unlocked ships for the selected pilot. **Fly this ship** equips the previewed hull for normal local flights without changing weapons or saving cosmetic edits. **Save design** keeps paint, stamps and item mounts separately for each pilot and hull.
