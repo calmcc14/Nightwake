@@ -1432,7 +1432,7 @@ func cycle_rig():
 	options()
 	buttons[4].grab_focus()
 
-func toggle(key):
+func toggle(key, from_pause:=false):
 	var idx=0
 	if key=="sound":
 		sound=not sound
@@ -1449,7 +1449,10 @@ func toggle(key):
 		auto_aim=not auto_aim
 		idx=3
 	save_settings()
-	options()
+	if from_pause:
+		pause_guide()
+	else:
+		options()
 	buttons[idx].grab_focus()
 
 func draw_menu_background(opacity=.91):
@@ -1788,7 +1791,7 @@ func show_pause():
 	panel("Holding orbit",status)
 	action("Resume flight",pause_run)
 	action("Cargo manifest",manifest)
-	action("Flight controls",pause_guide)
+	action("Controls & comfort",pause_guide)
 	if archive.has_method("pause_save_button"): archive.call("pause_save_button")
 	archive.pause_goal()
 	var chicken := ChickenEvent.find(self)
@@ -1822,7 +1825,10 @@ func confirm_end_run(return_to: Callable):
 func pause_guide():
 	state="pause_help"
 	var keys="WASD or arrows to fly  /  Space or Enter to dash" if online.running else "P1  WASD + Space     /     P2  Arrows + Enter"
-	panel("Flight controls",localized(keys)+localized("\nPad  Left stick to fly  /  Right stick to aim  /  Cross (A) to dash"))
+	panel("Controls & comfort",localized(keys)+localized("\nPad  Left stick to fly  /  Right stick to aim  /  Cross (A) to dash"))
+	action(localized("Sound effects     ")+localized("On" if sound else "Off"),toggle.bind("sound",true))
+	action(localized("Synth score          ")+localized("On" if music else "Off"),toggle.bind("music",true))
+	action(localized("Reduced motion    ")+localized("On" if reduced_motion else "Off"),toggle.bind("motion",true))
 	action("Back to pause menu",back_to_pause)
 
 func back_to_pause():

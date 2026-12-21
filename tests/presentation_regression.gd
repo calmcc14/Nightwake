@@ -148,8 +148,28 @@ func run_checks() -> void:
 	game.show_pause()
 	check_curvature(display, samples, "Pause")
 	check_score(game, "pause")
-	game.pause_guide()
+	var comfort_button: Button = game.buttons[2]
+	check(comfort_button.text.contains("Controls & comfort"), "Pause advertises in-flight accessibility settings")
+	comfort_button.pressed.emit()
 	check_score(game, "pause_help")
+	var before_age: float = game.age
+	var before_score: int = game.score
+	game.buttons[2].pressed.emit()
+	check(game.state == "pause_help" and game.reduced_motion and game.buttons[2].has_focus()
+		and display.crt.get_shader_parameter("animate_tracking") == false,
+		"Reduced motion applies immediately and preserves focus without leaving Pause")
+	game.buttons[1].pressed.emit()
+	check(not game.music and game.audio.music_voices.all(func(voice): return not voice.playing),
+		"Score mute applies immediately while paused")
+	game.buttons[0].pressed.emit()
+	check(game.sound and game.buttons[0].has_focus(), "Effects switch preserves focus while paused")
+	var saved := ConfigFile.new()
+	check(saved.load(game.settings_path) == OK and saved.get_value("flight", "reduce_motion", false),
+		"Midflight reduced motion persists to the regular settings file")
+	check(game.age == before_age and game.score == before_score, "Comfort settings do not advance or reset the flight")
+	game.buttons[1].pressed.emit()
+	game.buttons[3].pressed.emit()
+	check(game.state == "pause" and game.music, "Back restores Pause with the updated settings")
 	game.manifest()
 	check_score(game, "manifest")
 	game.resume()

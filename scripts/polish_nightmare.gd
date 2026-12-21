@@ -264,6 +264,7 @@ const TEXT = {
 	"Fullscreen     ": "Pełny ekran     ",
 	"Complete optional flight contracts for extra scrap at the next dock.": "Wykonuj opcjonalne kontrakty, aby odebrać dodatkowy złom w następnym doku.",
 	"Pick up green repair caches mid-wave or patch your hull at the Exchange.": "Zbieraj zielone zestawy naprawcze lub napraw kadłub na giełdzie.",
+	"Controls & comfort": "Sterowanie i dost\u0119pno\u015b\u0107",
 	"Settings": "Ustawienia",
 	"PERSONAL BEST": "REKORD OSOBISTY",
 	"NEW PERSONAL BEST": "NOWY REKORD OSOBISTY",
