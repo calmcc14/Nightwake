@@ -101,8 +101,25 @@ func run():
 	check(a.replay_frame_index==32,"An unassigned controller cannot seek")
 	input_key(KEY_HOME)
 	check(a.replay_paused and is_zero_approx(a.replay_clock),"Home still seeks to the start")
+	var age_before:float=g.age
+	var score_before:int=g.score
+	var live_position:Vector2=g.pilots[0].p
+	var half_rate:Button=a.replay_speed_buttons[0]
+	half_rate.grab_focus()
+	bar.pad_allowed=func(_id):return true
+	pad(JOY_BUTTON_A)
+	check(a.replay_speed==0 and half_rate.text=="[0.5x]" and half_rate.has_focus() and a.replay_paused,"Controller selects half speed, preserving focus and pause")
+	a.update_replay(1.)
+	check(is_zero_approx(a.replay_clock),"Speed selection cannot advance a paused replay")
+	input_key(KEY_K);a.update_replay(1.5)
+	check(is_equal_approx(a.replay_clock,.75) and a.replay_frame_index==3,"Half speed advances the recorded frame clock by exactly half")
+	input_key(KEY_PERIOD)
+	check(a.replay_paused and is_equal_approx(a.replay_clock,1.) and a.replay_frame_index==4,"Manual frame step is exact at half speed")
+	click(a.replay_speed_buttons[2])
+	check(a.replay_paused and a.replay_speed==2 and is_equal_approx(a.replay_clock,1.),"Mouse chooses double speed directly without seeking")
+	check(g.age==age_before and g.score==score_before and g.pilots[0].p==live_position,"Playback rates never mutate the live flight")
 	g.polish_nightmare=true
-	a.open_replay(0,false);a.seek_fraction(.5)
+	a.open_replay(0,false);check(a.replay_speed==1 and a.replay_speed_buttons[1].text=="[1x]","Opening another replay resets visibly to normal speed");a.seek_fraction(.5)
 	check(a.replay_counter.text.contains("Klatka") and a.replay_play.text=="Odtw\u00f3rz","Polish transport labels and frame readout")
 	check(a.replay_time_label.text=="Czas 4.00 s / 8.00 s","Polish elapsed and total time show the exact scrub destination")
 	await capture_png("flight-recorder-transport")
