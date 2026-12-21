@@ -12,12 +12,13 @@ func check(ok: bool, reason: String) -> void:
 		failures+=1
 		push_error(reason)
 
-func choose(prefix: String) -> void:
+func choose(prefix: String, metadata := "") -> void:
 	for button in game.buttons:
-		if button.text.begins_with(prefix):
+		if button.disabled: continue
+		if (button.has_meta(metadata) if not metadata.is_empty() else button.text.begins_with(prefix)):
 			button.pressed.emit()
 			return
-	check(false,"Missing title/menu action: "+prefix)
+	check(false,"Missing title/menu action: "+ (prefix if metadata.is_empty() else metadata))
 
 func key(physical: int, active: bool) -> void:
 	var event := InputEventKey.new()
@@ -33,6 +34,8 @@ func step_until(expect_split: bool, ticks: int) -> void:
 
 func run() -> void:
 	var view := Deck.instantiate()
+	game=view.get_node("GameViewport/FlightGame")
+	game.settings_path="user://coop-camera-test-%d.cfg" % OS.get_process_id()
 	root.add_child(view)
 	await process_frame
 	game=view.game
@@ -40,8 +43,11 @@ func run() -> void:
 	game.music=false
 	choose("Launch local co-op")
 	choose("Choose difficulty")
-	choose("Launch Danger")
+	choose("", "launch_flight")
 	check(game.pilots.size()==2 and game.state=="flight","Co-op launches from the hangar")
+	if failures>0:
+		quit(1)
+		return
 	check(not game.coop_split_active,"Ships begin in the shared view")
 	var initial_gap: float = game.pilots[1].p.x-game.pilots[0].p.x
 	key(KEY_A,true)
