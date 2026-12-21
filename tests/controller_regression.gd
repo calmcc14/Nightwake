@@ -67,7 +67,14 @@ func check_modes():
 		if format == "Seeded Flight": continue
 		game.hangar()
 		if not choose("Flight modes") or not choose(format): return
-		if not choose("Choose difficulty") or not choose("Launch Danger"): return
+		# Cards have their own picker and skip the ordinary crew screen.
+		if format == game.ChallengeCards.MODE:
+			check(game.state == "challenge_cards", "Controller opens the Challenge Cards picker")
+			if not choose("Graveyard Haul"): return
+		elif not choose("Choose difficulty"): return
+		if not choose("Launch Danger"): return
+		if format == game.ChallengeCards.MODE:
+			check(game.run_challenge == "graveyard", "Controller launches the selected Challenge Card")
 		check(game.state == "flight" and game.run_mode == format, "Controller launches " + format)
 		game.finish(false)
 		press(JOY_BUTTON_B)
@@ -268,6 +275,10 @@ func run_checks():
 	check_local_crew()
 	check_replays()
 	check_switch_nes()
+	# Let the deferred lobby listeners finish while the flight still exists.
+	game.online.close()
+	await process_frame
+	await process_frame
 	display.free()
 	await process_frame
 	print("Controller regression checks: ", "PASS" if failures == 0 else "FAIL")
