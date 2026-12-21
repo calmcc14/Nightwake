@@ -692,6 +692,15 @@ func button(s,p,w,callback,primary=false):
 	b.focus_neighbor_bottom=buttons[0].get_path()
 	return b
 
+var hangar_return_item := ""
+
+func hangar_entry(id: String, label: String, point: Vector2, width: float, open: Callable) -> Button:
+	var entry: Button = button(label,point,width,func():
+		hangar_return_item=id
+		open.call())
+	entry.set_meta("hangar_item",id)
+	return entry
+
 func hangar():
 	if trials!=null: trials.fresh()
 	state="hangar"
@@ -723,20 +732,23 @@ func hangar():
 	if web_build:
 		caption("Online co-op is available in the desktop builds.",Vector2(56,y+92),17,MUTED)
 	else:
-		button("Wi-Fi & online co-op",Vector2(56,y+86),430,open_online)
-	button("Flight controls",Vector2(56,y+129),430,guide)
-	button("Ship Workshop",Vector2(56,y+172),430,workshop.open)
-	button("Settings",Vector2(56,y+215),430,options)
+		hangar_entry("online","Wi-Fi & online co-op",Vector2(56,y+86),430,open_online)
+	hangar_entry("guide","Flight controls",Vector2(56,y+129),430,guide)
+	hangar_entry("workshop","Ship Workshop",Vector2(56,y+172),430,workshop.open)
+	hangar_entry("settings","Settings",Vector2(56,y+215),430,options)
 	if not web_build: button("Quit Game",Vector2(56,602),170,quit_game)
 	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
 		crew_screen(1))
 	quick_flight.tooltip_text=localized("Eight 22-second waves, then the Warden.")
 	button("Local Versus",Vector2(775,503),315,launch_versus,true)
-	button("Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
-	button("Pilot archive",Vector2(775,593),315,archive.show)
+	hangar_entry("modes","Flight modes",Vector2(775,548),315,mode_screen.bind(1,false))
+	hangar_entry("archive","Pilot archive",Vector2(775,593),315,archive.show)
 	archive.hangar_goal()
 	setup_spatial_menu()
+	if not hangar_return_item.is_empty():
+		focus_menu_control("hangar_item",hangar_return_item)
+		hangar_return_item=""
 	var best_label=caption("PERSONAL BEST",Vector2(254,613),13,MUTED)
 	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,609) if polish_nightmare else Vector2(386,609),19,ICE)
 

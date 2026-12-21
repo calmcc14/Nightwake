@@ -62,6 +62,18 @@ func choose(label: String) -> bool:
 	press(JOY_BUTTON_A)
 	return true
 
+func check_hangar_return_focus():
+	game.hangar()
+	check(focus() != null and not focus().has_meta("hangar_item"), "Cold hangar keeps default Launch or Resume focus")
+	for row in [["Settings", "settings"], ["Flight controls", "guide"], ["Flight modes", "modes"], ["Pilot archive", "archive"], ["Ship Workshop", "workshop"], ["Wi-Fi & online co-op", "online"]]:
+		if not choose(row[0]): return
+		check(game.state != "hangar", "Controller opens " + row[0])
+		press(JOY_BUTTON_B)
+		check(game.state == "hangar" and focus() != null and focus().get_meta("hangar_item","") == row[1],
+			"Controller Back restores focus to " + row[0])
+	game.hangar()
+	check(focus() != null and not focus().has_meta("hangar_item"), "Submenu return focus is consumed, not sticky")
+
 func check_modes():
 	for format in game.FlightModes.FORMATS:
 		if format == "Seeded Flight": continue
@@ -270,6 +282,7 @@ func run_checks():
 	game.polish_nightmare = false
 	await process_frame
 
+	check_hangar_return_focus()
 	check_modes()
 	await check_online_menus()
 	check_local_crew()
