@@ -62,6 +62,49 @@ func choose(label: String) -> bool:
 	press(JOY_BUTTON_A)
 	return true
 
+func send_axis(axis: int, value: float, device := PAD):
+	var e := InputEventJoypadMotion.new()
+	e.device=device
+	e.axis=axis
+	e.axis_value=value
+	root.push_input(e)
+
+func check_controller_axis_test():
+	game.hangar()
+	if not choose("Settings") or not choose("Test controller sticks"): return
+	var test_panel = game.controller_axis_test
+	var back := focus()
+	check(game.state == "controller_axis_test" and test_panel != null and back is Button, "Pad opens controller tester")
+	if test_panel == null: return
+	send_axis(JOY_AXIS_LEFT_X,-0.5)
+	send_axis(JOY_AXIS_RIGHT_Y,0.25)
+	send_axis(JOY_AXIS_TRIGGER_RIGHT,0.75)
+	check(test_panel.device == PAD and is_equal_approx(test_panel.samples[0],-0.5)
+		and is_equal_approx(test_panel.samples[3],0.25) and is_equal_approx(test_panel.samples[5],0.75),
+		"Tester receives both stick directions and trigger pressure")
+	send_axis(JOY_AXIS_LEFT_X,0.02,9)
+	press(JOY_BUTTON_DPAD_DOWN)
+	press(JOY_BUTTON_A)
+	check(test_panel.device == PAD and focus() == back and game.state == "controller_axis_test",
+		"Other pad drift and test button presses do not change focus or exit")
+	send_axis(JOY_AXIS_TRIGGER_LEFT,0.6,9)
+	check(test_panel.device == 9 and is_equal_approx(test_panel.samples[4],0.6) and test_panel.samples[0] == 0.0,
+		"Deliberate input switches pad and clears old readings")
+	game.pad_connection_changed(9,false)
+	check(test_panel.device == -1 and test_panel.samples == PackedFloat32Array([0,0,0,0,0,0]),
+		"Removing current pad clears readings")
+	press(JOY_BUTTON_B)
+	check(game.state == "options" and focus() != null and focus().get_meta("controller_axis_test",false),
+		"Pad B returns to the tester entry in Settings")
+	send_axis(JOY_AXIS_LEFT_Y,0.8)
+	check(game.state == "options" and game.controller_axis_test == null,
+		"Regular Settings resumes normal input after closing tester")
+	if not choose("Test controller sticks"): return
+	game.nes_pads[PAD]=true
+	press(JOY_BUTTON_A)
+	check(game.state == "options", "Mapped NES Back can exit the tester")
+	game.nes_pads.erase(PAD)
+
 func check_settings_controller_status():
 	check(game.settings_controller_text([], -1, "") == "No controller detected. Connect or pair one, then try the D-pad.",
 		"Settings explain how to test a pad when no hardware is detected")
@@ -304,6 +347,7 @@ func run_checks():
 	game.polish_nightmare = false
 	await process_frame
 
+	check_controller_axis_test()
 	check_settings_controller_status()
 	check_hangar_return_focus()
 	check_modes()

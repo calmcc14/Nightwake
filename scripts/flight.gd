@@ -1382,7 +1382,9 @@ func guide():
 	wrapped_caption("Block a shot during your dash to recover 30% of its charge.",Vector2(528,395),548,16,GOLD)
 	button("Return to hangar",Vector2(56,570),345,hangar,true)
 
+const ControllerAxisTest = preload("res://scripts/controller_axis_test.gd")
 var settings_pad_status: Label
+var controller_axis_test: ControllerAxisTest
 
 func options():
 	state="options"
@@ -1416,6 +1418,8 @@ func options():
 		Vector2(535,497),524,toggle_secondary_setting.bind("tape_display",buttons.size()))
 	button(localized("Tape music effects")+"     "+localized("On" if audio.tape_enabled else "Off"),
 		Vector2(535,547),524,toggle_secondary_setting.bind("tape_music",buttons.size()))
+	var tester: Button=button("Test controller sticks",Vector2(754,75),327,open_controller_axis_test)
+	tester.set_meta("controller_axis_test",true)
 	setup_spatial_menu()
 	settings_pad_status=caption("",Vector2(426,608),14,MUTED,false)
 	settings_pad_status.size.x=656
@@ -1439,6 +1443,31 @@ func refresh_settings_pad_status():
 	if state!="options" or not is_instance_valid(settings_pad_status): return
 	settings_pad_status.text=settings_controller_text(Input.get_connected_joypads(),menu_pad_device,
 		Input.get_joy_name(menu_pad_device) if menu_pad_device>=0 else "")
+
+func open_controller_axis_test():
+	state="controller_axis_test"
+	draw_menu_background(.9)
+	caption("Test controller sticks",Vector2(54,55),48)
+	caption("Move either stick or squeeze a trigger. No controller settings are changed.",Vector2(56,128),18,MUTED)
+	menu_card(Rect2(56,188,1040,306),ICE)
+	controller_axis_test=ControllerAxisTest.new()
+	controller_axis_test.position=Vector2(56,245)
+	controller_axis_test.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(controller_axis_test)
+	caption("Left stick",Vector2(204,205),19,ICE)
+	caption("Right stick",Vector2(545,205),19,ICE)
+	caption("Left trigger",Vector2(800,271),18,ICE)
+	caption("Right trigger",Vector2(800,372),18,ICE)
+	button("Back to Settings",Vector2(56,550),345,close_controller_axis_test,true)
+	caption("B / Circle or Esc to go back",Vector2(56,601),16,MUTED)
+
+func close_controller_axis_test():
+	var tested_device := controller_axis_test.device
+	controller_axis_test=null
+	# Release the ordinary navigation latch so the next deliberate movement works.
+	menu_stick_held.erase(tested_device)
+	options()
+	focus_menu_control("controller_axis_test",true)
 
 func request_web_nes():
 	var control := get_viewport().gui_get_focus_owner() as Button
@@ -1916,6 +1945,13 @@ func _input(event):
 			handle_touch_joystick(event)
 			get_viewport().set_input_as_handled()
 			return
+	if state=="controller_axis_test" and (event is InputEventJoypadMotion or event is InputEventJoypadButton):
+		get_viewport().set_input_as_handled()
+		if event is InputEventJoypadMotion: controller_axis_test.sample(event)
+		elif event.pressed:
+			var back_index := JOY_BUTTON_A if nes_pads.get(event.device,false) else JOY_BUTTON_B
+			if event.button_index==back_index: close_controller_axis_test()
+		return
 	if event is InputEventJoypadMotion:
 		if state!="flight": get_viewport().set_input_as_handled()
 		if not nes_pads.has(event.device) and event.axis in [JOY_AXIS_LEFT_Y,JOY_AXIS_LEFT_X]:
@@ -2046,6 +2082,7 @@ func menu_back(device := -1):
 		"crew":
 			if device<0 or pilot_menu_buttons.is_empty() or device==pilot_pads[0]: hangar()
 		"options","guide","archive": hangar()
+		"controller_axis_test": close_controller_axis_test()
 		"difficulty": back_from_difficulty()
 		"modes": leave_modes()
 		"challenge_cards": leave_challenge_cards()
@@ -2501,6 +2538,7 @@ func register_nes_pad(device: int):
 	nes_pads[device]=swap_face_buttons
 
 func pad_connection_changed(device,connected):
+	if state=="controller_axis_test" and not connected: controller_axis_test.disconnect_pad(device)
 	if connected:
 		register_nes_pad(device)
 	else:
