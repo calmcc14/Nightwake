@@ -74,7 +74,7 @@ def verify_identity(artifact,target,version,expected_revision=None):
     expect(found["application/config/version"]==version,f"{target}: embedded game is {found['application/config/version']}, expected {version}")
     expect(found["application/run/main_scene"]=="res://FlightDeck.tscn",f"{target}: embedded entry scene mismatch")
     stamp=found.get("nightwake_build/source_commit")
-    if stamp is not None or tuple(map(int,version.split(".")))>=(4,9,0):
+    if expected_revision is not None or stamp is not None or tuple(map(int,version.split(".")))>=(4,9,0):
         expect(isinstance(stamp,str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}",stamp),f"{target}: missing or invalid embedded source commit")
         if expected_revision is not None:
             expect(stamp==expected_revision,f"{target}: embedded source commit {stamp} does not match requested {expected_revision}")

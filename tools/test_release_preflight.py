@@ -27,7 +27,7 @@ class ReleaseGate(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.p=Path(self.temp.name); self.exe=self.p/"Nightwake.exe"
         pe=bytearray(2048);pe[:2]=b"MZ";struct.pack_into("<I",pe,60,128);pe[128:134]=b"PE\0\0\x64\x86"
-        self.pe=bytes(pe);pack=fixture_pack(V);pe+=pack+struct.pack("<Q",len(pack))+b"GDPC"
+        self.pe=bytes(pe);pack=fixture_pack(V,revision=SHA);pe+=pack+struct.pack("<Q",len(pack))+b"GDPC"
         self.exe.write_bytes(pe); self.row={"name":self.exe.name, "sha256":gate.digest(self.exe),"bytes":len(pe)}
         self.data={"version":V,"git_commit":SHA,"godot":"4.7.2.stable.fixture","artifacts":[self.row]};self.write()
     def write(self): (self.p/"manifest.json").write_text(json.dumps(self.data))

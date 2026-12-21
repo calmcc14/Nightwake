@@ -50,7 +50,7 @@ def main():
         loaded=all(re.search(r"Completed load.*res://"+s+r"\.tscn",out,re.I) for s in scenes)
         if run.returncode or errors or not loaded:
             print("\n".join(errors[:6]) or out[-3500:],file=sys.stderr);sys.exit(f"Native smoke failed (exit={run.returncode}, both scenes={loaded})")
-        print(f"PASS: {target} {platform.machine()} | Nightwake {identity['application/config/version']} | {args.sha256.lower()}")
+        print(f"PASS: {target} (host: {platform.machine()}) | Nightwake {identity['application/config/version']} | {args.sha256.lower()}")
         if "nightwake_build/source_commit" in identity:print("Embedded source:",identity["nightwake_build/source_commit"])
         print("Headless native launch: FlightDeck + FlightGame loaded; quit after 180 fixed frames. Not a controller, audio, GPU or device playtest.")
 if __name__=="__main__":main()
