@@ -14,8 +14,11 @@ func check(ok: bool, detail: String):
 		push_error(detail)
 
 func offer(key: String) -> Button:
+	return dock_control("buy",key)
+
+func dock_control(action: String, key: String) -> Button:
 	for b in g.buttons:
-		if b.get_meta("dock_action",[])==[0,"buy",key]: return b
+		if b.get_meta("dock_action",[])==[0,action,key]: return b
 	return Button.new()
 
 func has_note(fragment: String) -> bool:
@@ -45,6 +48,18 @@ func run():
 	check("owned / stacks" not in offer("Glass lens").tooltip_text,"New equipment is not mislabeled")
 	check(has_note("Replaces Mender"),"Pet replacement visible without hover")
 	check("Replaces Mender" in offer("Emberling").tooltip_text,"Pet comparison in detail tooltip")
+	var lock := dock_control("lock","Ballast plate")
+	check(lock.text=="Reserve","Unheld stock offers a plain Reserve action")
+	lock.pressed.emit()
+	check("Ballast plate" in q.locked_items and dock_control("lock","Ballast plate").text=="Release","Reservation action changes the button to Release")
+	check(has_note("Reserved") and "stay after rerolling" in offer("Ballast plate").tooltip_text,"The held state is visible without hover and its rule is explained")
+	dock_control("reroll","").pressed.emit()
+	check("Ballast plate" in g.dock[0].stock and dock_control("lock","Ballast plate").text=="Release","Reservation survives an actual reroll")
+	dock_control("lock","Ballast plate").pressed.emit()
+	check("Ballast plate" not in q.locked_items and dock_control("lock","Ballast plate").text=="Reserve","Release makes the offer rerollable again")
+	g.dock[0].stock=["Ballast plate","Glass lens","Emberling"]
+	g.show_shop()
+	q.wallet=100
 	var price: int=g.price_for("Ballast plate")
 	offer("Ballast plate").pressed.emit()
 	check(q.wallet==100-price and q.cargo["Ballast plate"]==2,"Existing buy action still buys correct priced gear")

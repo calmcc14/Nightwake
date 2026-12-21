@@ -4498,6 +4498,7 @@ func draw_dock():
 			if not price_label.is_empty(): label=price_label
 			if is_pet: label+="   /   PET"
 			if shopping and not is_pet and GOODS[key].size()>3: label+="  ·  %d/5"%set_count(GOODS[key][3],i)
+			var reserved: bool = shopping and key in locked_items
 			var wishlisted: bool = shopping and key in q.get("wishlist",[])
 			if wishlisted: label="★  "+label
 			var offer=dock_button(label,Vector2(x+16,y),width-(136 if shopping else 32),"buy" if shopping else "module",i,key,wishlisted)
@@ -4512,6 +4513,9 @@ func draw_dock():
 				tooltip=description+"\nEquips for this flight." if is_pet else item_description(key,i)
 				offer.size.y=32
 				var notes: Array[String] = []
+				if reserved:
+					notes.append(localized("Reserved"))
+					tooltip+="\n"+localized("Reserved offers stay after rerolling.")
 				if is_pet:
 					var equipped: String=q.get("pet","")
 					if Collection.PETS.has(equipped):
@@ -4554,10 +4558,9 @@ func draw_dock():
 			detail.mouse_filter=Control.MOUSE_FILTER_PASS
 			offer.tooltip_text=label+"\n"+tooltip
 			if shopping:
-				var reserved=key in locked_items
-				var lock_button=dock_button("Unlock" if reserved else "Lock",Vector2(x+width-112,y),96,"lock",i,key,reserved)
+				var lock_button=dock_button("Release" if reserved else "Reserve",Vector2(x+width-112,y),96,"lock",i,key,reserved)
 				lock_button.size.y=32
-				lock_button.tooltip_text=localized("Release " if reserved else "Reserve ")+localized(key)
+				lock_button.tooltip_text=localized("Let %s reroll again." if reserved else "Keep %s through rerolls.")%localized(key)
 				lock_button.disabled=inactive
 				lock_button.set_meta("shop_lock",[i,key])
 		if shopping and not service.is_empty():
@@ -4566,7 +4569,7 @@ func draw_dock():
 			var footer_width=(width-48)/3.0
 			var roll=dock_button(localized("Reroll · %d scrap")%entry.cost,Vector2(x+16,527),footer_width,"reroll",i)
 			roll.disabled=inactive or not can_reroll(i)
-			if locked_items.size()>=DOCK_OFFER_LIMIT: roll.tooltip_text=localized("Unlock an offer to reroll stock.")
+			if locked_items.size()>=DOCK_OFFER_LIMIT: roll.tooltip_text=localized("Release a reserved offer to reroll stock.")
 			elif q.wallet<entry.cost: roll.tooltip_text=localized("Need %d more scrap")%(int(entry.cost)-int(q.wallet))
 			var patch=dock_button(localized("Patch · %d scrap")%DOCK_REPAIR_COST,Vector2(x+24+footer_width,527),footer_width,"repair",i)
 			patch.disabled=inactive or not can_patch_hull(i)
