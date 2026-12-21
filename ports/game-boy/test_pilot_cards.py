@@ -1,7 +1,7 @@
 """Validate both favorite slots, actual battery bytes and cold recovery on retail-format ROMs."""
 import ctypes as C,shutil,sys,tempfile
 from pathlib import Path
-def run(tap,get,word,row,read_sram,write_sram,reboot,pic):
+def run(tap,get,put,frame,word,row,read_sram,write_sram,reboot,pic):
  # An old, valid campaign battery payload including its Ace Card extension.
  old=[78,87,4,0xa8,0x01,4^0xa8^1^0x5a,65,0x11,0,0x11^0xcf]
  for i,n in enumerate(old):write_sram(i,n)
@@ -38,6 +38,13 @@ def run(tap,get,word,row,read_sram,write_sram,reboot,pic):
  reboot();tap('up');assert 'EMPTY' in row(4)
  tap('right');assert 'BULWARK / CAMPAIGN' in row(4)
  assert [read_sram(i) for i in range(10)]==old and get('unlocked')==4 and word('record')==424 and word('clean_medals')==17
+ # Recall leads to an actual campaign launch. The HUD warns in text, independent of palette.
+ tap('a');tap('start');frame(3)
+ assert get('state')==1 and 'SCR  000' in row(0) and 'LOW' not in row(0)
+ put('hull',1);frame(3)
+ assert 'LOW S000' in row(0)
+ put('hull',2);frame(3)
+ assert 'SCR  000' in row(0) and 'LOW' not in row(0)
  print('PASS: two native Pilot Cards, distinct setup and circuit recall without launching, safe overwrite/cancel, real battery power cycle, older-copy recovery after damaged newest record, invalid value rejection, legacy progress and fixed Link/Trial entry untouched.')
 if '--gba' in sys.argv:
  sys.argv.remove('--gba');import advance_test_api as a
@@ -45,7 +52,7 @@ if '--gba' in sys.argv:
  def row(y):return ''.join(chr(a.readb(0,0x0600f800+(32*(y+1)+x+5)*2)) for x in range(20))
  reset=a.api('restart',None,a.U)
  def reboot():reset(0);reset(1);a.frame(120)
- run(lambda k:a.tap(0,{'a':a.A,'b':a.BTN_B,'up':a.UP,'right':a.RIGHT,'left':a.LEFT,'select':a.SEL}[k]),lambda n:a.r(0,n),lambda n:a.word(0,n),row,
+ run(lambda k:a.tap(0,{'a':a.A,'b':a.BTN_B,'up':a.UP,'right':a.RIGHT,'left':a.LEFT,'select':a.SEL,'start':a.START}[k]),lambda n:a.r(0,n),lambda n,v:a.w(0,n,v),a.frame,lambda n:a.word(0,n),row,
      lambda i:a.read_save(0,i),lambda i,v:a.writeb(0,0x0e000000+i,v),reboot,a.screenshot)
 else:
  import test_gb as g
@@ -56,4 +63,4 @@ else:
    g.gb.memory[0]=10;n=g.gb.memory[0xa000+i];g.gb.memory[0]=0;return n
   def ws(i,v):
    g.gb.memory[0]=10;g.gb.memory[0xa000+i]=v;g.gb.memory[0]=0
-  run(g.tap,g.read,g.word,g.text,rs,ws,reboot,g.pic);g.gb.stop()
+  run(g.tap,g.read,g.write,g.frame,g.word,g.text,rs,ws,reboot,g.pic);g.gb.stop()

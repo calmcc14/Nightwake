@@ -131,7 +131,7 @@ static u8 ace_count(void){u8 i,total=0;for(i=0;i<10;++i)if(clean_medals&((u16)1<
 static void hp_line(u8 live){
  u8 i;
  str("H");for(i=0;i<maxhull&&i<8;++i)line[pos++]=i<live?30:31;
- pos=9;line[pos++]=cooldown?31:30;if(parcel&&!route)line[10]=28;if(!route&&clean_flight)line[11]=29;pos=12;str("SCR ");num(scrap,3);row(0);
+ pos=9;line[pos++]=cooldown?31:30;if(parcel&&!route)line[10]=28;if(!route&&clean_flight)line[11]=29;pos=12;str(live==1?"LOW S":"SCR  ");num(scrap,3);row(0);
 }
 static void stage_line(void){
  str(route?"BOSS ":"STAGE ");num(stage+1,2);str(route?"/16":"/10");pos=13;str("WAVE ");num(wave+1,1);row(17);
