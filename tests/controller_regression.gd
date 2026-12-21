@@ -62,6 +62,28 @@ func choose(label: String) -> bool:
 	press(JOY_BUTTON_A)
 	return true
 
+func check_settings_controller_status():
+	check(game.settings_controller_text([], -1, "") == "No controller detected. Connect or pair one, then try the D-pad.",
+		"Settings explain how to test a pad when no hardware is detected")
+	check(game.settings_controller_text([3, 11], 8, "Disconnected pad") == "2 controllers detected  /  Try the D-pad",
+		"Replaced device ID does not continue as last-used controller")
+	check(game.settings_controller_text([8], -1, "") == "1 controller detected  /  Try the D-pad",
+		"Newly detected pad gets a D-pad prompt before use")
+	check(game.settings_controller_text([3, 11], 11, "Second pad") == "Controller input: Second pad",
+		"Mapped input identifies the new active controller")
+	check(game.settings_controller_text([3, 11], 11, "") == "Controller input: Controller 2",
+		"Missing device name falls back to its controller position")
+	game.hangar()
+	if not choose("Settings"): return
+	var label: Label = game.settings_pad_status
+	var old_focus := focus()
+	game.pad_connection_changed(17,false)
+	check(is_instance_valid(label) and label == game.settings_pad_status and focus() == old_focus,
+		"Hotplug refreshes Settings in place without changing focus")
+	check(label.focus_mode == Control.FOCUS_NONE and label.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"Controller readout never becomes a focus stop or a pointer obstacle")
+	press(JOY_BUTTON_B)
+
 func check_hangar_return_focus():
 	game.hangar()
 	check(focus() != null and not focus().has_meta("hangar_item"), "Cold hangar keeps default Launch or Resume focus")
@@ -282,6 +304,7 @@ func run_checks():
 	game.polish_nightmare = false
 	await process_frame
 
+	check_settings_controller_status()
 	check_hangar_return_focus()
 	check_modes()
 	await check_online_menus()

@@ -1382,6 +1382,8 @@ func guide():
 	wrapped_caption("Block a shot during your dash to recover 30% of its charge.",Vector2(528,395),548,16,GOLD)
 	button("Return to hangar",Vector2(56,570),345,hangar,true)
 
+var settings_pad_status: Label
+
 func options():
 	state="options"
 	clear_ui()
@@ -1415,6 +1417,27 @@ func options():
 	button(localized("Tape music effects")+"     "+localized("On" if audio.tape_enabled else "Off"),
 		Vector2(535,547),524,toggle_secondary_setting.bind("tape_music",buttons.size()))
 	setup_spatial_menu()
+	settings_pad_status=caption("",Vector2(426,608),14,MUTED,false)
+	settings_pad_status.size.x=656
+	settings_pad_status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	settings_pad_status.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	refresh_settings_pad_status()
+
+func settings_controller_text(connected: PackedInt32Array, last_device: int, device_name: String) -> String:
+	if connected.is_empty():
+		return localized("No controller detected. Connect or pair one, then try the D-pad.")
+	if last_device not in connected:
+		var count := "1 controller detected" if connected.size()==1 else "%d controllers detected"
+		return (localized(count)%connected.size() if connected.size()>1 else localized(count)) + "  /  " + localized("Try the D-pad")
+	var used := device_name.strip_edges().replace("
+"," ").replace(""," ")
+	if used.is_empty(): used=localized("Controller %d")%(connected.find(last_device)+1)
+	return localized("Controller input: %s")%used
+
+func refresh_settings_pad_status():
+	if state!="options" or not is_instance_valid(settings_pad_status): return
+	settings_pad_status.text=settings_controller_text(Input.get_connected_joypads(),menu_pad_device,
+		Input.get_joy_name(menu_pad_device) if menu_pad_device>=0 else "")
 
 func request_web_nes():
 	var control := get_viewport().gui_get_focus_owner() as Button
@@ -1991,6 +2014,7 @@ func handle_pad_button(device: int, control: int):
 		return
 	if pilot_menu_buttons.is_empty() and not online.running:
 		menu_pad_device=device
+		refresh_settings_pad_status()
 	if control==JOY_BUTTON_START:
 		if cancel_confirmation.is_valid(): cancel_confirmation.call()
 		elif state in ["pause_help","manifest"]: back_to_pause()
@@ -2485,6 +2509,7 @@ func pad_connection_changed(device,connected):
 		if menu_pad_device==device: menu_pad_device=-1
 		if controller_keyboard!=null and controller_keyboard.owner_device==device:
 			close_controller_keyboard(false)
+	refresh_settings_pad_status()
 	if online.running:
 		var index=online_pilot
 		if index<0 or index>=pilot_pads.size(): return
@@ -2524,6 +2549,7 @@ func navigate_menu_stick(event):
 		if state!="flight" and menu_pad_allowed(event.device):
 			if controller_keyboard==null and pilot_menu_buttons.is_empty() and not online.running:
 				menu_pad_device=event.device
+				refresh_settings_pad_status()
 			var step=signf(event.axis_value)
 			move_menu(Vector2(0,step) if vertical else Vector2(step,0),event.device)
 
