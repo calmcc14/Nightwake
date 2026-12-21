@@ -64,6 +64,29 @@ func run():
 	w.save()
 	var second_design: Dictionary=w.draft.duplicate(true)
 	expect(second_design.pixels.get(center)==Color.ORANGE and second_design.mounts.has(gear),"Second hull saves its own paint and mount")
+	var source_a:={"pixels":{center:Color.PURPLE},"mounts":{gear:Vector2(8,-7)}}
+	var source_b:={"pixels":{center:Color.PINK},"mounts":{}}
+	expect(Livery.save_design(path,1,second,source_a),"First donor design saved")
+	expect(Livery.save_design(path,2,second,source_b),"Second donor design saved")
+	Livery.save_design(path,3,first,source_b)
+	w.load_selected()
+	expect(w.copy_sources==[1,2] and w.copy_source_btn.text=="From Pilot 02","Only same-hull donors are shown; current pilot skipped")
+	w.copy_source_btn.pressed.emit()
+	expect(w.copy_source_btn.text=="From Pilot 03" and w.draft==second_design,"Cycling donors previews without changing the draft")
+	w.copy_source_btn.pressed.emit()
+	w.copy_draft_btn.pressed.emit()
+	expect(w.draft==source_a and w.undo_stack.size()==1,"Copy brings paint and mounts into the draft in one edit")
+	expect(Livery.read(path,0,second)==second_design,"Copy never saves over the destination automatically")
+	w.discard()
+	expect(w.draft==second_design,"Discard restores the previously saved design")
+	w.undo()
+	expect(w.draft==source_a,"Undo can restore the copied draft after discard")
+	w.undo()
+	expect(w.draft==second_design,"One undo reverses the entire copy")
+	w.redo()
+	w.save()
+	expect(Livery.read(path,0,second)==source_a and Livery.read(path,1,second)==source_a and Livery.read(path,2,second)==source_b,"Explicit Save writes only this pilot's copy")
+	second_design=source_a
 	var before: Array=[g.local_hull(1),g.tracks[0],g.hardpoints[0]]
 	var original_path: String=g.settings_path
 	g.settings_path=path+"/absent/settings.cfg"

@@ -54,6 +54,10 @@ var save_btn: Button
 var previous_ship_btn: Button
 var next_ship_btn: Button
 var equip_btn: Button
+var copy_source_btn: Button
+var copy_draft_btn: Button
+var copy_sources: Array[int]=[]
+var copy_source_index:=0
 
 func _init(deck): g=deck
 
@@ -133,6 +137,16 @@ func draw():
 	g.caption("SHIP WORKSHOP",Vector2(47,38),38,g.WHITE,false)
 	g.caption("PAINT BAY   /   Pixels and hardpoints only. Flight stats stay the same.",Vector2(49,86),16,g.MUTED,false)
 	color_readout=g.caption("",Vector2(734,86),16,g.WHITE,false)
+	copy_sources.clear()
+	copy_source_index=0
+	for pilot in range(4):
+		if pilot==seat: continue
+		var design:=Livery.read(g.settings_path,pilot,model)
+		if not design.pixels.is_empty() or not design.mounts.is_empty(): copy_sources.append(pilot)
+	copy_source_btn=g.button("Copy from pilot",Vector2(734,38),174,cycle_copy_source)
+	copy_draft_btn=g.button("Copy into draft",Vector2(918,38),176,copy_design_to_draft)
+	copy_draft_btn.tooltip_text="Replace only this draft. Undo is available; Save design writes it."
+	refresh_copy_buttons()
 	var wrap := Control.new()
 	board=wrap
 	wrap.position=Vector2(49,137);wrap.size=Vector2(384,384);wrap.clip_contents=true
@@ -227,6 +241,36 @@ func draw():
 	var focus_extras: Array[Control]=[search,gear_list]
 	g.setup_spatial_menu(focus_extras)
 	update_view("Paint and stamps stay inside the hull.")
+
+func refresh_copy_buttons():
+	copy_source_btn.disabled=copy_sources.size()<2
+	copy_draft_btn.disabled=copy_sources.is_empty()
+	if copy_sources.is_empty():
+		copy_source_btn.text="No saved source"
+		copy_source_btn.tooltip_text="Another pilot needs a saved design for this same hull."
+		return
+	var pilot:=copy_sources[copy_source_index]
+	copy_source_btn.text="From Pilot %02d"%[pilot+1]
+	var design:=Livery.read(g.settings_path,pilot,model)
+	copy_source_btn.tooltip_text="%s  /  %d painted pixels  /  %d gear mounts"%[model,design.pixels.size(),design.mounts.size()]
+
+func cycle_copy_source():
+	if copy_sources.size()<2: return
+	copy_source_index=(copy_source_index+1)%copy_sources.size()
+	refresh_copy_buttons()
+
+func copy_design_to_draft():
+	if copy_sources.is_empty(): return
+	finish_pointer(false)
+	var pilot:=copy_sources[copy_source_index]
+	var design:=Livery.read(g.settings_path,pilot,model)
+	if design.pixels.is_empty() and design.mounts.is_empty():
+		update_view("The source design is no longer available.")
+		return
+	var before:=draft.duplicate(true)
+	draft=design
+	record(before)
+	update_view("Copied Pilot %02d into the draft. Undo or save this design."%[pilot+1])
 
 func show_shelf(key: String):
 	finish_pointer(false)
