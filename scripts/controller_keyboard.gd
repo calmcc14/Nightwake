@@ -16,6 +16,7 @@ var keys: Array[Button] = []
 var actions: Array[Button] = []
 var shifted := false
 var previous_focus: Control
+var last_key_focus: Button
 
 func _init(flight, input: LineEdit, device: int):
 	game = flight
@@ -66,12 +67,20 @@ func _ready():
 	hint.position = Vector2(156, 494)
 	hint.add_theme_font_size_override("font_size", 16)
 	add_child(hint)
+	# Keep normal keyboard Tab navigation inside the editor.
+	var focus_ring: Array[Control] = [field]
+	focus_ring.append_array(keys)
+	focus_ring.append_array(actions)
+	for i in focus_ring.size():
+		focus_ring[i].focus_next = focus_ring[(i + 1) % focus_ring.size()].get_path()
+		focus_ring[i].focus_previous = focus_ring[posmod(i - 1, focus_ring.size())].get_path()
 	keys[0].grab_focus()
 
 func add_key(label: String, point: Vector2, width: float, callback: Callable) -> Button:
 	var key: Button = game.make_menu_button(label, point, width, false)
 	key.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	key.pressed.connect(callback)
+	key.focus_entered.connect(func(): last_key_focus = key)
 	add_child(key)
 	return key
 
@@ -109,6 +118,9 @@ func finish(accepted: bool):
 
 func move(direction: Vector2):
 	var focus := get_viewport().gui_get_focus_owner() as Button
+	if focus not in keys and focus not in actions:
+		restore_key_focus()
+		focus = get_viewport().gui_get_focus_owner() as Button
 	var index := keys.find(focus)
 	var action := actions.find(focus)
 	if index >= 0:
@@ -124,15 +136,17 @@ func move(direction: Vector2):
 			keys[row * COLUMNS + 2 * action].grab_focus()
 		else:
 			actions[posmod(action + int(direction.x), actions.size())].grab_focus()
-	else:
-		keys[0].grab_focus()
+
+func restore_key_focus():
+	if is_instance_valid(last_key_focus): last_key_focus.grab_focus()
+	else: keys[0].grab_focus()
 
 func press(control: int):
 	match control:
 		JOY_BUTTON_A, JOY_BUTTON_LEFT_STICK:
 			var focus := get_viewport().gui_get_focus_owner() as Button
 			if focus in keys or focus in actions: focus.pressed.emit()
-			else: keys[0].grab_focus()
+			else: restore_key_focus()
 		JOY_BUTTON_B: finish(false)
 		JOY_BUTTON_START: finish(true)
 		JOY_BUTTON_X: toggle_shift()
