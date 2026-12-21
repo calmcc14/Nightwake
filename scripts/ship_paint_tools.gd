@@ -1,6 +1,6 @@
 extends RefCounted
 ## Pixel masks stay bounded and independent of the flight simulation.
-const SHAPES := ["Line","Rectangle"]
+const SHAPES := ["Line","Rectangle","Ellipse"]
 const FREEHAND := ["Pencil","Round brush","Chisel pen","Eraser"]
 
 static func line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
@@ -13,6 +13,7 @@ static func line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 
 static func shape(tool: String, a:Vector2i, b:Vector2i) -> Array[Vector2i]:
 	if tool=="Line": return line(a,b)
+	if tool=="Ellipse": return ellipse(a,b)
 	var pixels: Array[Vector2i]=[]
 	var r:=Rect2i(a,b-a).abs()
 	for x in range(r.position.x,r.end.x+1):
@@ -21,6 +22,25 @@ static func shape(tool: String, a:Vector2i, b:Vector2i) -> Array[Vector2i]:
 	for y in range(r.position.y+1,r.end.y):
 		pixels.append(Vector2i(r.position.x,y))
 		if r.position.x!=r.end.x:pixels.append(Vector2i(r.end.x,y))
+	return pixels
+
+# Sample both axes to retain shallow and steep sides without duplicate pixels.
+static func ellipse(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var r:=Rect2i(a,b-a).abs()
+	if r.size.x==0 or r.size.y==0: return line(r.position,r.end)
+	var points: Dictionary={}
+	for y in range(r.size.y+1):
+		var t:=2.0*y/r.size.y-1.0
+		var inset:=roundi(r.size.x*.5*(1.0-sqrt(maxf(0.0,1.0-t*t))))
+		points[r.position+Vector2i(inset,y)]=true
+		points[r.position+Vector2i(r.size.x-inset,y)]=true
+	for x in range(r.size.x+1):
+		var t:=2.0*x/r.size.x-1.0
+		var inset:=roundi(r.size.y*.5*(1.0-sqrt(maxf(0.0,1.0-t*t))))
+		points[r.position+Vector2i(x,inset)]=true
+		points[r.position+Vector2i(x,r.size.y-inset)]=true
+	var pixels: Array[Vector2i]=[]
+	pixels.assign(points.keys())
 	return pixels
 
 static func nib(tool: String, radius: int) -> Array[Vector2i]:

@@ -4,7 +4,7 @@ const Livery := preload("res://scripts/ship_livery.gd")
 const Canvas := preload("res://scripts/ship_workshop_canvas.gd")
 const Stamps := preload("res://scripts/ship_stamps.gd")
 const Paint := preload("res://scripts/ship_paint_tools.gd")
-const PAINT_TOOLS := ["Pencil","Round brush","Chisel pen","Eraser","Fill","Eyedropper","Line","Rectangle"]
+const PAINT_TOOLS := ["Pencil","Round brush","Chisel pen","Eraser","Fill","Eyedropper","Line","Rectangle","Ellipse"]
 const COLORS := ["#eff2fe","#182235","#82f1e6","#5b86ff","#8d69ee","#f786b7","#ff685b","#ffce7a","#c1ee80","#39916a"]
 var g
 var seat := 0
@@ -203,7 +203,10 @@ func draw():
 	paint_buttons.clear()
 	for i in PAINT_TOOLS.size():
 		var label: String=PAINT_TOOLS[i]
-		var control: Button=g.button(label,Vector2(464+(i%2)*121,224+floori(i*.5)*34),118,pick_tool.bind(label))
+		var shape_row:=i>=6
+		var pos:=Vector2(464+(i-6)*81,326) if shape_row else Vector2(464+(i%2)*121,224+floori(i*.5)*34)
+		var control: Button=g.button(label,pos,77 if shape_row else 118,pick_tool.bind(label))
+		if label=="Ellipse": control.tooltip_text="Drag between opposite corners to outline an ellipse."
 		control.add_theme_font_size_override("font_size",14)
 		control.size.y=31
 		paint_buttons[label]=control
