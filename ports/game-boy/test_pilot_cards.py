@@ -7,7 +7,7 @@ def run(tap,get,put,frame,word,row,read_sram,write_sram,reboot,pic):
  for i,n in enumerate(old):write_sram(i,n)
  assert [read_sram(i) for i in range(10)]==old
  reboot();assert get('unlocked')==4 and word('record')==424 and word('clean_medals')==17
- assert 'HULL 4  SCRAP CANNON' in row(11)
+ assert 'HULL 4  SECOND: NONE' in row(11)
  tap('up');assert get('state')==14 and 'EMPTY' in row(4) and 'HULL' not in row(5) and 'HULL 4' in row(9)
  tap('a');assert get('state')==14 and 'EMPTY' in row(11)
  tap('select');assert 'SAVED TO CARTRIDGE' in row(11) and 'RAIL / CAMPAIGN' in row(4)
@@ -48,6 +48,12 @@ def run(tap,get,put,frame,word,row,read_sram,write_sram,reboot,pic):
  assert 'LOW S000' in row(0)
  put('hull',2);frame(3)
  assert 'SCR  000' in row(0) and 'LOW' not in row(0)
+ assert not get('weapon')
+ tap('start');assert 'D-PAD: MOVE' in row(14) and 'NO SECONDARY' in row(15)
+ # Force dock-selected weapon IDs to isolate pause rendering, not equip logic.
+ for weapon,name,hint in [(1,'ARC COIL','FIRES AUTOMATICALLY'),(9,'SCRAP CANNON','SELECT: 1 SCRAP')]:
+  tap('start');put('weapon',weapon);tap('start')
+  assert name in row(15) and hint in row(16)
  print('PASS: two native Pilot Cards, distinct setup and circuit recall without launching, safe overwrite/cancel, real battery power cycle, older-copy recovery after damaged newest record, invalid value rejection, legacy progress and fixed Link/Trial entry untouched.')
 if '--gba' in sys.argv:
  sys.argv.remove('--gba');import advance_test_api as a

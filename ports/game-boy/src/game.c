@@ -180,7 +180,7 @@ static void draw(void){
    str("2  ");str(bosses[circuit_boss(1)]);row(9);
   }else if(route==2)text(8,0,"LINK VS / SOLO TRIAL");else text(8,2,"10 STAGE CAMPAIGN");
   pos=2;str("PILOT: ");str(route==2?ships[0]:ships[ship]);row(10);
-  if(route!=2){str("HULL ");num(hp_ship[ship],1);str("  SCRAP CANNON");row(11);}
+  if(route!=2){str("HULL ");num(hp_ship[ship],1);str("  SECOND: NONE");row(11);}
   text(12,2,route==2?"START: LINK MENU":"START: LAUNCH");
   text(13,2,route==2?"A: CHANGE MODE":"A: MODE   B: SHIP");
   if(route!=2)text(14,2,route?"SELECT: CIRCUIT":"SELECT: CONTINUE");
@@ -286,7 +286,9 @@ static void draw(void){
   if(score_trial){text(6,3,"SOLO SCORE TRIAL");pos=3;str("TIME ");num(seconds,2);row(7);}
   if(route==1){pos=1;line[pos++]=25+circuit;str(" ");str(circuit_label[circuit]);str(" CIRCUIT");row(6);pos=1;str(bosses[sec()]);row(7);}
   if(!route)text(6,1,clean_flight?"ACE BOUNTY: ACTIVE":"ACE BOUNTY: MISSED");if(parcel&&!route)text(7,1,"PARCEL ABOARD");text(8,2,"START: RESUME");text(10,2,score_trial?"A: RESTART TRIAL":"A: FIRE  B: DASH");
-  text(12,2,score_trial?"B: LEAVE TRIAL":"B: ABORT TO TITLE");text(15,1,"SELECT: SCRAP CANNON");
+  text(12,2,score_trial?"B: LEAVE TRIAL":"B: ABORT TO TITLE");text(14,1,"D-PAD: MOVE");
+  text(15,1,weapon?modules[weapon+16]:"NO SECONDARY");
+  if(weapon)text(16,1,weapon==9?"SELECT: 1 SCRAP":"FIRES AUTOMATICALLY");
   }
  }else if(state==CODE){
   text(4,3,"FLIGHT CHECKPOINT");pos=6;str(codes[code_choice]);row(7);
