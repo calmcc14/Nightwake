@@ -110,7 +110,7 @@ func tick(dt: float):
 		var focused = DisplayServer.window_is_focused() or DisplayServer.get_name() == "headless"
 		var movement = game.local_direction(0) if focused else Vector2.ZERO
 		var aim = game.local_aim(0) if focused else Vector2.ZERO
-		session.send_input(revision, movement, aim, game.auto_aim, _dash_pending and focused)
+		session.send_input(revision, movement, aim, game.auto_aim and focused, _dash_pending and focused)
 		_dash_pending = false
 	else:
 		session.send_frame(revision, _capture_frame())
@@ -137,7 +137,7 @@ func _receive_seat_counts(at_revision:int,row:PackedInt32Array):
 	game.pilots[slot].collection_stats=stats
 
 func remote_input_fresh(pilot := 1) -> bool:
-	return Time.get_ticks_msec() - session.controls(pilot).get("at", -1000) < 350
+	return session.has_fresh_controls(pilot)
 
 func capture_result(won: bool):
 	_won = won

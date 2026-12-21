@@ -387,6 +387,18 @@ func _run_checks():
 	check(await wait_for(func(): return host.online.partner_ready and not host.online_checkpoint().is_empty()), "The returning wingmate can resume the saved flight")
 	host.restore_flight(host.online_checkpoint())
 	check(await wait_for(func(): return guest.state == "flight" and guest.score == 4321), "Resume restores the run after a network disconnect")
+	# Stop this guest's input stream without ending the real ENet session.
+	guest.set_physics_process(false)
+	var wing_id: int = guest.online.multiplayer.get_unique_id()
+	var stream: Dictionary = host.online.guests[wing_id].controls
+	guest.online.send_input(guest.flight_network.revision, Vector2.RIGHT, Vector2.UP, true, false)
+	check(await wait_for(func(): return stream.get("auto_aim",false)), "A real guest input packet arms flight auto-aim")
+	check(host.online.has_fresh_controls(1) and host.online.controls(1).get("move")==Vector2.RIGHT, "Recently received Wi-Fi movement remains active")
+	stream.at = Time.get_ticks_msec() - host.online.INPUT_TIMEOUT_MS
+	check(not host.online.has_fresh_controls(1) and not host.online.controls(1).has("auto_aim") and not host.online.controls(1).has("move"), "Stale Wi-Fi controls release movement and auto-fire together")
+	guest.online.send_input(guest.flight_network.revision, Vector2.LEFT, Vector2.ZERO, true, false)
+	check(await wait_for(func(): return host.online.controls(1).get("move")==Vector2.LEFT and host.online.has_fresh_controls(1)), "Fresh Wi-Fi input restores control without a rejoin")
+	guest.set_physics_process(true)
 	host.finish(false)
 	host.online.close()
 	check(await wait_for(func(): return guest.online.mode==guest.online.OFFLINE), "Unplanned host disconnection returns to the connection screen")

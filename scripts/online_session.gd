@@ -19,6 +19,7 @@ const PORT = 30741
 const MAX_PILOTS = 4
 # Team bests and owner-only action counts for live achievement estimates.
 const PROTOCOL = "NW21"
+const INPUT_TIMEOUT_MS := 350
 const ACTION_COUNTS := ["crystals","dashes","hits","purchases","revives"]
 const Collection := preload("res://scripts/flight_collection.gd")
 const MAX_INVITE_LENGTH = 380
@@ -693,7 +694,21 @@ func pilot_slot(id: int) -> int:
 func controls(slot: int) -> Dictionary:
 	if slot <= 0 or slot >= flight_peers.size():
 		return {}
-	return guests.get(flight_peers[slot], {}).get("controls", {})
+	var sample: Dictionary = guests.get(flight_peers[slot], {}).get("controls", {})
+	if _sample_is_fresh(sample):
+		return sample
+	# Expire continuous input, including auto-aim, without discarding pending actions.
+	sample.erase("at")
+	sample.erase("move")
+	sample.erase("aim")
+	sample.erase("auto_aim")
+	return sample
+
+func has_fresh_controls(slot: int) -> bool:
+	return _sample_is_fresh(controls(slot))
+
+func _sample_is_fresh(sample: Dictionary) -> bool:
+	return sample.has("at") and Time.get_ticks_msec() - int(sample.at) < INPUT_TIMEOUT_MS
 
 func reset_controls():
 	for pilot in guests.values():
