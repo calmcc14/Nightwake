@@ -1867,8 +1867,7 @@ func show_pause():
 	var status := "Flight paused. Your squad and the swarm are holding position."
 	if run_mode==ChallengeCards.MODE:
 		var card: Dictionary=ChallengeCards.CARDS[run_challenge]
-		status=localized("%s  /  %d of %d points%s")%[localized(card.title),score,card.score,
-			localized(" + Warden clear") if card.clear else ""]
+		status=localized(card.title)+"  /  "+challenge_goal_status(false)
 	panel("Holding orbit",status)
 	action("Resume flight",pause_run)
 	action("Cargo manifest",manifest)
@@ -5080,6 +5079,14 @@ func finish(won,pilot_index=0):
 	flight_network.capture_result(won)
 	flight_network.sync_phase()
 
+func challenge_goal_status(warden_cleared: bool) -> String:
+	var card: Dictionary=ChallengeCards.CARDS[run_challenge]
+	var remaining := maxi(0,int(card.score)-maxi(0,score))
+	var status := localized("Score goal reached") if remaining==0 else (localized("1 point remaining") if remaining==1 else localized("%d points remaining")%remaining)
+	if card.clear:
+		status+="  /  "+localized("Warden cleared" if warden_cleared else "Warden still required")
+	return status
+
 func show_results():
 	state="results"
 	var won: bool = result_view.get("won",false)
@@ -5119,10 +5126,8 @@ func show_results():
 		caption(metrics[i][0],position,13,MUTED)
 		caption(metrics[i][1],position+Vector2(0,20),30)
 	if run_mode==ChallengeCards.MODE:
-		var card: Dictionary=ChallengeCards.CARDS[run_challenge]
 		var met := ChallengeCards.complete(run_challenge,score,won)
-		var progress := localized("%d / %d points")%[score,card.score]
-		if card.clear: progress+=localized(" / Warden cleared") if won else localized(" / Warden not cleared")
+		var progress := challenge_goal_status(won)
 		caption(localized("CARD COMPLETE") if met else localized("CARD NOT COMPLETE"),Vector2(538,425),17,ICE if met else GOLD,false)
 		caption(progress,Vector2(538,456),15,MUTED,false)
 	if unlocked_danger>result_view.get("unlocked_before",unlocked_danger): caption(localized("DANGER %d UNLOCKED")%unlocked_danger,Vector2(56,432),17,GOLD)

@@ -79,8 +79,17 @@ func run():
 		g.restore_flight(checkpoint)
 		expect(g.run_challenge==key and g.run_mode==Cards.MODE,"Restoring from the on-disk checkpoint retains challenge identity")
 		expect(not Cards.complete(key,card.score-1,true),"Below-threshold result is never a completion")
+		g.score=card.score-1
+		g.show_pause()
+		var pause_text := "1 point remaining  /  Warden still required" if card.clear else "1 point remaining"
+		expect(labels().any(func(label): return label.ends_with(pause_text)),"Pause shows the remaining goal before the score threshold")
 		g.score=card.score
+		g.show_pause()
+		var threshold_text := "Score goal reached  /  Warden still required" if card.clear else "Score goal reached"
+		expect(labels().any(func(label): return label.ends_with(threshold_text)),"Pause distinguishes the met score goal from the Warden condition")
+		g.resume()
 		g.finish(false)
+		expect(threshold_text in labels(),"Results retain the independent score and Warden progress")
 		expect(("CARD NOT COMPLETE" if card.clear else "CARD COMPLETE") in labels(),"Results evaluate score and Warden condition separately")
 		expect(Cards.best_score(g.settings_path,key)==card.score and "NEW CARD BEST" in labels(),"Finished card persists and displays its own record")
 		expect(not Cards.try_record(g.settings_path,key,card.score-1) and not Cards.try_record(g.settings_path,key,card.score),"Lower and tied scores cannot replace a record")
@@ -98,6 +107,7 @@ func run():
 				if e.kind=="warden": e.hp=0.0
 			g.advance(.016)
 			expect(g.state=="results" and "CARD COMPLETE" in labels(),"The real Warden clear plus score reaches the selected card objective")
+			expect("Score goal reached  /  Warden cleared" in labels(),"Results confirm both goals after a real Warden clear")
 		g.hangar()
 		g.challenge_screen()
 		expect(("Card best: %d"%(card.score+1)) in labels(),"Library surfaces the record next to the corresponding card")
