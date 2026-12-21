@@ -978,19 +978,30 @@ func difficulty_screen(count):
 	caption(briefing,Vector2(56,120),18,MUTED)
 	menu_card(Rect2(56,168,470,384),stage_tint)
 	menu_card(Rect2(546,168,550,384),GOLD)
-	for i in DANGERS.size():
-		var danger_name := localized("Danger %d  /  %s")%[i,localized(DANGERS[i][0])] if i<6 else localized("Nightmare")
-		var control: Button = button(danger_name,Vector2(562,185+i*37),518,select_danger.bind(i),i==danger)
-		var unlock_hint=localized("\nUnlocked from the start.")
-		if i==6: unlock_hint=localized("\nWin 10 unique Danger 5 hull/map combinations.")
-		elif i>0: unlock_hint=localized("\nWin Danger %d to unlock.")%(i-1)
-		control.tooltip_text=localized(DANGERS[i][1])+unlock_hint
-		control.disabled=not danger_unlocked(i) or fixed_danger
-		if not danger_unlocked(i): control.text+=localized("  /  LOCKED")
-		control.size.y=32
-	var danger_control: Button = buttons[danger]
-	wrapped_caption("Matched to this flight format." if fixed_danger else DANGERS[danger][1],
-		Vector2(563,448),515,15,GOLD)
+	var danger_control: Button
+	if selected_mode==ChallengeCards.MODE:
+		var rental: Array=ChallengeCards.config(selected_challenge).loadouts[0]
+		var rental_labels := ["Hull", "Path", "Secondary"]
+		caption("Fixed rental loadout",Vector2(562,188),24,GOLD)
+		for slot in rental.size():
+			var y := 235+slot*66
+			caption(rental_labels[slot],Vector2(562,y),14,MUTED)
+			caption(rental[slot],Vector2(562,y+21),21,WHITE)
+		caption("Solo / Danger 0 / Eight waves",Vector2(562,448),16,GOLD)
+	else:
+		for i in DANGERS.size():
+			var danger_name := localized("Danger %d  /  %s")%[i,localized(DANGERS[i][0])] if i<6 else localized("Nightmare")
+			var control: Button = button(danger_name,Vector2(562,185+i*37),518,select_danger.bind(i),i==danger)
+			var unlock_hint=localized("\nUnlocked from the start.")
+			if i==6: unlock_hint=localized("\nWin 10 unique Danger 5 hull/map combinations.")
+			elif i>0: unlock_hint=localized("\nWin Danger %d to unlock.")%(i-1)
+			control.tooltip_text=localized(DANGERS[i][1])+unlock_hint
+			control.disabled=not danger_unlocked(i) or fixed_danger
+			if not danger_unlocked(i): control.text+=localized("  /  LOCKED")
+			control.size.y=32
+		danger_control = buttons[danger]
+		wrapped_caption("Matched to this flight format." if fixed_danger else DANGERS[danger][1],
+			Vector2(563,448),515,15,GOLD)
 	var preview_texture := map_backdrop(map_name)
 	if selected_mode=="Boss Circuit":
 		caption("CHOOSE A CIRCUIT",Vector2(73,180),17,stage_tint)
@@ -1044,7 +1055,7 @@ func difficulty_screen(count):
 		remix.set_meta("setup_remix",true)
 	var format: Button = button(selected_mode,Vector2(830 if warden_choice else 562,499),250,mode_screen.bind(count,true))
 	format.tooltip_text=localized("Choose the flight format.")
-	button("Back to lobby" if online.mode==online.HOST else "Back to crew",
+	button("Back to cards" if selected_mode==ChallengeCards.MODE else ("Back to lobby" if online.mode==online.HOST else "Back to crew"),
 		Vector2(56,572),240,back_from_difficulty)
 	var launch_button: Button = button("Launch Nightmare" if danger==6 else localized("Launch Danger %d")%danger,
 		Vector2(546,572),504 if polish_nightmare else 550,request_launch.bind(count),true)
