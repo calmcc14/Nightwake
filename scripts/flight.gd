@@ -4483,6 +4483,18 @@ func draw_dock():
 				tooltip=description+"\nEquips for this flight." if is_pet else item_description(key,i)
 				offer.size.y=32
 				var notes: Array[String] = []
+				if is_pet:
+					var equipped: String=q.get("pet","")
+					if Collection.PETS.has(equipped):
+						var comparison := localized("Replaces %s")%localized(equipped)
+						notes.append(comparison)
+						tooltip+="\n"+comparison+": "+localized(Collection.PETS[equipped][1])
+				else:
+					var owned: int=q.cargo.get(key,0)
+					if owned>0:
+						var comparison := localized("%d owned / stacks to 2")%owned
+						notes.append(comparison)
+						tooltip+="\n"+comparison
 				var link: Dictionary=Collection.wing_link_progress(q,GOODS,key)
 				if is_pet or (not link.pet.is_empty() and Collection.category(key,GOODS)==link.category):
 					var badge: String="Wing Link: ACTIVE" if link.active else "Wing Link: %d/2"%mini(2,link.preview_count)
