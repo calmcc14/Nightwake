@@ -10,6 +10,7 @@ var elapsed := 0.0
 var hits := 0
 var next_gate := 0
 var result: Dictionary = {}
+var session_last: Dictionary = {}
 var baseline: Array = []
 var base_map := ""
 var base_danger := 0
@@ -165,13 +166,15 @@ func score_value() -> int:
 	if key=="sweep": return hits*100
 	return next_gate*100+(maxi(0,int(round((LIMIT-elapsed)*10))) if next_gate==GATES.size() else 0)
 
+func record_key(mode: String) -> String: return "%s_%dp"%[mode,g.squad]
+
 func best(mode: String) -> int:
 	if not COURSES.has(mode): return 0
-	var raw=g.settings.get_value("flight_trials","%s_%dp"%[mode,g.squad],0)
+	var raw=g.settings.get_value("flight_trials",record_key(mode),0)
 	return maxi(0,raw) if raw is int else 0
 
 func save_record(points: int) -> bool:
-	var name := "%s_%dp"%[key,g.squad]
+	var name := record_key(key)
 	var cfg: ConfigFile=g.settings
 	var existed:=cfg.has_section_key("flight_trials",name)
 	var previous=cfg.get_value("flight_trials",name,0)
@@ -195,6 +198,7 @@ func finish():
 	var old:=best(key)
 	result={"completed":key=="sweep" or next_gate==GATES.size(),"count":hits if key=="sweep" else next_gate,
 		"time":elapsed,"points":points,"previous":old,"record":false,"save_failed":false,"contacts":contacts,"penalties":penalties}
+	session_last[record_key(key)]=points
 	if points>old:
 		result.record=save_record(points)
 		result.save_failed=not result.record
@@ -205,8 +209,12 @@ func menu():
 	g.state="trial_menu"
 	g.panel("Flight Trials","30 seconds with your current loadout. Solo and crew records stay separate.")
 	for mode in COURSES:
-		g.action("%s   /   Best: %d"%[COURSES[mode],best(mode)],start.bind(mode))
-	g.caption("Sweep: break moving targets. Slalom: fly the numbered gates in order.",Vector2(250,526),16,g.MUTED)
+		var saved:=best(mode)
+		var last:Variant=session_last.get(record_key(mode))
+		var best_label:=str(saved) if saved>0 else "-"
+		var last_label:=str(last) if last!=null else "-"
+		g.action("%s   /   Best: %s   /   Last: %s"%[COURSES[mode],best_label,last_label],start.bind(mode))
+	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,526),16,g.MUTED)
 	g.action("Free practice",leave)
 	g.action("Back to pause",g.show_pause)
 	g.cancel_confirmation=g.show_pause
@@ -217,9 +225,15 @@ func show_result():
 	if key=="sweep": detail="%d targets cleared   /   %d damaging hits in %.1f s"%[hits,contacts,elapsed]
 	else: detail="%d of %d gates   /   %.1f s including %.0f s in boundary penalties"%[next_gate,GATES.size(),elapsed,penalties]
 	g.panel(COURSES[key],detail)
-	var summary: String=("%d points   /   NEW PERSONAL BEST" if result.record else "%d points   /   Best: "+str(best(key)))%result.points
-	if result.save_failed: summary+="   /   Record not saved"
+	var saved:=best(key)
+	var summary:="This run: %d points   /   Saved best: %s"%[result.points,str(saved) if saved>0 else "-"]
 	g.caption(summary,Vector2(250,244),19,g.GOLD)
+	var comparison:=""
+	if result.record: comparison="NEW PERSONAL BEST"
+	elif result.save_failed: comparison="New high score, but the record was not saved."
+	elif saved>0:
+		comparison="Matched your personal best." if result.points==saved else "%d points short of your best."%(saved-result.points)
+	if not comparison.is_empty():g.caption(comparison,Vector2(250,271),14,g.MUTED)
 	g.panel_y=300
 	g.action("Retry "+COURSES[key],start.bind(key))
 	g.action("Choose a trial",menu)

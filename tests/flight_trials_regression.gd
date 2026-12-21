@@ -17,6 +17,9 @@ func press_button(label:String) -> bool:
 			b.pressed.emit();return true
 	return false
 
+func has_text(fragment:String)->bool:
+	return g.ui.get_children().any(func(n):return (n is Label or n is Button) and n.text.contains(fragment))
+
 func run():
 	var deck=Deck.instantiate()
 	g=deck.get_node("GameViewport/FlightGame")
@@ -56,10 +59,13 @@ func run():
 	g.resume();g.trials.elapsed=29.99;g.advance(.12)
 	ck(g.trials.result.points==100 and g.trials.elapsed==30 and g.state=="trial_result","Timed finish caps the clock and awards exact points")
 	ck(g.trials.best("sweep")==100 and g.trials.best("slalom")==0,"Personal best belongs to this course")
+	ck(has_text("This run: 100 points   /   Saved best: 100") and has_text("NEW PERSONAL BEST"),"Successful record shows the current and saved scores separately")
 	ck(press_button("Retry Target Sweep") and g.trials.elapsed==0 and g.trials.hits==0 and g.trials.serial==3 and g.trials.result.is_empty(),"Single button retries the same fixed course from zero")
 	g.trials.elapsed=29.99;g.advance(.03)
 	ck(not g.trials.result.record and g.trials.best("sweep")==100,"Worse retry never overwrites a record")
+	ck(has_text("This run: 0 points   /   Saved best: 100") and has_text("100 points short"),"Worse results explain the gap without replacing the record")
 	g.menu_back()
+	ck(has_text("Target Sweep   /   Best: 100   /   Last: 0") and has_text("Gate Slalom   /   Best: -   /   Last: -"),"Menu distinguishes a real zero from an unplayed course")
 	ck(g.state=="trial_menu" and press_button("Gate Slalom"),"Results back / course navigation works")
 	g.pilots[0].p=g.contract.objects[2].p;g.trials.after()
 	ck(g.trials.next_gate==0,"Out-of-order gates do not score")
@@ -75,6 +81,7 @@ func run():
 	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals and g.best==0,"No campaign progress, unlock, or best inflation")
 	g.selected_mode="Test Range";g.launch(2);g.trials.start("slalom")
 	ck(g.trials.best("slalom")==0 and g.pilots.size()==2,"Crew PB is separate from solo")
+	ck(not g.trials.session_last.has(g.trials.record_key("slalom")) and g.trials.session_last.get("slalom_1p")==1250,"Session last also stays separate by crew count")
 	g.pilots[1].p=g.contract.objects[0].p;g.advance(.01)
 	ck(g.trials.next_gate==1,"Second local seat may fly a gate for the crew")
 	# Real boost across a gate with both tick endpoints outside its radius.
