@@ -65,6 +65,18 @@ func run() -> void:
 	for i in 12:race.integrate(1.0/60,zeros,zeros,no_dash)
 	assert(race.pilots[0].score==10 and race.pilots[1].score==0)
 	assert(race.pilots[1].tier==1 and race.pilots[0].tier==0)
+	assert(Race.score_gap_label(10,0)=="LEAD +10")
+	assert(Race.score_gap_label(0,10)=="BEHIND -10")
+	assert(Race.score_gap_label(10,10)=="TIED")
+	# At normal capacity only the trailing side admits a sixth enemy.
+	for i in 2:
+		race.pilots[i].enemies.clear()
+		race.pilots[i].shots.clear()
+		race.pilots[i].gun=1.0
+		race.pilots[i].spawn=0.0
+		for j in 5: race.pilots[i].enemies.append({"p":Vector2(12,12),"kind":0,"hp":2})
+	race.integrate(.01,zeros,zeros,no_dash)
+	assert(race.pilots[0].enemies.size()==5 and race.pilots[1].enemies.size()==6)
 	for n in [0,1,39,40,79,80,119,120,800]:
 		assert(Race.tier_for(n)==[0,1,1,2,2,3,3,4,4][[0,1,39,40,79,80,119,120,800].find(n)])
 	var before: Vector2=race.pilots[1].p

@@ -108,6 +108,11 @@ func reset_match() -> void:
 	menu_focus=1
 	queue_redraw()
 
+static func score_gap_label(own: int, other: int) -> String:
+	var gap := own - other
+	if gap==0: return "TIED"
+	return "LEAD +%d"%gap if gap>0 else "BEHIND %d"%gap
+
 static func tier_for(deficit: int) -> int:
 	if deficit<=0: return 0
 	if deficit>=120: return 4
@@ -576,7 +581,7 @@ func draw_arena(slot: int) -> void:
 	text("%04d"%p.score,q+Vector2(124,-14),WHITE,31)
 	for h in 4:
 		draw_circle(q+Vector2(304+20*h,-23),5.0,tint if h<p.hull else Color("#384560"))
-	text("SURGE  %d"%p.tier,q+Vector2(407,-17),tint if p.tier else NOTE,17)
+	text("ENEMY SURGE %d/4"%p.tier,q+Vector2(387,-17),tint if p.tier else NOTE,14)
 	for beam in p.shots:
 		draw_line(q+beam.p-beam.v.normalized()*10,q+beam.p,tint,2.8,true)
 	for enemy in p.enemies:
@@ -600,6 +605,7 @@ func draw_arena(slot: int) -> void:
 		target=target.clamp(q+Vector2.ONE*10,q+ARENA-Vector2.ONE*10)
 		draw_arc(target,8,0,TAU,16,tint,2,true)
 		draw_line(target-Vector2(12,0),target+Vector2(12,0),tint,1.0)
+	text(score_gap_label(p.score,pilots[1-slot].score),q+Vector2(245,452),WHITE,16)
 	var ai_seat:=slot==1 and opponent>0
 	text("CPU CONTROLS SHIP" if ai_seat else "WASD + SPACE" if slot==0 else "ARROWS + ENTER",q+Vector2(0,431),NOTE,15)
 	text("%d intercepts   /   %d dashes"%[p.intercepts,p.dashes],q+Vector2(0,452),NOTE,14)
