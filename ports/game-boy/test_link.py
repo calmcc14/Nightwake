@@ -85,6 +85,9 @@ def lobby(host=0):
     assert state()==(8,8),state()
     assert all(read(i,'peer_ready') for i in range(2)),[(read(i,'link_seq'),read(i,'peer_ready')) for i in range(2)]
     assert 'RIVAL CONNECTED' in row(host,8)
+    assert 'START: BEGIN MATCH' in row(host,11)
+    assert 'HOST STARTS MATCH' in row(join,11)
+    tap(join,START);assert state()==(8,8),state()
     tap(host,START)
     for _ in range(100):
         if state()==(1,1):break

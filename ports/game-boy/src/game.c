@@ -219,7 +219,7 @@ static void draw(void){
   }else if(state==LINK_WAIT){
    text(5,2,link_role==LINK_HOST?"HOST PILOT":"GUEST PILOT");
    text(8,0,peer_ready?"RIVAL CONNECTED":"WAITING FOR RIVAL");
-   text(11,0,peer_ready&&link_role==LINK_HOST?"START: BEGIN MATCH":"ONE HOST + ONE JOIN");
+   text(11,0,peer_ready?(link_role==LINK_HOST?"START: BEGIN MATCH":"HOST STARTS MATCH"):"ONE HOST + ONE JOIN");
    text(14,0,"B: BACK");
   }else if(state==LINK_READY){
    text(7,5,"GET READY");
