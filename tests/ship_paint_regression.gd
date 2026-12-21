@@ -42,6 +42,13 @@ func run():
 	workshop.pressed.emit()
 	await process_frame
 	var w=g.workshop
+	expect(w.color_readout.text=="Paint: Mint  /  #82F1E6","The initial color has a persistent name and hex value")
+	w.choose_color(Color("#182235"))
+	w.pick_tool("Pencil")
+	expect(w.color_readout.text=="Paint: Midnight  /  #182235","Dark paint remains identifiable after the status message changes")
+	w.color_picker.color_changed.emit(Color("#73519f"))
+	expect(w.color_readout.text=="Paint: Custom  /  #73519F","A custom color updates the readout without requiring color vision")
+	w.choose_color(Color("#82f1e6"))
 	var a:=Vector2i(12,16)
 	var b:=Vector2i(21,16)
 	push_mouse(point(a),true)

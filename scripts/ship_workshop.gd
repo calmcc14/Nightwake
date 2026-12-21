@@ -9,6 +9,8 @@ const COLORS := ["#eff2fe","#182235","#82f1e6","#5b86ff","#8d69ee","#f786b7","#f
 var g
 var seat := 0
 var model := "Scout"
+const COLOR_NAMES := ["Snow","Midnight","Mint","Blue","Violet","Pink","Coral","Gold","Lime","Jade"]
+
 var draft: Dictionary
 var saved: Dictionary
 var undo_stack: Array[Dictionary]=[]
@@ -41,6 +43,7 @@ var scale_btn: Button
 var canvas: Node2D
 var board: Control
 var status: Label
+var color_readout: Label
 var gear_list: ItemList
 var available_gear: Array = []
 var undo_btn: Button
@@ -129,6 +132,7 @@ func draw():
 	g.clear_ui()
 	g.caption("SHIP WORKSHOP",Vector2(47,38),38,g.WHITE,false)
 	g.caption("PAINT BAY   /   Pixels and hardpoints only. Flight stats stay the same.",Vector2(49,86),16,g.MUTED,false)
+	color_readout=g.caption("",Vector2(734,86),16,g.WHITE,false)
 	var wrap := Control.new()
 	board=wrap
 	wrap.position=Vector2(49,137);wrap.size=Vector2(384,384);wrap.clip_contents=true
@@ -197,7 +201,7 @@ func draw():
 	for i in COLORS.size():
 		var color := Color(COLORS[i])
 		var b: Button=g.button(" ",Vector2(464+(i%5)*48,402+floori(i*.2)*35),44,choose_color.bind(color))
-		b.size.y=31;b.tooltip_text="Paint "+COLORS[i]
+		b.size.y=31;b.tooltip_text="%s  /  %s"%[COLOR_NAMES[i],COLORS[i].to_upper()]
 		b.add_theme_stylebox_override("normal",g.box(color,color.darkened(.26)))
 		b.add_theme_stylebox_override("hover",g.box(color,Color.WHITE))
 		b.add_theme_stylebox_override("pressed",g.box(color.darkened(.15),Color.WHITE))
@@ -295,6 +299,10 @@ func update_view(message := ""):
 	if canvas!=null: canvas.queue_redraw()
 	if not is_instance_valid(status): return
 	if not message.is_empty(): status.text=message
+	var hex := "#"+brush.to_html(false)
+	var preset := COLORS.find(hex)
+	var color_name: String=COLOR_NAMES[preset] if preset>=0 else "Custom"
+	color_readout.text="Paint: %s  /  %s"%[color_name,hex.to_upper()]
 	for name in paint_buttons:
 		var b: Button=paint_buttons[name]
 		b.add_theme_color_override("font_color",g.GOLD if name==tool else g.WHITE)
