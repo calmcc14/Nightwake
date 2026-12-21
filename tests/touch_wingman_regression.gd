@@ -115,8 +115,21 @@ func run():
 	g.pilots[1].p=before+Vector2(10,0);g.sync_coop_cameras(true)
 	check(not g.coop_split_active and g.touch_sticks[0].finger==1,"Rejoin does not release held input")
 	g.pilot_pads[0]=31
-	pad(31,JOY_BUTTON_A)
-	check(g.pilots[0].boost>0 and g.touch_direction(1)==Vector2.LEFT,"A controller and a touchscreen can act independently")
+	for split in [false,true,false]:
+		g.pilots[1].p=before+Vector2(1000 if split else 10,0)
+		g.sync_coop_cameras(true)
+		check(g.coop_split_active==split,"Mixed input follows the expected camera topology")
+		g.pilots[0].cool=0.0
+		g.pilots[0].boost=0.0
+		g.pilots[1].cool=0.0
+		g.pilots[1].boost=0.0
+		pad(31,JOY_BUTTON_A)
+		check(g.pilots[0].boost>0 and g.pilots[1].boost==0,"Controller dash stays assigned to P1 across split and rejoin")
+		check(g.touch_direction(1)==Vector2.LEFT and g.touch_sticks[1].finger==2,"P2 keeps its held touch direction during P1's dash")
+		g.pilots[0].boost=0.0
+		hit("dash",1)
+		check(g.pilots[1].boost>0 and g.pilots[0].boost==0,"Current P2 touch dash bounds never act on P1")
+		check(g.touch_sticks[1].finger==2,"P2 dash does not release held touch steering")
 	event(2,Vector2(680,400),false,true)
 	check(not g.touch_sticks.has(1) and g.touch_sticks.has(0),"Canceled touch releases only that pilot")
 	hit("tray",1);hit("pause",-1)
