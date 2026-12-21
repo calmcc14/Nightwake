@@ -18,10 +18,17 @@ var contacts := 0
 var penalties := 0.0
 var feedback_left := 0.0
 var feedback := ""
+var gate_starts: Dictionary = {}
+var gate_reset_endpoints: Dictionary = {}
 
 func _init(deck): g=deck
 
+func clear_gate_motion():
+	gate_starts.clear()
+	gate_reset_endpoints.clear()
+
 func fresh():
+	clear_gate_motion()
 	key="";result={};baseline=[]
 	elapsed=0;next_gate=0;hits=0;contacts=0;penalties=0;feedback="";feedback_left=0
 
@@ -36,6 +43,7 @@ func allowed() -> bool:
 func center() -> Vector2: return g.ARENA_SIZE*.5
 
 func reset_lab():
+	clear_gate_motion()
 	g.swarm.clear();g.rounds.clear();g.threats.clear();g.ore_deposits.clear()
 	g.missiles.clear();g.rift_mines.clear();g.return_blades.clear();g.weapon_traces.clear()
 	g.salvage.clear();g.dust.clear();g.pilot_pings.clear();g.environment_warnings.clear();g.active_lamps.clear()
@@ -88,6 +96,10 @@ func before(dt: float):
 	if key=="" or not result.is_empty(): return
 	elapsed=minf(LIMIT,elapsed+dt)
 	feedback_left=maxf(0,feedback_left-dt)
+	if key=="slalom":
+		clear_gate_motion()
+		for i in g.pilots.size():
+			if g.pilots[i].hp>0: gate_starts[i]=g.pilots[i].p
 	if key=="sweep":
 		for t in g.swarm:
 			if not t.has("trial_number"): continue
@@ -112,6 +124,12 @@ func resolve():
 		feedback="+%d   /   TARGET CLEARED"%(100*count);feedback_left=.8
 
 func fog(pilot: Dictionary):
+	# The reset to the beacon is a teleport, not part of the pilot's flight path.
+	if key=="slalom":
+		for i in g.pilots.size():
+			if is_same(g.pilots[i],pilot):
+				gate_reset_endpoints[i]=pilot.p
+				break
 	pilot.p=center();pilot.fog_left=0.0;pilot.boost=0.0;pilot.erase("sling")
 	if key!="":
 		penalties+=2.0;elapsed=minf(LIMIT,elapsed+2.0)
@@ -120,12 +138,27 @@ func fog(pilot: Dictionary):
 
 func after():
 	if key=="" or not result.is_empty(): return
-	if key=="slalom" and next_gate<GATES.size():
-		var marker: Dictionary=g.contract.objects[next_gate]
-		if g.pilots.any(func(p): return p.hp>0 and Vector2(p.p).distance_squared_to(marker.p)<=marker.r*marker.r):
+	if key=="slalom":
+		# Scan forward in frame time even when multiple pilots cross gates.
+		# A later gate passed before its predecessor never counts retroactively.
+		var cursor := 0.0
+		while next_gate<GATES.size():
+			var marker: Dictionary=g.contract.objects[next_gate]
+			var first := INF
+			for i in g.pilots.size():
+				var pilot: Dictionary=g.pilots[i]
+				if pilot.hp<=0: continue
+				var end: Vector2=gate_reset_endpoints.get(i,pilot.p)
+				var start: Vector2=gate_starts.get(i,end)
+				var tail := start.lerp(end,cursor)
+				var at := 0.0 if tail.distance_squared_to(marker.p)<=marker.r*marker.r else Geometry2D.segment_intersects_circle(tail,end,marker.p,marker.r)
+				if at>=0.0: first=minf(first,lerpf(cursor,1.0,at))
+			if is_inf(first): break
+			cursor=first
 			marker.used=true;next_gate+=1;g.contract.progress=next_gate
 			feedback="GATE %02d CLEAR"%next_gate;feedback_left=.7
 			g.cue("gem",-17,.85+.05*next_gate)
+		clear_gate_motion()
 	if elapsed>=LIMIT-.00001 or (key=="slalom" and next_gate==GATES.size()): finish()
 
 func score_value() -> int:

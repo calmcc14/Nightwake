@@ -77,6 +77,51 @@ func run():
 	ck(g.trials.best("slalom")==0 and g.pilots.size()==2,"Crew PB is separate from solo")
 	g.pilots[1].p=g.contract.objects[0].p;g.advance(.01)
 	ck(g.trials.next_gate==1,"Second local seat may fly a gate for the crew")
+	# Real boost across a gate with both tick endpoints outside its radius.
+	g.trials.start("slalom")
+	var gate: Vector2=g.contract.objects[0].p
+	var runner: Dictionary=g.pilots[0]
+	runner.p=gate-Vector2(82,0);runner.a=0.0;runner.boost=1.0
+	g.advance(164.0/(runner.speed*3.25))
+	ck(runner.p.distance_to(gate)>33 and g.trials.next_gate==1 and g.contract.objects[0].used,"A real boost through the gate scores with both endpoints outside")
+	g.trials.start("slalom")
+	runner=g.pilots[0];runner.p=gate+Vector2(-82,35);runner.a=0.0;runner.boost=1.0
+	g.advance(164.0/(runner.speed*3.25))
+	ck(g.trials.next_gate==0,"A near miss outside the radius earns no gate credit")
+	# Force a frame long enough to cross two actual gates on the same line.
+	var gate2: Vector2=g.contract.objects[1].p
+	var ray: Vector2=gate.direction_to(gate2)
+	var stride: float=gate.distance_to(gate2)+100.0
+	g.trials.start("slalom")
+	runner=g.pilots[0];runner.p=gate-ray*50;runner.a=ray.angle();runner.boost=1.0
+	g.advance(stride/(runner.speed*3.25))
+	ck(g.trials.next_gate==2 and g.contract.progress==2,"Two ordered crossings in one simulation step both score")
+	g.trials.start("slalom")
+	runner=g.pilots[0];runner.p=gate2+ray*50;runner.a=(-ray).angle();runner.boost=1.0
+	g.advance(stride/(runner.speed*3.25))
+	ck(g.trials.next_gate==1 and not g.contract.objects[1].used,"Crossing gate two before gate one earns no retroactive credit")
+	# Seat index must not override the chronology of a two-player crossing.
+	g.trials.start("slalom")
+	for i in 2:
+		var craft: Dictionary=g.pilots[i]
+		var assigned_gate: Vector2=gate2 if i==0 else gate
+		craft.p=assigned_gate-Vector2(70 if i==0 else 45,0)
+		craft.a=0.0;craft.boost=1.0;craft.speed=400.0
+	g.advance(.10)
+	ck(g.trials.next_gate==2,"In one tick, a later seat can cross first and unlock an earlier seat's next gate")
+	# Start at the arena boundary on a line whose direct reset would cross gate 1.
+	g.trials.start("slalom")
+	runner=g.pilots[0]
+	var from_beacon: Vector2=g.trials.center().direction_to(gate)
+	runner.p=g.trials.center()+from_beacon*((g.ARENA_MAX.x-g.trials.center().x)/from_beacon.x)
+	runner.fog_left=.001
+	g.advance(.016)
+	ck(g.trials.next_gate==0 and g.trials.penalties==2 and runner.p==g.trials.center(),"Boundary teleport across a gate does not count as flight")
+	# A downed pilot cannot clear a gate while the healthy wingmate stays outside.
+	g.trials.start("slalom")
+	g.pilots[0].hp=0;g.pilots[0].p=gate
+	g.advance(.016)
+	ck(g.trials.next_gate==0,"Downed pilots do not score even inside a gate")
 	# Drive a whole gate run with normal touchscreen steering, not teleports.
 	g.trials.start("slalom");g.touch_joystick_enabled=true
 	for f in 1802:
