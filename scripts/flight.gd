@@ -1129,20 +1129,20 @@ func challenge_screen():
 	state="challenge_cards"
 	draw_menu_background(.94)
 	caption(ChallengeCards.MODE,Vector2(53,40),50)
-	caption("Three fixed solo routes. Eight short waves, then the Warden.",Vector2(56,110),18,MUTED)
+	caption("Fixed solo routes. Eight short waves, then the Warden.",Vector2(56,110),18,MUTED)
 	var row := 0
 	for key in ChallengeCards.CARDS:
 		var card: Dictionary=ChallengeCards.CARDS[key]
-		var y := 158+130*row
-		menu_card(Rect2(56,y,1040,112),ICE)
-		var choose: Button=button(card.title,Vector2(76,y+16),324,pick_challenge.bind(key),selected_challenge==key)
+		var y := 147+105*row
+		menu_card(Rect2(56,y,1040,99),ICE)
+		var choose: Button=button(card.title,Vector2(76,y+10),324,pick_challenge.bind(key),selected_challenge==key)
 		choose.set_meta("challenge_card",key)
-		caption(localized("%s  /  %s")%[localized(card.map), "  /  ".join(card.loadout)],Vector2(77,y+66),16,MUTED,false)
+		caption(localized("%s  /  %s")%[localized(card.map), "  /  ".join(card.loadout)],Vector2(77,y+63),16,MUTED,false)
 		var goal := localized("%d points")%card.score
 		if card.clear: goal+=localized(" + Warden clear")
-		caption(goal,Vector2(665,y+29),21,GOLD,false)
+		caption(goal,Vector2(665,y+23),21,GOLD,false)
 		var card_best := ChallengeCards.best_score(settings_path,key)
-		caption(localized("Card best: %d")%card_best if card_best>=0 else localized("No card record yet"),Vector2(665,y+68),16,MUTED,false)
+		caption(localized("Card best: %d")%card_best if card_best>=0 else localized("No card record yet"),Vector2(665,y+62),16,MUTED,false)
 		row+=1
 	button("Back",Vector2(56,580),270,leave_challenge_cards)
 	setup_spatial_menu()
@@ -1430,7 +1430,8 @@ func settings_controller_text(connected: PackedInt32Array, last_device: int, dev
 		var count := "1 controller detected" if connected.size()==1 else "%d controllers detected"
 		return (localized(count)%connected.size() if connected.size()>1 else localized(count)) + "  /  " + localized("Try the D-pad")
 	var used := device_name.strip_edges().replace("
-"," ").replace(""," ")
+"," ").replace("
+"," ")
 	if used.is_empty(): used=localized("Controller %d")%(connected.find(last_device)+1)
 	return localized("Controller input: %s")%used
 

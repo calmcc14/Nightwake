@@ -9,7 +9,9 @@ const CARDS := {
 	"graveyard": {"title":"Graveyard Haul","seed":710302,"map":"Graveyard Grid","remix":1,
 		"loadout":["Moth","Skirmisher","Return Blade"],"score":900,"clear":false},
 	"ring": {"title":"Ringbreaker","seed":710303,"map":"Ring Station","remix":2,
-		"loadout":["Needle","Railgunner","Cold Snap"],"score":4000,"clear":true}
+		"loadout":["Needle","Railgunner","Cold Snap"],"score":4000,"clear":true},
+	"furnace": {"title":"Furnace Stand","seed":710304,"map":"Ember Reach","remix":1,
+		"loadout":["Anvil","Guardian","Rift mine"],"score":2600,"clear":true}
 }
 
 static func config(key: String) -> Dictionary:

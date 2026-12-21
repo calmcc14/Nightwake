@@ -42,6 +42,14 @@ func run():
 	expect(control("challenge_cards",true)!=null,"Flight Modes opens the separate Challenge Cards library")
 	control("challenge_cards",true).pressed.emit()
 	expect(g.state=="challenge_cards","The button opens the card library")
+	var furnace := Cards.config("furnace")
+	expect(furnace.map=="Ember Reach" and furnace.seed==710304 and furnace.remix==1,"Furnace Stand has the fixed vent route and charge opening")
+	expect(furnace.loadouts==[["Anvil","Guardian","Rift mine"]],"Furnace Stand equips the fixed mine-defense loaner")
+	expect(not Cards.complete("furnace",2600,false) and not Cards.complete("furnace",2599,true) and Cards.complete("furnace",2600,true),"Furnace Stand requires 2,600 and the Warden")
+	var challenge_buttons: Array=Cards.CARDS.keys().map(func(key): return control("challenge_card",key))
+	for i in range(challenge_buttons.size()-1):
+		expect(challenge_buttons[i].get_rect().end.y<challenge_buttons[i+1].position.y,"Adjacent card buttons do not overlap")
+	expect(challenge_buttons.back().get_rect().end.y<580,"The fourth card fits above Back")
 	for key in Cards.CARDS:
 		var card: Dictionary=Cards.CARDS[key]
 		expect(control("challenge_card",key)!=null,"Card present: "+key)
@@ -89,7 +97,7 @@ func run():
 			for e in g.swarm:
 				if e.kind=="warden": e.hp=0.0
 			g.advance(.016)
-			expect(g.state=="results" and "CARD COMPLETE" in labels(),"The real Warden clear plus score reaches Ringbreaker objective")
+			expect(g.state=="results" and "CARD COMPLETE" in labels(),"The real Warden clear plus score reaches the selected card objective")
 		g.hangar()
 		g.challenge_screen()
 		expect(("Card best: %d"%(card.score+1)) in labels(),"Library surfaces the record next to the corresponding card")
