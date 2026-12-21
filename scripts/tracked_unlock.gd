@@ -23,13 +23,18 @@ static func draw(a,page:int):
 	page=clampi(page,0,pages-1)
 	g.caption(msg(a,"%d / %d unlocked")%[a.profile.achievements.size(),rows.size()],Vector2(78,178),20,g.ICE,false)
 	g.caption(msg(a,"Choose an unfinished row to track its reward. Select it again to stop."),Vector2(78,204),14,g.MUTED,false)
+	var tracked_key:String=a.tracked_goal()
+	var tracked_index:=rows.find(a.achievement_row(tracked_key))
+	if tracked_index>=0 and int(tracked_index/8)!=page:
+		var jump:Button=g.button(msg(a,"View tracked goal"),Vector2(804,178),266,open_current.bind(a))
+		jump.set_meta("archive_tracked_goal",true)
 	var start:=page*8
 	for i in range(start,mini(start+8,rows.size())):
 		var row:Array=rows[i]
 		var key:String=row[0]
 		var pos:=Vector2(77+511*((i-start)%2),234+int((i-start)/2)*72)
 		var earned:bool=a.profile.achievements.has(key)
-		var active:bool=a.tracked_goal()==key
+		var active:bool=tracked_key==key
 		var current:=clampi(int(a.profile.totals.get(row[1],0)),0,int(row[2]))
 		var prefix:String=msg(a,"UNLOCKED") if earned else msg(a,"TRACKING") if active else msg(a,"Track")
 		var text:String="%s  /  %s    %d/%d"%[prefix,g.localized(key),current,row[2]]
@@ -58,10 +63,13 @@ static func hangar(a):
 	g.caption(msg(a,"TRACKED UNLOCK"),Vector2(792,304),13,g.GOLD,false)
 	g.caption(g.localized(p.key),Vector2(792,324),21,g.WHITE,false)
 	g.caption(msg(a,"Banked %d/%d")%[p.banked,p.target],Vector2(792,356),16,g.ICE,false)
-	var idx:int=a.Collection.ACHIEVEMENTS.find(a.achievement_row(p.key))
-	var find_goal:Button=g.button(msg(a,"View tracked goal"),Vector2(791,387),283,open_current.bind(a,idx,p.key))
+	var find_goal:Button=g.button(msg(a,"View tracked goal"),Vector2(791,387),283,open_current.bind(a))
 	find_goal.set_meta("open_tracked_goal",true)
-static func open_current(a,idx:int,key:String):
+static func open_current(a):
+	var key:String=a.tracked_goal()
+	if key.is_empty():return
+	var idx:int=a.Collection.ACHIEVEMENTS.find(a.achievement_row(key))
+	if idx<0:return
 	a.show("Achievements",int(idx/8));a.game.focus_menu_control("track_achievement",key)
 
 static func paused(a):
