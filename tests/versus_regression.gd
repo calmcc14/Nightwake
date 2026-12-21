@@ -40,6 +40,19 @@ func run() -> void:
 	race.integrate(3.01,[Vector2.ZERO,Vector2.ZERO],[Vector2.ZERO,Vector2.ZERO],[false,false])
 	assert(race.mode=="live")
 	assert(race.remaining==60)
+	# Losing a human pilot's controller pauses without consuming match time.
+	race.pads[0]=63
+	race.pads[1]=64
+	race._pad_changed(64,false)
+	assert(race.mode=="paused" and race.pause_notice.begins_with("P2 controller disconnected"))
+	race.integrate(2.0,[Vector2.ZERO,Vector2.ZERO],[Vector2.ZERO,Vector2.ZERO],[false,false])
+	assert(race.remaining==60)
+	race._pad_changed(64,true)
+	assert(race.mode=="paused" and race.pads[1]==64)
+	race.menu_action(1)
+	assert(race.mode=="live" and race.pause_notice=="")
+	race.pads[0]=-1
+	race.pads[1]=-1
 	var drag1:=InputEventScreenTouch.new()
 	drag1.index=11;drag1.position=Vector2(130,220);drag1.pressed=true
 	race._input(drag1)

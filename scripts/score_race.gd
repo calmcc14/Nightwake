@@ -58,6 +58,7 @@ var elapsed := 0.0
 var dash_requested := [false,false]
 var touches: Dictionary = {}
 var menu_focus := 1
+var pause_notice := ""
 var generations := 0
 var length_index := 1
 var arena_index := 0
@@ -105,6 +106,7 @@ func reset_match() -> void:
 	countdown=3
 	mode="countdown"
 	winner=-1
+	pause_notice=""
 	menu_focus=1
 	queue_redraw()
 
@@ -130,7 +132,8 @@ func _pad_changed(id: int, connected: bool) -> void:
 			pads[slot]=-1
 			stick_latches.erase(Vector2i(id,JOY_AXIS_LEFT_X))
 			stick_latches.erase(Vector2i(id,JOY_AXIS_LEFT_Y))
-			if (slot==0 or opponent==0) and mode in ["live","countdown"]: toggle_pause()
+			if (slot==0 or opponent==0) and mode in ["live","countdown"]:
+				toggle_pause("P%d controller disconnected. Reconnect or use other controls."%(slot+1))
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_PAUSED]:
@@ -139,14 +142,16 @@ func _notification(what: int) -> void:
 		rival_boost=false
 		if mode in ["live","countdown"]: toggle_pause()
 
-func toggle_pause() -> void:
+func toggle_pause(reason := "") -> void:
 	if mode in ["live","countdown"]:
 		mode="paused"
+		pause_notice=reason
 		menu_focus=1
 		clear_fingers()
 		dash_requested=[false,false]
 	elif mode=="paused":
 		mode="countdown" if countdown>0.0 else "live"
+		pause_notice=""
 	queue_redraw()
 
 func clear_fingers() -> void:
@@ -653,5 +658,7 @@ func _draw() -> void:
 		if mode=="results":
 			center_text("SERIES   P1 %d  /  %s %d  /  %d draws"%[wins[0],pilot_label(1),wins[1],ties],Vector2(576,359),NOTE,17)
 			framed_box(CHANGE_BOX,"CHANGE RULES",menu_focus==2)
+		if mode=="paused" and not pause_notice.is_empty():
+			center_text(pause_notice,Vector2(576,359),WHITE,15)
 		framed_box(BACK_BOX,"RETURN TO HANGAR",menu_focus==0)
 		framed_box(GO_BOX,"RESUME" if mode=="paused" else "REMATCH",menu_focus==1)
