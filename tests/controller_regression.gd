@@ -82,16 +82,25 @@ func check_controller_axis_test():
 	check(test_panel.device == PAD and is_equal_approx(test_panel.samples[0],-0.5)
 		and is_equal_approx(test_panel.samples[3],0.25) and is_equal_approx(test_panel.samples[5],0.75),
 		"Tester receives both stick directions and trigger pressure")
+	check(test_panel.stick_readout(0) == "Moving 50% / Peak 50%" and test_panel.stick_readout(1) == "Moving 25% / Peak 25%",
+		"Peak and current movement are tracked separately for each stick")
+	send_axis(JOY_AXIS_LEFT_X,0.07)
+	send_axis(JOY_AXIS_RIGHT_Y,0.0)
+	check(test_panel.stick_readout(0) == "Neutral 7% / Peak 50%" and test_panel.stick_readout(1) == "Neutral 0% / Peak 25%",
+		"Small drift is visible without falsely labeling it as movement, and peaks persist")
+	press(JOY_BUTTON_Y)
+	check(test_panel.stick_readout(0) == "Neutral 7% / Peak 7%" and test_panel.stick_readout(1) == "Neutral 0% / Peak 0%",
+		"Reset peaks keeps live readings and restarts from current position")
 	send_axis(JOY_AXIS_LEFT_X,0.02,9)
 	press(JOY_BUTTON_DPAD_DOWN)
 	press(JOY_BUTTON_A)
 	check(test_panel.device == PAD and focus() == back and game.state == "controller_axis_test",
 		"Other pad drift and test button presses do not change focus or exit")
 	send_axis(JOY_AXIS_TRIGGER_LEFT,0.6,9)
-	check(test_panel.device == 9 and is_equal_approx(test_panel.samples[4],0.6) and test_panel.samples[0] == 0.0,
+	check(test_panel.device == 9 and is_equal_approx(test_panel.samples[4],0.6) and test_panel.samples[0] == 0.0 and test_panel.peaks == PackedFloat32Array([0,0]),
 		"Deliberate input switches pad and clears old readings")
 	game.pad_connection_changed(9,false)
-	check(test_panel.device == -1 and test_panel.samples == PackedFloat32Array([0,0,0,0,0,0]),
+	check(test_panel.device == -1 and test_panel.samples == PackedFloat32Array([0,0,0,0,0,0]) and test_panel.stick_readout(0) == "Waiting for input",
 		"Removing current pad clears readings")
 	press(JOY_BUTTON_B)
 	check(game.state == "options" and focus() != null and focus().get_meta("controller_axis_test",false),

@@ -1454,12 +1454,17 @@ func open_controller_axis_test():
 	controller_axis_test.position=Vector2(56,245)
 	controller_axis_test.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	ui.add_child(controller_axis_test)
+	if menu_pad_device in Input.get_connected_joypads():
+		var initial:=PackedFloat32Array()
+		for axis in ControllerAxisTest.AXES: initial.append(Input.get_joy_axis(menu_pad_device,axis))
+		controller_axis_test.select_pad(menu_pad_device,initial)
 	caption("Left stick",Vector2(204,205),19,ICE)
 	caption("Right stick",Vector2(545,205),19,ICE)
 	caption("Left trigger",Vector2(800,271),18,ICE)
 	caption("Right trigger",Vector2(800,372),18,ICE)
 	button("Back to Settings",Vector2(56,550),345,close_controller_axis_test,true)
-	caption("B / Circle or Esc to go back",Vector2(56,601),16,MUTED)
+	button("Reset peaks",Vector2(751,550),345,controller_axis_test.reset_peaks)
+	caption("B / Circle or Esc: Back   /   Y / Triangle: Reset peaks",Vector2(56,601),16,MUTED)
 
 func close_controller_axis_test():
 	var tested_device := controller_axis_test.device
@@ -1951,6 +1956,7 @@ func _input(event):
 		elif event.pressed:
 			var back_index := JOY_BUTTON_A if nes_pads.get(event.device,false) else JOY_BUTTON_B
 			if event.button_index==back_index: close_controller_axis_test()
+			elif event.button_index==JOY_BUTTON_Y: controller_axis_test.reset_peaks()
 		return
 	if event is InputEventJoypadMotion:
 		if state!="flight": get_viewport().set_input_as_handled()
