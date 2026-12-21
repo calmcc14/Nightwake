@@ -80,6 +80,7 @@ var replay_seek:Control
 var replay_play:Button
 var replay_speed_button:Button
 var replay_counter:Label
+var replay_time_label:Label
 const GoalUI=preload("res://scripts/tracked_unlock.gd")
 var new_reward_rows:Array=[]
 var receipt_back:Callable
@@ -89,7 +90,7 @@ const SPEEDS=[.5,1.,2.]
 const SPEED_NAMES=["0.5x","1x","2x"]
 func rt(s:String)->String:return WING_GUIDE_PL.get(s,RECORDER_PL.get(s,s)) if game.polish_nightmare else s
 const WING_GUIDE_PL = {"Wing Links":"Wi\u0119\u017a skrzyd\u0142a","Equip a pet and fit two different items in its category. Two copies of one item don't count.":"Wybierz zwierzaka i zainstaluj dwa r\u00f3\u017cne przedmioty z jego kategorii. Dwie kopie jednego nie wystarcz\u0105.","Also fires a 1.5-damage ember at a second target.":"Trafia te\u017c drugi cel iskr\u0105, zadaj\u0105c 1,5 obra\u017cenia.","Each overclock advances the next rail shot by 0.25s.":"Ka\u017cde przyspieszenie skraca czas do strza\u0142u o 0,25 s.","Long-range rail windows last 3.4s instead of 2.2s.":"Premia do zasi\u0119gu trwa 3,4 s zamiast 2,2 s.","The needle can pierce one additional target.":"Ig\u0142a mo\u017ce przebi\u0107 jeszcze jeden cel.","The fan gains two wider flank shots.":"Wachlarz zyskuje dwa boczne strza\u0142y.","Repair the most wounded nearby pilot; self-repairs gain 0.5 hull.":"Naprawia pobliskiego pilota w najgorszym stanie; samonaprawa daje +0,5 kad\u0142uba.","Gather crystals from 285 units instead of 205.":"Zbiera kryszta\u0142y z 285 jednostek zamiast 205.","Each sprint gives 0.35s of shield.":"Ka\u017cdy sprint daje tarcz\u0119 na 0,35 s.","Each recharge removes 1.25s instead of 0.75s.":"Ka\u017cde \u0142adowanie skraca czas o 1,25 s zamiast 0,75 s.","The sweep reaches 112 units instead of 82.":"Zamach si\u0119ga 112 jednostek zamiast 82.","Each shield also clears one nearby incoming shot.":"Ka\u017cda tarcza usuwa tak\u017ce jeden nadlatuj\u0105cy pocisk.","When carrying under 8 scrap, earn 2 instead of 1.":"Przy zapasie poni\u017cej 8 z\u0142omu zarabia 2 zamiast 1.","Each dash also fires a short rear-facing beam.":"Ka\u017cdy unik wystrzeliwuje te\u017c kr\u00f3tk\u0105 wi\u0105zk\u0119 w ty\u0142.","Crystal pulses also pull nearby loose crystals.":"Impuls przyci\u0105ga r\u00f3wnie\u017c pobliskie lu\u017ane kryszta\u0142y.","After a surviving hit, clear up to two nearby incoming shots.":"Po przetrwaniu trafienia usuwa do dw\u00f3ch nadlatuj\u0105cych pocisk\u00f3w."}
-const RECORDER_PL = {"FLIGHT RECORDER  /  %d OF 4":"REJESTRATOR LOTU  /  %d Z 4","Save the last 8 seconds from Pause, or use F8 / Back while flying. New clips replace the oldest when all four slots are full.":"Zapisz ostatnie 8 sekund w menu pauzy albo naci\u015bnij F8 / Back podczas lotu. Gdy wszystkie cztery miejsca s\u0105 pe\u0142ne, nowy klip zast\u0105pi najstarszy.","No saved clips yet.":"Nie masz jeszcze zapisanych klip\u00f3w.","Save last 8s to Replays":"Zapisz ostatnie 8 s do powt\u00f3rek","Recorder unavailable during this encounter":"Rejestrator niedost\u0119pny w tym starciu","Recorder warming up":"Rejestrator jeszcze nagrywa","Clip saved to Replays":"Klip zapisany w Powt\u00f3rkach","Couldn't save clip. Try again.":"Nie uda\u0142o si\u0119 zapisa\u0107 klipu. Spr\u00f3buj ponownie.","Flight recorder":"Rejestrator lotu","Restart":"Od pocz\u0105tku","-1 sec":"-1 s","Prev frame":"Poprz. klatka","Next frame":"Nast. klatka","+1 sec":"+1 s","Speed: %s":"Pr\u0119dko\u015b\u0107: %s","Frame %d / %d":"Klatka %d / %d","Play":"Odtw\u00f3rz","Pause":"Pauza"}
+const RECORDER_PL = {"FLIGHT RECORDER  /  %d OF 4":"REJESTRATOR LOTU  /  %d Z 4","Save the last 8 seconds from Pause, or use F8 / Back while flying. New clips replace the oldest when all four slots are full.":"Zapisz ostatnie 8 sekund w menu pauzy albo naci\u015bnij F8 / Back podczas lotu. Gdy wszystkie cztery miejsca s\u0105 pe\u0142ne, nowy klip zast\u0105pi najstarszy.","No saved clips yet.":"Nie masz jeszcze zapisanych klip\u00f3w.","Save last 8s to Replays":"Zapisz ostatnie 8 s do powt\u00f3rek","Recorder unavailable during this encounter":"Rejestrator niedost\u0119pny w tym starciu","Recorder warming up":"Rejestrator jeszcze nagrywa","Clip saved to Replays":"Klip zapisany w Powt\u00f3rkach","Couldn't save clip. Try again.":"Nie uda\u0142o si\u0119 zapisa\u0107 klipu. Spr\u00f3buj ponownie.","Flight recorder":"Rejestrator lotu","Restart":"Od pocz\u0105tku","-1 sec":"-1 s","Prev frame":"Poprz. klatka","Next frame":"Nast. klatka","+1 sec":"+1 s","Speed: %s":"Pr\u0119dko\u015b\u0107: %s","Time %.2f s / %.2f s":"Czas %.2f s / %.2f s","Frame %d / %d":"Klatka %d / %d","Play":"Odtw\u00f3rz","Pause":"Pauza"}
 var return_to_results := false
 var result_record: Dictionary = {}
 var damage_back: Callable
@@ -695,7 +696,8 @@ func open_replay(index: int, from_results: bool):
 	replay_seek.transport.connect(replay_shortcut)
 	replay_seek.pad_allowed=game.menu_pad_allowed
 	game.ui.add_child(replay_seek)
-	replay_counter=game.caption("",Vector2(702,526),17,game.WHITE)
+	replay_time_label=game.caption("",Vector2(702,518),19,game.WHITE)
+	replay_counter=game.caption("",Vector2(702,543),15,game.MUTED)
 	var defs=[[rt("Restart"),"restart",jump_start,32,124],[rt("-1 sec"),"back_second",seek_by.bind(-1.),164,115],[rt("Prev frame"),"prev_frame",step_replay.bind(-1),287,151],["","play",toggle_replay,446,130],[rt("Next frame"),"next_frame",step_replay.bind(1),584,151],[rt("+1 sec"),"next_second",seek_by.bind(1.),743,115],["","speed",cycle_speed,866,253]]
 	for def in defs:
 		var b:Button=game.button(def[0],Vector2(def[3],577),def[4],def[2],def[1]=="play")
@@ -724,8 +726,10 @@ func sync_view():
 		replay_seek.set_fraction(replay_clock/maxf(float(clip.duration),.0001))
 	if is_instance_valid(replay_play):replay_play.text=rt("Play") if replay_paused else rt("Pause")
 	if is_instance_valid(replay_speed_button):replay_speed_button.text=rt("Speed: %s")%SPEED_NAMES[replay_speed]
+	if is_instance_valid(replay_time_label):
+		replay_time_label.text=rt("Time %.2f s / %.2f s")%[replay_clock,clip.duration]
 	if is_instance_valid(replay_counter):
-		replay_counter.text=("%.1f / %.1f s     "%[replay_clock,clip.duration])+rt("Frame %d / %d")%[low+1,frames.size()]
+		replay_counter.text=rt("Frame %d / %d")%[low+1,frames.size()]
 	game.queue_redraw()
 
 func update_replay(dt: float):
@@ -774,6 +778,6 @@ func toggle_replay():
 
 func close_replay():
 	replay_index=-1
-	replay_play=null;replay_seek=null;replay_counter=null;replay_speed_button=null
+	replay_play=null;replay_seek=null;replay_counter=null;replay_time_label=null;replay_speed_button=null
 	if return_to_results: game.show_results()
 	else: show("Replays")
