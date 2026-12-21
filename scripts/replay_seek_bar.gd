@@ -20,12 +20,15 @@ func scrub(point:Vector2):
 func _input(e):
 	var cmd: String=""
 	if e is InputEventKey and e.pressed and not e.echo and not (e.ctrl_pressed or e.alt_pressed or e.meta_pressed):
-		cmd={KEY_COMMA:"prev_frame",KEY_PERIOD:"next_frame",KEY_J:"back_second",KEY_K:"play",KEY_L:"next_second",KEY_HOME:"restart",KEY_S:"speed"}.get(e.keycode,"")
+		cmd={KEY_COMMA:"prev_frame",KEY_PERIOD:"next_frame",KEY_J:"back_second",KEY_K:"play",KEY_L:"next_second",KEY_HOME:"restart",KEY_END:"end",KEY_S:"speed"}.get(e.keycode,"")
 	elif e is InputEventJoypadButton and e.pressed:
 		if pad_allowed.is_valid() and not pad_allowed.call(e.device): return
-		cmd={JOY_BUTTON_LEFT_SHOULDER:"prev_frame",JOY_BUTTON_RIGHT_SHOULDER:"next_frame"}.get(e.button_index,"")
+		cmd={JOY_BUTTON_LEFT_SHOULDER:"prev_frame",JOY_BUTTON_RIGHT_SHOULDER:"next_frame",JOY_BUTTON_LEFT_STICK:"restart",JOY_BUTTON_RIGHT_STICK:"end"}.get(e.button_index,"")
 	if not cmd.is_empty():
-		transport.emit(cmd)
+		if cmd=="end":
+			scrubbed.emit(1.0)
+		else:
+			transport.emit(cmd)
 		get_viewport().set_input_as_handled()
 
 func _gui_input(e):

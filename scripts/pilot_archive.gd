@@ -687,7 +687,7 @@ func open_replay(index: int, from_results: bool):
 	var back:Button=game.button("Back",Vector2(967,10),158,close_replay)
 	back.set_meta("recorder","back")
 	game.menu_card(Rect2(16,480,1120,153),game.ICE)
-	game.caption("J / K / L     -1s / "+rt("Play")+" / +1s      |      , / .    "+rt("Prev frame")+" / "+rt("Next frame")+"      |      LB / RB     "+rt("Prev frame")+" / "+rt("Next frame"),Vector2(33,484),14,game.MUTED,false)
+	game.caption("J / K / L     -1s / "+rt("Play")+" / +1s      |      , / .    "+rt("Prev frame")+" / "+rt("Next frame")+"      |      LB / RB     "+rt("Prev frame")+" / "+rt("Next frame")+"      |      Home / End · L3 / R3",Vector2(33,484),14,game.MUTED,false)
 	replay_seek=SeekBar.new()
 	replay_seek.name="ReplayTimeline"
 	replay_seek.position=Vector2(32,519);replay_seek.size=Vector2(653,45)

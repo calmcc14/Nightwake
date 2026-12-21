@@ -87,6 +87,17 @@ func run():
 	var jump=g.buttons.filter(func(b):return b.get_meta("recorder","")=="next_second")[0]
 	jump.grab_focus()
 	pad(JOY_BUTTON_A);check(a.replay_paused and is_equal_approx(a.replay_clock,1.),"Controller can choose visible jump buttons")
+	input_key(KEY_END)
+	check(a.replay_paused and is_equal_approx(a.replay_clock,8.) and a.replay_frame_index==32,"End seeks and pauses on the exact final frame")
+	pad(JOY_BUTTON_LEFT_STICK)
+	check(a.replay_paused and is_zero_approx(a.replay_clock) and a.replay_frame_index==0,"Left stick click seeks to the first frame")
+	pad(JOY_BUTTON_RIGHT_STICK)
+	check(a.replay_paused and is_equal_approx(a.replay_clock,8.) and a.replay_frame_index==32,"Right stick click seeks to the final frame")
+	bar.pad_allowed=func(_id):return false
+	pad(JOY_BUTTON_LEFT_STICK)
+	check(a.replay_frame_index==32,"An unassigned controller cannot seek")
+	input_key(KEY_HOME)
+	check(a.replay_paused and is_zero_approx(a.replay_clock),"Home still seeks to the start")
 	g.polish_nightmare=true
 	a.open_replay(0,false);a.seek_fraction(.5)
 	check(a.replay_counter.text.contains("Klatka") and a.replay_play.text=="Odtw\u00f3rz","Polish transport labels and frame readout")
