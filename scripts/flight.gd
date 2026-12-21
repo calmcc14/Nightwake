@@ -241,7 +241,10 @@ var selected_bounty := 0
 var run_seed := 0
 var draft_seed := 0
 var draft_pool: Array = []
+const ChallengeCards=preload("res://scripts/challenge_cards.gd")
 var seed_source: Dictionary = {}
+var selected_challenge := ""
+var run_challenge := ""
 var launch_loadouts: Array = []
 var mode_back_to_difficulty := false
 var selected_circuit := 0
@@ -794,7 +797,8 @@ func online_can_launch():
 	return true
 
 func back_from_difficulty():
-	if online.mode==online.HOST: online_menu.show()
+	if selected_mode==ChallengeCards.MODE: challenge_screen()
+	elif online.mode==online.HOST: online_menu.show()
 	else: crew_screen(difficulty_crew,false)
 
 func crew_screen(count,reset_selection=true,preserve_pads=false):
@@ -949,13 +953,16 @@ func difficulty_screen(count):
 	if online.mode==online.HOST: online.set_destination(destination)
 	var map_name: String = destination.map
 	var danger: int = destination.danger
-	var fixed_map := selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]
-	var fixed_danger := selected_mode in ["Daily Flight","Seeded Flight"]
+	var fixed_map := selected_mode in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
+	var fixed_danger := selected_mode in ["Daily Flight","Seeded Flight",ChallengeCards.MODE]
 	var warden_choice := selected_mode not in ["Bounty Board","Test Range"]
 	var stage_tint: Color = StageLayout.STAGES[map_name][1]
 	draw_menu_background(.88)
 	caption("Flight setup",Vector2(53,48),54)
 	var briefing := "Eight 22-second waves, then the Warden." if selected_mode=="Quick Flight" else "Choose a stage and danger for your crew."
+	if selected_mode==ChallengeCards.MODE:
+		var card: Dictionary=ChallengeCards.CARDS[selected_challenge]
+		briefing=localized("%s  /  %d points%s")%[localized(card.title),card.score,localized(" + Warden clear") if card.clear else ""]
 	caption(briefing,Vector2(56,120),18,MUTED)
 	menu_card(Rect2(56,168,470,384),stage_tint)
 	menu_card(Rect2(546,168,550,384),GOLD)
@@ -1060,7 +1067,7 @@ func mode_screen(count: int, from_difficulty: bool):
 	var row := 0
 	var selected_format_button: Button
 	for format in FlightModes.FORMATS:
-		if format=="Seeded Flight": continue
+		if format in ["Seeded Flight",ChallengeCards.MODE]: continue
 		var position := Vector2(56+(row%2)*531,151+floorf(row*.5)*66)
 		var label := localized(format)
 		if format=="Bounty Board": label+=" · "+localized(FlightModes.BOUNTIES[selected_bounty][0])
@@ -1087,8 +1094,48 @@ func mode_screen(count: int, from_difficulty: bool):
 	var bounty: Button = button("Next bounty",Vector2(845,494),251,cycle_bounty)
 	bounty.set_meta("next_bounty",true)
 	button("Back",Vector2(56,580),270,leave_modes)
+	var cards_button: Button=button(ChallengeCards.MODE,Vector2(342,580),270,challenge_screen)
+	cards_button.set_meta("challenge_cards",true)
+	cards_button.disabled=online.mode==online.HOST
+	cards_button.tooltip_text=localized("Challenge Cards are for local solo play.")
 	setup_spatial_menu([code])
 	if selected_format_button and not selected_format_button.disabled: selected_format_button.grab_focus()
+
+func challenge_screen():
+	if online.mode==online.HOST: return
+	state="challenge_cards"
+	draw_menu_background(.94)
+	caption(ChallengeCards.MODE,Vector2(53,40),50)
+	caption("Three fixed solo routes. Eight short waves, then the Warden.",Vector2(56,110),18,MUTED)
+	var row := 0
+	for key in ChallengeCards.CARDS:
+		var card: Dictionary=ChallengeCards.CARDS[key]
+		var y := 158+130*row
+		menu_card(Rect2(56,y,1040,112),ICE)
+		var choose: Button=button(card.title,Vector2(76,y+16),324,pick_challenge.bind(key),selected_challenge==key)
+		choose.set_meta("challenge_card",key)
+		caption(localized("%s  /  %s")%[localized(card.map), "  /  ".join(card.loadout)],Vector2(77,y+66),16,MUTED,false)
+		var goal := localized("%d points")%card.score
+		if card.clear: goal+=localized(" + Warden clear")
+		caption(goal,Vector2(665,y+29),21,GOLD,false)
+		row+=1
+	button("Back",Vector2(56,580),270,leave_challenge_cards)
+	setup_spatial_menu()
+	if not selected_challenge.is_empty(): focus_menu_control("challenge_card",selected_challenge)
+
+func leave_challenge_cards():
+	mode_screen(difficulty_crew,mode_back_to_difficulty)
+	focus_menu_control("challenge_cards",true)
+
+func pick_challenge(key: String):
+	if online.mode==online.HOST or not ChallengeCards.CARDS.has(key): return
+	selected_challenge=key
+	var start:=ChallengeCards.config(key)
+	selected_map=start.map
+	selected_danger=start.danger
+	selected_remix=start.remix
+	difficulty_crew=1
+	pick_mode(ChallengeCards.MODE)
 
 func leave_modes():
 	if mode_back_to_difficulty:
@@ -1146,7 +1193,7 @@ func pick_mode(format: String):
 			set_local_hull(i,draft_choice(local_hull(i),0,i))
 			tracks[i]=draft_choice(tracks[i],1,i)
 			hardpoints[i]=draft_choice(hardpoints[i],2,i)
-	if format=="Seeded Flight" or (mode_back_to_difficulty and (online.mode==online.HOST or format not in ["Draft Flight","Daily Flight"])):
+	if format in ["Seeded Flight",ChallengeCards.MODE] or (mode_back_to_difficulty and (online.mode==online.HOST or format not in ["Draft Flight","Daily Flight"])):
 		difficulty_screen(difficulty_crew)
 	else:
 		crew_screen(difficulty_crew)
@@ -1164,6 +1211,10 @@ func selected_destination() -> Dictionary:
 		"Seeded Flight":
 			destination.map=seed_source.get("map",selected_map)
 			destination.danger=seed_source.get("danger",selected_danger)
+		ChallengeCards.MODE:
+			var card := ChallengeCards.config(selected_challenge)
+			destination.map=card.map
+			destination.danger=card.danger
 		"Boss Circuit": destination.circuit=selected_circuit
 		"Bounty Board": destination.map=FlightModes.BOUNTIES[selected_bounty][4]
 	return destination
@@ -1185,6 +1236,10 @@ func lock_launch_configuration():
 		draft_pool=daily.loadout
 	elif run_mode=="Draft Flight":
 		run_seed=draft_seed
+	elif run_mode==ChallengeCards.MODE:
+		var card:=ChallengeCards.config(run_challenge)
+		run_seed=card.seed
+		run_remix=card.remix
 	elif run_mode=="Seeded Flight":
 		run_seed=seed_source.seed
 		run_remix=seed_source.remix
@@ -1204,7 +1259,7 @@ func supported_share() -> bool:
 	return run_mode in ["Standard","Seeded Flight","Daily Flight","Draft Flight"] and not launch_loadouts.is_empty()
 
 func cycle_map(step := 1):
-	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
+	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]: return
 	var choices := available_maps()
 	selected_map=choices[posmod(choices.find(selected_map)+step,choices.size())]
 	save_settings()
@@ -1212,14 +1267,14 @@ func cycle_map(step := 1):
 	focus_menu_control("stage_step",step)
 
 func cycle_remix():
-	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board"]: return
+	if selected_mode in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]: return
 	selected_remix=(selected_remix+1)%REMIX_OPTIONS.size()
 	save_settings()
 	difficulty_screen(difficulty_crew)
 	focus_menu_control("setup_remix",true)
 
 func select_danger(value):
-	if selected_mode in ["Daily Flight","Seeded Flight"] or not danger_unlocked(value): return
+	if selected_mode in ["Daily Flight","Seeded Flight",ChallengeCards.MODE] or not danger_unlocked(value): return
 	selected_danger=clampi(value,0,DANGERS.size()-1)
 	save_settings()
 	difficulty_screen(difficulty_crew)
@@ -1432,6 +1487,7 @@ func request_launch(count: int):
 
 func launch_again():
 	selected_mode=run_mode
+	selected_challenge=run_challenge
 	selected_map=run_map
 	selected_remix=run_remix
 	selected_danger=run_danger
@@ -1448,6 +1504,9 @@ func launch_again():
 	launch(squad,true)
 
 func launch(count,preserve_pads=false):
+	if selected_mode==ChallengeCards.MODE:
+		if online.mode==online.HOST or not ChallengeCards.CARDS.has(selected_challenge): return
+		count=1
 	var destination := selected_destination()
 	if not danger_unlocked(destination.danger): return
 	var online_run=online.mode==online.HOST
@@ -1466,6 +1525,7 @@ func launch(count,preserve_pads=false):
 	run_map=destination.map
 	run_remix=selected_remix
 	run_mode=selected_mode
+	run_challenge=selected_challenge if run_mode==ChallengeCards.MODE else ""
 	trials.fresh()
 	run_bounty=selected_bounty
 	run_circuit=selected_circuit if run_mode=="Boss Circuit" else 0
@@ -1552,8 +1612,9 @@ func launch(count,preserve_pads=false):
 			name_key=preset[1]
 			build=preset[2]
 			weapon=preset[3]
-		elif run_mode=="Seeded Flight":
-			var from_code: Array = seed_source.loadouts[i]
+		elif run_mode in ["Seeded Flight",ChallengeCards.MODE]:
+			var config := ChallengeCards.config(run_challenge) if run_mode==ChallengeCards.MODE else seed_source
+			var from_code: Array = config.loadouts[i]
 			name_key=from_code[0]
 			build=from_code[1]
 			weapon=from_code[2]
@@ -1717,7 +1778,12 @@ func pause_run():
 
 func show_pause():
 	state="pause"
-	panel("Holding orbit","Flight paused. Your squad and the swarm are holding position.")
+	var status := "Flight paused. Your squad and the swarm are holding position."
+	if run_mode==ChallengeCards.MODE:
+		var card: Dictionary=ChallengeCards.CARDS[run_challenge]
+		status=localized("%s  /  %d of %d points%s")%[localized(card.title),score,card.score,
+			localized(" + Warden clear") if card.clear else ""]
+	panel("Holding orbit",status)
 	action("Resume flight",pause_run)
 	action("Cargo manifest",manifest)
 	action("Flight controls",pause_guide)
@@ -1926,6 +1992,7 @@ func menu_back(device := -1):
 		"options","guide","archive": hangar()
 		"difficulty": back_from_difficulty()
 		"modes": leave_modes()
+		"challenge_cards": leave_challenge_cards()
 		"replay": archive.close_replay()
 		"ship_workshop": workshop.exit()
 		"loadout_locker": locker.leave()
@@ -2909,7 +2976,7 @@ func secondary_interval(q: Dictionary, base: float) -> float:
 	return base*pow(SPLIT_RAIL_INTERVAL,split_rail_rank(q))
 
 func pets_allowed() -> bool:
-	return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board"]
+	return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
 
 func pet_price(key: String, pilot: int) -> int:
 	var q: Dictionary = pilots[pilot]
@@ -3346,7 +3413,7 @@ func warden_hull():
 	return int(465*squad+minf(1335*squad,output*18))
 
 func warden_max_hull():
-	var format_scale := .53 if run_mode=="Quick Flight" else .72 if run_mode=="Boss Circuit" else 1.0
+	var format_scale := .53 if run_mode in ["Quick Flight",ChallengeCards.MODE] else .72 if run_mode=="Boss Circuit" else 1.0
 	return warden_hull()*DANGERS[run_danger][3]*(.75 if run_danger>=5 else 1.0)*format_scale
 
 func warden_phase(e):
@@ -4253,7 +4320,7 @@ func restock(pilot=0):
 
 func equipment_available(key: String, pilot: int) -> bool:
 	if Collection.GOODS.has(key):
-		return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board"] and key in pilots[pilot].get("collection_items",[])
+		return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE] and key in pilots[pilot].get("collection_items",[])
 	if GOODS[key].size()<4: return true
 	var hull_name: String = Catalog.MASTERY_HULLS.get(GOODS[key][3],"")
 	return hull_name.is_empty() or hull_name in pilots[pilot].get("blueprints",[])
@@ -4903,6 +4970,8 @@ func show_results():
 	var difficulty := localized("NIGHTMARE") if run_danger==6 else localized("DANGER %d")%run_danger
 	var format_name: String=localized(run_mode)
 	if run_mode=="Boss Circuit": format_name+=" / "+localized(FlightModes.CIRCUIT_NAMES[run_circuit])
+	if run_mode==ChallengeCards.MODE:
+		format_name=localized(ChallengeCards.CARDS[run_challenge].title)
 	caption("  /  ".join([localized(run_map),format_name,difficulty]),Vector2(56,133),17,MUTED,false)
 	menu_card(Rect2(56,184,438,220),ICE)
 	menu_card(Rect2(514,184,582,220),GOLD)
@@ -4923,6 +4992,13 @@ func show_results():
 		var position=Vector2(538+i%3*184,208+int(i/3)*91)
 		caption(metrics[i][0],position,13,MUTED)
 		caption(metrics[i][1],position+Vector2(0,20),30)
+	if run_mode==ChallengeCards.MODE:
+		var card: Dictionary=ChallengeCards.CARDS[run_challenge]
+		var met := ChallengeCards.complete(run_challenge,score,won)
+		var progress := localized("%d / %d points")%[score,card.score]
+		if card.clear: progress+=localized(" / Warden cleared") if won else localized(" / Warden not cleared")
+		caption(localized("CARD COMPLETE") if met else localized("CARD NOT COMPLETE"),Vector2(538,425),17,ICE if met else GOLD,false)
+		caption(progress,Vector2(538,456),15,MUTED,false)
 	if unlocked_danger>result_view.get("unlocked_before",unlocked_danger): caption(localized("DANGER %d UNLOCKED")%unlocked_danger,Vector2(56,432),17,GOLD)
 	elif not result_view.get("nightmare_before",true) and danger_unlocked(6): caption("NIGHTMARE UNLOCKED",Vector2(56,432),17,GOLD)
 	elif run_danger==5: caption(localized("NIGHTMARE PROGRESS: %d / 10 UNIQUE CLEARS")%mini(10,nightmare_progress()),Vector2(56,432),17,GOLD)

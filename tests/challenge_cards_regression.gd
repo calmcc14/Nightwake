@@ -1,0 +1,92 @@
+extends SceneTree
+const Deck=preload("res://FlightDeck.tscn")
+const Cards=preload("res://scripts/challenge_cards.gd")
+var g
+var checks:=0
+var failures:=0
+
+func _initialize(): call_deferred("run")
+
+func expect(ok: bool, why: String):
+	checks+=1
+	if not ok:
+		failures+=1
+		push_error(why)
+
+func labels() -> Array:
+	return g.ui.get_children().filter(func(n): return n is Label).map(func(n): return n.text)
+
+func control(meta: String, value) -> Button:
+	for b in g.buttons:
+		if b.has_meta(meta) and b.get_meta(meta)==value: return b
+	return null
+
+func run():
+	var deck=Deck.instantiate()
+	g=deck.get_node("GameViewport/FlightGame")
+	g.settings_path="user://challenge-cards-%d.cfg"%OS.get_process_id()
+	root.add_child(deck)
+	await process_frame
+	g.set_physics_process(false)
+	g.set_process(false)
+	g.sound=false
+	g.music=false
+	g.mode_screen(1,false)
+	expect(control("challenge_cards",true)!=null,"Flight Modes opens the separate Challenge Cards library")
+	control("challenge_cards",true).pressed.emit()
+	expect(g.state=="challenge_cards","The button opens the card library")
+	for key in Cards.CARDS:
+		var card: Dictionary=Cards.CARDS[key]
+		expect(control("challenge_card",key)!=null,"Card present: "+key)
+		control("challenge_card",key).pressed.emit()
+		expect(g.state=="difficulty" and g.difficulty_crew==1,"Card opens solo launch briefing")
+		expect(not g.locker.allowed(0),"Locker cannot replace a card preset")
+		g.cycle_map()
+		g.cycle_remix()
+		g.select_danger(1)
+		g.launch(3)
+		var preset := Cards.config(key)
+		expect(g.squad==1 and g.launch_loadouts==preset.loadouts,"Card always launches its exact solo loadout")
+		expect(g.run_map==preset.map and g.run_danger==preset.danger and g.run_remix==preset.remix and g.run_seed==preset.seed,"Card launches fixed stage, difficulty, Warden and seed")
+		expect(g.survival_waves()==8 and g.boss_start_time()==176.0,"Card is an eight-wave route")
+		expect(not g.supported_share() and not g.pets_allowed(),"NW1 sharing and account-dependent pets are not part of a challenge")
+		var checkpoint: Dictionary=g.FlightSave.read(g.settings_path,false)
+		expect(checkpoint.get("run_challenge")==key,"Checkpoint preserves card identity")
+		var invalid:=checkpoint.duplicate(true)
+		invalid.run_seed+=1
+		expect(not Cards.valid_checkpoint(invalid,false) and not Cards.valid_checkpoint(checkpoint,true),"Mismatched or online challenge checkpoints are rejected")
+		g.hangar()
+		g.restore_flight(checkpoint)
+		expect(g.run_challenge==key and g.run_mode==Cards.MODE,"Restoring from the on-disk checkpoint retains challenge identity")
+		expect(not Cards.complete(key,card.score-1,true),"Below-threshold result is never a completion")
+		g.score=card.score
+		g.finish(false)
+		expect(("CARD NOT COMPLETE" if card.clear else "CARD COMPLETE") in labels(),"Results evaluate score and Warden condition separately")
+		g.launch_again()
+		expect(g.run_challenge==key and g.run_seed==preset.seed and g.launch_loadouts==preset.loadouts,"Retry uses the same card and fixed seed")
+		if card.clear:
+			g.score=card.score-1500
+			g.age=175.99
+			g.next_dock=198.0
+			g.advance(.02)
+			expect(g.swarm.any(func(e): return e.kind=="warden"),"The real short-flight path spawns the Warden after wave eight")
+			for e in g.swarm:
+				if e.kind=="warden": e.hp=0.0
+			g.advance(.016)
+			expect(g.state=="results" and "CARD COMPLETE" in labels(),"The real Warden clear plus score reaches Ringbreaker objective")
+		g.hangar()
+		g.challenge_screen()
+	g.FlightSave.remove(g.settings_path,false)
+	g.mode_screen(1,false)
+	var line: LineEdit=g.ui.get_children().filter(func(x): return x is LineEdit)[0]
+	line.text=g.FlightModes.share_code(101,"Heliopause",0,0,[["Scout","Railgunner","Magnet Launcher"]])
+	var feedback:=Label.new()
+	g.use_seed_code(line,feedback)
+	feedback.free()
+	g.launch(1)
+	expect(g.run_mode=="Seeded Flight" and g.run_challenge=="" and g.run_seed==101 and g.supported_share(),"Existing NW1 codes remain ordinary shareable seeded flights")
+	g.FlightSave.remove(g.settings_path,false)
+	deck.queue_free()
+	await process_frame
+	print("Challenge Cards: ",checks-failures,"/",checks," checks passed.")
+	quit(1 if failures else 0)

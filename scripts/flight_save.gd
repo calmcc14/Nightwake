@@ -2,12 +2,13 @@ extends RefCounted
 ## Saves the authoritative simulation; weapon references are reattached to live target arrays on resume.
 
 const VERSION = 3
+const ChallengeCards=preload("res://scripts/challenge_cards.gd")
 const EXPANSION_FIELDS = {
 	"run_remix":0,"encountered":[],"secret_key":false,"secret_encounter":false,
 	"wave_delay":0,"contract_pick":"","last_call":false,"pilot_pings":[],"crew_stash":0,
 	"run_mode":"Standard","endless_started":false,"circuit_step":0,"run_bounty":0,
 	"run_circuit":0,"circuit_splits":[],"circuit_fight_start":-1.0,
-	"run_seed":0,"launch_loadouts":[],"queued_route":0,"run_route_pool":[],"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
+	"run_seed":0,"run_challenge":"","launch_loadouts":[],"queued_route":0,"run_route_pool":[],"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
 	"run_transmissions":[],"couriers_caught":0,"clean_contracts":0,"radio_line":"","radio_left":0.0
 }
 const FIELDS = [
@@ -111,6 +112,7 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 	if not data.rng_state is int or not data.rng_seed is int: return {}
 	if not data.run_danger is int or data.run_danger < 0 or data.run_danger > 6: return {}
 	if not data.get("run_mode","Standard") in preload("res://scripts/flight_modes.gd").FORMATS: return {}
+	if not ChallengeCards.valid_checkpoint(data,online): return {}
 	# No Warden course or split times were stored before v4.7. An unknown legacy split (-1)
 	# may be displayed, but NaN, infinity or malformed values must never become a record.
 	var course = data.get("run_circuit",0)

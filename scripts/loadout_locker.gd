@@ -1,6 +1,6 @@
 extends RefCounted
 ## Preferences belong to a seat on this device, not to a run or a remote network identity.
-const FIXED=["Bounty Board","Seeded Flight","Daily Flight","Draft Flight"]
+const FIXED=["Bounty Board","Seeded Flight","Challenge Cards","Daily Flight","Draft Flight"]
 const PL={"Loadout Locker":"Szafka pilota","Locker":"Szafka","PILOT %02d  /  LOADOUT LOCKER":"PILOT %02d  /  SZAFKA","Current outfit":"Obecne wyposa\u017cenie","Save the current outfit or equip one of this pilot's three favorites.":"Zapisz obecny zestaw lub wybierz jeden z trzech ulubionych zestaw\u00f3w pilota.","Optional name for this outfit":"Opcjonalna nazwa zestawu","FAVORITE %d":"ZESTAW %d","Empty slot":"Puste miejsce","Outfit unavailable":"Zestaw niedost\u0119pny","Equip":"Za\u0142\u00f3\u017c","Save here":"Zapisz tutaj","Replace":"Zast\u0105p","Back":"Wstecz","Keep favorite":"Zachowaj zestaw","Replace favorite":"Zast\u0105p zestaw","Replace favorite %d?":"Zast\u0105pi\u0107 zestaw %d?","Current favorite":"Zapisany zestaw","New favorite":"Nowy zestaw","Saved":"Zapisano","Could not save. Favorite unchanged.":"Nie zapisano. Zestaw pozosta\u0142 bez zmian.","Not available for this flight.":"Niedost\u0119pne w tym locie."}
 var game
 var baseline:Array=[]

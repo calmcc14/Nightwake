@@ -12,6 +12,7 @@ const FORMATS := {
 	"Blackout Run": [19,30,"Fly through darkness with hazard lights and audio warnings."],
 	"Bounty Board": [1,38,"Attempt a short contract with a preset ship."],
 	"Test Range": [0,30,"Practice with your loadout and replaceable targets."],
+	"Challenge Cards": [8,22,"Fly a fixed solo route and beat its score target."],
 	"Seeded Flight": [19,30,"Use a shared flight code to repeat a starting lineup."]
 }
 const CIRCUIT := ["lighthouse","splitter","furnace","warden"]
