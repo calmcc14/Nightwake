@@ -7,7 +7,8 @@ def run(tap,get,put,frame,word,row,read_sram,write_sram,reboot,pic):
  for i,n in enumerate(old):write_sram(i,n)
  assert [read_sram(i) for i in range(10)]==old
  reboot();assert get('unlocked')==4 and word('record')==424 and word('clean_medals')==17
- tap('up');assert get('state')==14 and 'EMPTY' in row(4)
+ assert 'HULL 4  SCRAP CANNON' in row(11)
+ tap('up');assert get('state')==14 and 'EMPTY' in row(4) and 'HULL' not in row(5) and 'HULL 4' in row(9)
  tap('a');assert get('state')==14 and 'EMPTY' in row(11)
  tap('select');assert 'SAVED TO CARTRIDGE' in row(11) and 'RAIL / CAMPAIGN' in row(4)
  a1=[read_sram(i) for i in range(16,21)]
@@ -16,7 +17,9 @@ def run(tap,get,put,frame,word,row,read_sram,write_sram,reboot,pic):
  assert get('route')==1 and get('ship')==1 and get('circuit')==2
  tap('up');tap('right');tap('select');assert 'SWIFT / GAUNTLET' in row(4) and 'CROSSCUT' in row(5)
  assert [read_sram(i) for i in range(26,31)]==[0xb3,1,21,234,0xb3^1^21^0x59]
+ assert 'HULL 3' in row(5) and 'HULL 3' in row(9)
  tap('left');tap('select');assert get('state')==15 and 'REPLACE THIS CARD?' in row(11)
+ assert 'HULL 4' in row(5) and 'HULL 3' in row(9)
  pic('pilot-cards-confirm');tap('b');assert get('state')==14 and 'RAIL / CAMPAIGN' in row(4)
  assert [read_sram(i) for i in range(16,21)]==a1
  tap('select');tap('a');assert get('state')==14 and 'SWIFT / GAUNTLET' in row(4)
@@ -40,7 +43,7 @@ def run(tap,get,put,frame,word,row,read_sram,write_sram,reboot,pic):
  assert [read_sram(i) for i in range(10)]==old and get('unlocked')==4 and word('record')==424 and word('clean_medals')==17
  # Recall leads to an actual campaign launch. The HUD warns in text, independent of palette.
  tap('a');tap('start');frame(3)
- assert get('state')==1 and 'SCR  000' in row(0) and 'LOW' not in row(0)
+ assert get('state')==1 and get('hull')==5 and 'SCR  000' in row(0) and 'LOW' not in row(0)
  put('hull',1);frame(3)
  assert 'LOW S000' in row(0)
  put('hull',2);frame(3)

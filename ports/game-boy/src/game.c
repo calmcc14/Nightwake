@@ -180,6 +180,7 @@ static void draw(void){
    str("2  ");str(bosses[circuit_boss(1)]);row(9);
   }else if(route==2)text(8,0,"LINK VS / SOLO TRIAL");else text(8,2,"10 STAGE CAMPAIGN");
   pos=2;str("PILOT: ");str(route==2?ships[0]:ships[ship]);row(10);
+  if(route!=2){str("HULL ");num(hp_ship[ship],1);str("  SCRAP CANNON");row(11);}
   text(12,2,route==2?"START: LINK MENU":"START: LAUNCH");
   text(13,2,route==2?"A: CHANGE MODE":"A: MODE   B: SHIP");
   if(route!=2)text(14,2,route?"SELECT: CIRCUIT":"SELECT: CONTINUE");
@@ -191,10 +192,12 @@ static void draw(void){
   text(3,1,"STORED SETUP");
   if(val==255)text(4,2,"EMPTY");else{
    pos=2;str(ships[val&3]);str(" / ");str(val&4?"GAUNTLET":"CAMPAIGN");row(4);
-   if(val&4){pos=2;str(circuit_label[val>>3]);row(5);}
+   if(val&4){pos=2;str(circuit_label[val>>3]);}
+   pos=13;str("HULL ");num(hp_ship[val&3],1);row(5);
   }
   text(7,1,"CURRENT SETUP");pos=2;str(ships[ship]);str(" / ");str(route?"GAUNTLET":"CAMPAIGN");row(8);
-  if(route){pos=2;str(circuit_label[circuit]);row(9);}
+  if(route){pos=2;str(circuit_label[circuit]);}
+  pos=13;str("HULL ");num(hp_ship[ship],1);row(9);
   if(state==CARD_CONFIRM){text(11,1,"REPLACE THIS CARD?");text(13,1,"B: KEEP OLD CARD");text(15,1,"A: CONFIRM REPLACE");}
   else{
    text(11,1,card_note==1?"SAVED TO CARTRIDGE":card_note==2?"CARD IS EMPTY":card_note==3?"SAVE FAILED":"L/R: SELECT CARD");
