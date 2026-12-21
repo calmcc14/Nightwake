@@ -167,7 +167,7 @@ func draw():
 		gear_list.item_selected.connect(select_gear)
 		gear_list.item_activated.connect(select_gear)
 		g.button("Reset selected mount",gear_area+Vector2(0,310),360,reset_mount)
-		g.caption("Previews don't buy or equip items.",gear_area+Vector2(0,351),14,g.MUTED,false)
+		g.caption("Release on the board to place. Esc cancels a drag.",gear_area+Vector2(0,351),14,g.MUTED,false)
 	populate_gear("")
 	g.button("Pilot %02d  /  Switch pilot"%(seat+1),Vector2(464,137),239,switch_design.bind(false))
 	previous_ship_btn=g.button("<",Vector2(464,180),43,switch_design.bind(true,-1))
@@ -342,6 +342,9 @@ func toggle_cursor():
 	update_view("Move with arrows or D-pad. Space / A applies the tool." if pad_mode else "Cursor released.")
 
 func handle_editor_input(event: InputEvent) -> bool:
+	if dragging and tool=="Mount" and not quick_eraser and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		finish_pointer(false)
+		return true
 	if dragging and is_instance_valid(board):
 		if event is InputEventScreenTouch and event.pressed and event.index!=pointer_source:
 			if not board.get_global_rect().has_point(event.position):finish_pointer(false)
@@ -471,6 +474,9 @@ func board_input(event: InputEvent):
 		if event.pressed:
 			if not dragging:start_stroke(event.position,false,event.index)
 		elif pointer_source==event.index:
+			if event.canceled:
+				finish_pointer(false)
+				return
 			var cell:=Vector2i((event.position/12.0).floor())
 			if inside_board(cell):stroke_to(cell,false)
 			finish_pointer(inside_board(cell))
@@ -504,11 +510,16 @@ func stroke_to(cell: Vector2i, erase: bool):
 func end_stroke():
 	finish_pointer(true)
 
-func finish_pointer(commit_shape: bool):
+func finish_pointer(commit: bool):
 	if not dragging:return
-	if commit_shape and not quick_eraser and tool in Paint.SHAPES:apply_shape(stroke_origin,last_cell)
+	if commit and not quick_eraser and tool in Paint.SHAPES:apply_shape(stroke_origin,last_cell)
 	dragging=false
 	pointer_source=-3
+	if not commit and tool=="Mount" and not quick_eraser:
+		draft=action_before
+		action_before={}
+		update_view("Mount move canceled.")
+		return
 	record(action_before)
 	action_before={}
 
