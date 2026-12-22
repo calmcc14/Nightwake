@@ -125,6 +125,26 @@ func run():
 	await capture_png("flight-recorder-transport")
 	a.close_replay()
 	check(g.state=="archive" and a.replay_time_label==null,"Back returns to the archive and discards the readout reference")
+	var original_clips:String=var_to_str(a.clips)
+	a.open_replay(0,false)
+	var prior:Button=g.buttons.filter(func(b):return b.get_meta("recorder","")=="previous_clip")[0]
+	var upcoming:Button=g.buttons.filter(func(b):return b.get_meta("recorder","")=="next_clip")[0]
+	check(prior.disabled and not upcoming.disabled,"First clip disables previous, without wrapping")
+	a.update_replay(1.25)
+	click(upcoming)
+	check(a.replay_index==1 and a.replay_paused and is_zero_approx(a.replay_clock) and a.replay_frame_index==0,"Mouse changes clip at the first frame without autoplay")
+	prior=g.buttons.filter(func(b):return b.get_meta("recorder","")=="previous_clip")[0]
+	upcoming=g.buttons.filter(func(b):return b.get_meta("recorder","")=="next_clip")[0]
+	check(upcoming.disabled and prior.has_focus(),"End of collection keeps controller focus on available direction")
+	pad(JOY_BUTTON_A)
+	check(a.replay_index==0 and a.replay_paused and var_to_str(a.clips)==original_clips,"Controller changes back without altering saved clip data")
+	a.close_replay()
+	check(g.state=="archive","Changing clips still returns to the archive")
+	a.open_replay(0,true)
+	a.switch_replay(1)
+	check(a.return_to_results and a.replay_index==1,"Changing clips preserves a results origin")
+	a.close_replay()
+	check(g.state=="results","Changing clips still returns to results")
 	for pg in 3:
 		a.show("Wing Links",pg)
 		var labels=g.ui.get_children().filter(func(n):return n is Label)
