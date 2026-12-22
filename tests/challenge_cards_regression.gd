@@ -79,6 +79,25 @@ func run():
 		g.restore_flight(checkpoint)
 		expect(g.run_challenge==key and g.run_mode==Cards.MODE,"Restoring from the on-disk checkpoint retains challenge identity")
 		expect(not Cards.complete(key,card.score-1,true),"Below-threshold result is never a completion")
+		if key=="slipstream":
+			const sentinel := 73
+			expect(Cards.try_record(g.settings_path,key,sentinel),"Existing card record fixture")
+			g.score=35
+			g.show_pause()
+			var checkpoint_before: Dictionary=g.FlightSave.read(g.settings_path,false)
+			control("challenge_retry",true).pressed.emit()
+			expect(g.state=="challenge_retry_confirm" and control("challenge_retry_cancel",true).has_focus(),"Retry needs confirmation and defaults to Cancel")
+			control("challenge_retry_cancel",true).pressed.emit()
+			expect(g.state=="pause" and g.score==35 and g.FlightSave.read(g.settings_path,false)==checkpoint_before,"Cancel preserves active score and checkpoint")
+			expect(Cards.best_score(g.settings_path,key)==sentinel,"Cancel leaves the existing record unchanged")
+			control("challenge_retry",true).pressed.emit()
+			g.menu_back(-1)
+			expect(g.state=="pause" and g.score==35 and g.FlightSave.read(g.settings_path,false)==checkpoint_before,"Back also cancels without mutating the checkpoint")
+			control("challenge_retry",true).pressed.emit()
+			control("challenge_retry_accept",true).pressed.emit()
+			expect(g.state=="flight" and g.score==0 and g.run_challenge==key and g.run_seed==preset.seed and g.launch_loadouts==preset.loadouts,"Confirmed retry starts a fresh run with the exact card kit and seed")
+			expect(Cards.best_score(g.settings_path,key)==sentinel,"Confirmed retry does not bank the discarded attempt")
+			expect(g.FlightSave.read(g.settings_path,false).get("score",-1)==0,"Confirmed retry writes the fresh checkpoint")
 		g.score=card.score-1
 		g.show_pause()
 		var pause_text := "1 point remaining  /  Warden still required" if card.clear else "1 point remaining"
@@ -95,7 +114,7 @@ func run():
 		expect(not Cards.try_record(g.settings_path,key,card.score-1) and not Cards.try_record(g.settings_path,key,card.score),"Lower and tied scores cannot replace a record")
 		expect(Cards.try_record(g.settings_path,key,card.score+1) and Cards.best_score(g.settings_path,key)==card.score+1,"A strictly higher score overwrites and reloads")
 		expect(Cards.best_score(g.settings_path+"-other",key)==-1,"Different settings profile does not share the record")
-		g.launch_again()
+		control("challenge_retry_result",true).pressed.emit()
 		expect(g.run_challenge==key and g.run_seed==preset.seed and g.launch_loadouts==preset.loadouts,"Retry uses the same card and fixed seed")
 		if card.clear:
 			g.score=card.score-1500

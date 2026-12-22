@@ -1885,6 +1885,9 @@ func show_pause():
 		else: action("Reset practice targets",reset_training_targets.bind(true))
 		action("Return to hangar",hangar)
 		return
+	if run_mode==ChallengeCards.MODE and not online.running:
+		action("Retry card",confirm_card_retry)
+		buttons.back().set_meta("challenge_retry",true)
 	if online.mode!=online.GUEST:
 		action("End this run",confirm_end_run.bind(show_pause))
 		if endless_started: action("Cash out",finish.bind(true))
@@ -1895,6 +1898,23 @@ func chicken_menu_action(investigate: bool):
 	resume()
 	if investigate: ChickenEvent.accept(self,e)
 	else: ChickenEvent.leave(self,e,false)
+
+func confirm_card_retry():
+	if state!="pause" or run_mode!=ChallengeCards.MODE or online.running: return
+	state="challenge_retry_confirm"
+	panel("Retry this card?","Restarting replaces this attempt. Card records stay unchanged.")
+	cancel_confirmation=show_pause
+	action("Cancel",show_pause)
+	buttons.back().set_meta("challenge_retry_cancel",true)
+	action("Restart card",retry_challenge_card)
+	buttons.back().set_meta("challenge_retry_accept",true)
+
+func retry_challenge_card():
+	if run_mode!=ChallengeCards.MODE or online.running or not ChallengeCards.CARDS.has(run_challenge): return
+	if state not in ["results","challenge_retry_confirm"]: return
+	selected_mode=ChallengeCards.MODE
+	selected_challenge=run_challenge
+	launch(1,true)
 
 func confirm_end_run(return_to: Callable):
 	panel("End this run?","Ending the run clears its saved flight.")
@@ -5135,7 +5155,10 @@ func show_results():
 	elif run_danger==5: caption(localized("NIGHTMARE PROGRESS: %d / 10 UNIQUE CLEARS")%mini(10,nightmare_progress()),Vector2(56,432),17,GOLD)
 	if result_view.get("new_rig",false): caption("INTERCEPTOR UNLOCKED    /    Select it in the crew hangar.",Vector2(56,466),17,ICE)
 	if not online.running:
-		button("Launch again",Vector2(56,544),280,launch_again,true)
+		if is_card:
+			button("Retry card",Vector2(56,544),280,retry_challenge_card,true).set_meta("challenge_retry_result",true)
+		else:
+			button("Launch again",Vector2(56,544),280,launch_again,true)
 		button("Return to hangar",Vector2(352,544),280,hangar)
 	elif online.mode==online.HOST:
 		button("Launch again",Vector2(56,544),280,launch_again,true)
