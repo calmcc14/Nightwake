@@ -11,8 +11,10 @@ static func line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 		result.append(Vector2i(Vector2(a).lerp(Vector2(b),float(i)/span).round()))
 	return result
 
-static func shape(tool: String, a:Vector2i, b:Vector2i) -> Array[Vector2i]:
+static func shape(tool: String, a:Vector2i, b:Vector2i, filled := false) -> Array[Vector2i]:
 	if tool=="Line": return line(a,b)
+	if filled and tool in ["Rectangle","Ellipse"]:
+		return fill_outline(shape(tool,a,b))
 	if tool=="Ellipse": return ellipse(a,b)
 	var pixels: Array[Vector2i]=[]
 	var r:=Rect2i(a,b-a).abs()
@@ -22,6 +24,18 @@ static func shape(tool: String, a:Vector2i, b:Vector2i) -> Array[Vector2i]:
 	for y in range(r.position.y+1,r.end.y):
 		pixels.append(Vector2i(r.position.x,y))
 		if r.position.x!=r.end.x:pixels.append(Vector2i(r.end.x,y))
+	return pixels
+
+# Filling the raster outline keeps the exact same silhouette on small shapes.
+static func fill_outline(outline: Array[Vector2i]) -> Array[Vector2i]:
+	var rows: Dictionary={}
+	for point in outline:
+		var extent: Vector2i=rows.get(point.y,Vector2i(point.x,point.x))
+		rows[point.y]=Vector2i(mini(extent.x,point.x),maxi(extent.y,point.x))
+	var pixels: Array[Vector2i]=[]
+	for y in rows:
+		var extent: Vector2i=rows[y]
+		for x in range(extent.x,extent.y+1): pixels.append(Vector2i(x,y))
 	return pixels
 
 # Sample both axes to retain shallow and steep sides without duplicate pixels.

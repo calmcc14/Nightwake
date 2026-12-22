@@ -30,6 +30,7 @@ var stroke_origin := Vector2i(-1,-1)
 var shape_anchor := Vector2i(-1,-1)
 var show_grid := true
 var brush_radius := 1
+var solid_shapes := false
 var paint_buttons: Dictionary={}
 var grid_btn: Button
 var width_btn: Button
@@ -62,6 +63,7 @@ var copy_source_index:=0
 func _init(deck): g=deck
 
 func open():
+	solid_shapes=false
 	show_grid=Livery.grid_visible(g.settings_path)
 	shelf="gear"
 	seat=0
@@ -355,7 +357,12 @@ func update_view(message := ""):
 		b.add_theme_color_override("font_color",g.GOLD if name==tool else g.WHITE)
 		b.add_theme_stylebox_override("normal",g.box(Color("#254653"),g.GOLD) if name==tool else g.box(g.INK,Color("#405069")))
 	grid_btn.text="Grid  /  "+("On" if show_grid else "Off")
-	width_btn.text="Size  /  %d px"%(brush_radius*2+1)
+	if tool in ["Rectangle","Ellipse"]:
+		width_btn.text="Shape  /  "+("Solid" if solid_shapes else "Outline")
+		width_btn.tooltip_text="Toggle a solid silhouette or an outline for rectangles and ellipses."
+	else:
+		width_btn.text="Size  /  %d px"%(brush_radius*2+1)
+		width_btn.tooltip_text="Change the size of the brush, chisel and eraser."
 	mirror_btn.text="Mirror  /  "+("On" if mirror else "Off")
 	undo_btn.disabled=undo_stack.is_empty()
 	redo_btn.disabled=redo_stack.is_empty()
@@ -376,6 +383,11 @@ func toggle_grid():
 	else: update_view("Couldn't save the grid setting.")
 
 func cycle_width():
+	if tool in ["Rectangle","Ellipse"]:
+		finish_pointer(false)
+		solid_shapes=not solid_shapes
+		update_view("Solid shapes selected." if solid_shapes else "Shape outlines selected.")
+		return
 	brush_radius=(brush_radius+1)%3
 	update_view("Brush, chisel and eraser width: %d px."%(brush_radius*2+1))
 
@@ -589,13 +601,16 @@ func shape_points() -> Array[Vector2i]:
 	var origin:=stroke_origin if dragging and not quick_eraser else shape_anchor
 	if not tool in Paint.SHAPES or not inside_board(origin) or not inside_board(cursor):return []
 	var out: Array[Vector2i]=[]
-	for pos in Paint.shape(tool,origin,cursor):
+	var seen: Dictionary={}
+	for pos in Paint.shape(tool,origin,cursor,solid_shapes):
 		for q in images_of(pos):
-			if Livery.on_hull(q,model):out.append(q)
+			if not seen.has(q) and Livery.on_hull(q,model):
+				seen[q]=true
+				out.append(q)
 	return out
 
 func apply_shape(a: Vector2i, b: Vector2i):
-	for cell in Paint.shape(tool,a,b):write_pixel(cell,false)
+	for cell in Paint.shape(tool,a,b,solid_shapes):write_pixel(cell,false)
 
 func images_of(cell: Vector2i) -> Array[Vector2i]:
 	if mirror:return [cell,Vector2i(cell.x,Livery.SIZE-1-cell.y)]
