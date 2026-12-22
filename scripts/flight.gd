@@ -4709,6 +4709,10 @@ func draw_dock():
 					var shortfall := localized("Need %d more scrap")%(price-int(q.wallet))
 					notes.push_front(shortfall)
 					tooltip+="\n"+shortfall
+				elif not inactive:
+					var balance := localized("%d scrap left after buying")%(int(q.wallet)-price)
+					notes.push_front(balance)
+					tooltip+="\n"+balance
 				if not notes.is_empty():
 					var cost=caption("  /  ".join(notes),Vector2(x+17,y+48),13,ROSE,false)
 					cost.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS

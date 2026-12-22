@@ -58,13 +58,22 @@ func run():
 	dock_control("lock","Ballast plate").pressed.emit()
 	check("Ballast plate" not in q.locked_items and dock_control("lock","Ballast plate").text=="Reserve","Release makes the offer rerollable again")
 	g.dock[0].stock=["Ballast plate","Glass lens","Emberling"]
-	g.show_shop()
 	q.wallet=100
+	g.show_shop()
 	var price: int=g.price_for("Ballast plate")
+	check(has_note("%d scrap left after buying"%(100-price)), "Affordable gear shows the remaining balance without hover")
+	var lens_price: int=g.price_for("Glass lens")
+	check("%d scrap left after buying"%(100-lens_price) in offer("Glass lens").tooltip_text,"Each tooltip previews its own purchase balance")
+	var pet_price: int=g.price_for("Emberling")
+	check("%d scrap left after buying"%(100-pet_price) in offer("Emberling").tooltip_text,"Pet purchases preview their balance too")
 	offer("Ballast plate").pressed.emit()
 	check(q.wallet==100-price and q.cargo["Ballast plate"]==2,"Existing buy action still buys correct priced gear")
+	q.wallet=lens_price
+	g.show_shop()
+	check(not offer("Glass lens").disabled and "0 scrap left after buying" in offer("Glass lens").tooltip_text,"Exact funds display zero and still allow purchase")
 	q.wallet=0
 	g.show_shop()
+	check("Need %d more scrap"%lens_price in offer("Glass lens").tooltip_text and "left after buying" not in offer("Glass lens").tooltip_text,"Unaffordable offers show the exact shortfall instead of a negative balance")
 	check(has_note("Need ") and offer("Glass lens").disabled,"Unaffordable offer still shows shortfall and cannot be bought")
 	g.FlightSave.remove(g.settings_path,false)
 	deck.queue_free()
