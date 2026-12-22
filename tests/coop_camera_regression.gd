@@ -49,6 +49,30 @@ func run() -> void:
 		quit(1)
 		return
 	check(not game.coop_split_active,"Ships begin in the shared view")
+	var sites_before: Array = game.stage_sites
+	game.stage_sites=[]
+	var before_p2: Vector2 = game.pilots[1].p
+	var before_p1: Vector2 = game.pilots[0].p
+	key(KEY_RIGHT,true)
+	key(KEY_RIGHT,false)
+	Input.flush_buffered_events()
+	check(not Input.is_key_pressed(KEY_RIGHT),"A quick pair is released before the physics frame")
+	check(game.keyboard_direction(1)==Vector2.RIGHT and game.keyboard_direction(0)==Vector2.ZERO,"A quick arrow tap is buffered only for the couch co-op wingmate")
+	for frame in 5: await physics_frame
+	check(game.pilots[1].p.x>before_p2.x+3 and game.pilots[0].p.distance_to(before_p1)<0.1 and game.pilots[1].boost<=0.0 and game.pilots[1].cool==0.0,"A short arrow moves Pilot 2 without moving Pilot 1 or dashing")
+	key(KEY_LEFT,true)
+	key(KEY_LEFT,false)
+	Input.flush_buffered_events()
+	check(game.keyboard_direction(1)==Vector2.LEFT,"Opposite tap takes effect without a stale opposing buffer")
+	for frame in 10: await physics_frame
+	check(game.keyboard_direction(1)==Vector2.ZERO,"Released short taps expire")
+	key(KEY_RIGHT,true)
+	key(KEY_RIGHT,false)
+	Input.flush_buffered_events()
+	game.pause_run()
+	game.resume()
+	check(game.keyboard_direction(1)==Vector2.ZERO,"Pause and resume discard buffered steering")
+	game.stage_sites=sites_before
 	var initial_gap: float = game.pilots[1].p.x-game.pilots[0].p.x
 	key(KEY_A,true)
 	key(KEY_RIGHT,true)

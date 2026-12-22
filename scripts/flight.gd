@@ -594,6 +594,7 @@ func cue(key, volume=-9.0, pitch=1.0):
 	if flight_network!=null: flight_network.record_cue(key,volume,pitch)
 
 func clear_ui():
+	if state!="flight": clear_couch_arrow_taps()
 	if state!="flight": clear_touch_sticks()
 	controller_keyboard=null
 	menu_parent=ui
@@ -1975,6 +1976,7 @@ func _notification(what):
 		if not is_node_ready(): return
 		clear_touch_sticks()
 		nes_select_held.clear()
+		clear_couch_arrow_taps()
 		if state=="ship_workshop": workshop.finish_pointer(false)
 		if state=="flight" and not online.running:
 			pause_run() # Pauses and immediately checkpoints the local flight.
@@ -1987,6 +1989,8 @@ func _notification(what):
 
 func _input(event):
 	if is_queued_for_deletion() or state=="versus": return
+	if event is InputEventKey and state=="flight" and squad>1 and not online.running and MENU_ARROWS.has(event.keycode):
+		track_couch_arrow(event)
 	if state=="ship_workshop" and workshop.handle_editor_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2338,6 +2342,36 @@ func pad_direction(device: int) -> Vector2:
 		if Input.is_joy_button_pressed(device,control): direction+=MENU_DPAD[control]
 	return direction.limit_length(1)
 
+# A very brief on/off pair can occur entirely between physics frames.
+# Buffer only short taps; held keys and other input devices remain unchanged.
+const COUCH_ARROW_TAP_MS := 40
+const COUCH_ARROW_BUFFER_SECONDS := .11
+const COUCH_OPPOSITE_ARROW := {KEY_UP: KEY_DOWN, KEY_DOWN: KEY_UP, KEY_LEFT: KEY_RIGHT, KEY_RIGHT: KEY_LEFT}
+var couch_arrow_down := {}
+var couch_arrow_buffer := {}
+
+func clear_couch_arrow_taps():
+	couch_arrow_down.clear()
+	couch_arrow_buffer.clear()
+
+func track_couch_arrow(event: InputEventKey):
+	if event.echo: return
+	var code := event.keycode
+	var now := Time.get_ticks_msec()
+	if event.pressed:
+		couch_arrow_down[code]=now
+		couch_arrow_buffer.erase(COUCH_OPPOSITE_ARROW[code])
+	elif couch_arrow_down.has(code):
+		var elapsed: int = now-int(couch_arrow_down[code])
+		couch_arrow_down.erase(code)
+		if elapsed<=COUCH_ARROW_TAP_MS:
+			couch_arrow_buffer[code]=COUCH_ARROW_BUFFER_SECONDS
+		else:
+			couch_arrow_buffer.erase(code)
+
+func flight_arrow(code: Key, allow_buffer: bool) -> bool:
+	return Input.is_key_pressed(code) or (allow_buffer and float(couch_arrow_buffer.get(code,0.0))>0.0)
+
 func keyboard_direction(i) -> Vector2:
 	var x=0.0
 	var y=0.0
@@ -2345,8 +2379,9 @@ func keyboard_direction(i) -> Vector2:
 		x=int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A))
 		y=int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W))
 	if i==1 or squad==1 or online.running:
-		x+=int(Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_LEFT))
-		y+=int(Input.is_key_pressed(KEY_DOWN))-int(Input.is_key_pressed(KEY_UP))
+		var allow_buffer: bool = i==1 and state=="flight" and squad>1 and not online.running
+		x+=int(flight_arrow(KEY_RIGHT,allow_buffer))-int(flight_arrow(KEY_LEFT,allow_buffer))
+		y+=int(flight_arrow(KEY_DOWN,allow_buffer))-int(flight_arrow(KEY_UP,allow_buffer))
 	return Vector2(x,y)
 
 func local_pad(i):
@@ -2750,6 +2785,10 @@ func _physics_process(dt):
 				controls.erase("actions")
 				for flight_action in actions: use_flight_action(slot,flight_action)
 		advance(dt)
+		for code in couch_arrow_buffer.keys():
+			var remaining: float = couch_arrow_buffer[code]-dt
+			if remaining<=0.0: couch_arrow_buffer.erase(code)
+			else: couch_arrow_buffer[code]=remaining
 		if state=="flight":
 			if ChickenEvent.find(self).is_empty(): archive.capture()
 			checkpoint_clock+=dt
