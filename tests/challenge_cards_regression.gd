@@ -49,7 +49,7 @@ func run():
 	var challenge_buttons: Array=Cards.CARDS.keys().map(func(key): return control("challenge_card",key))
 	for i in range(challenge_buttons.size()-1):
 		expect(challenge_buttons[i].get_rect().end.y<challenge_buttons[i+1].position.y,"Adjacent card buttons do not overlap")
-	expect(challenge_buttons.back().get_rect().end.y<580,"The fourth card fits above Back")
+	expect(challenge_buttons.back().get_rect().end.y<580,"The last card fits above Back")
 	for key in Cards.CARDS:
 		var card: Dictionary=Cards.CARDS[key]
 		expect(control("challenge_card",key)!=null,"Card present: "+key)
@@ -99,12 +99,19 @@ func run():
 			expect(Cards.best_score(g.settings_path,key)==sentinel,"Confirmed retry does not bank the discarded attempt")
 			expect(g.FlightSave.read(g.settings_path,false).get("score",-1)==0,"Confirmed retry writes the fresh checkpoint")
 		g.score=card.score-1
+		if key=="relay": g.best_chain=4
 		g.show_pause()
 		var pause_text := "1 point remaining  /  Warden still required" if card.clear else "1 point remaining"
+		if key=="relay": pause_text+="  /  Best chain: 4 / 5"
 		expect(labels().any(func(label): return label.ends_with(pause_text)),"Pause shows the remaining goal before the score threshold")
 		g.score=card.score
+		if key=="relay":
+			expect(not Cards.complete(key,card.score,true,4),"Relay requires a five-kill chain, even after a clear")
+			expect(not Cards.complete(key,card.score-1,false,5),"A chain alone does not complete Relay")
+			g.best_chain=5
 		g.show_pause()
 		var threshold_text := "Score goal reached  /  Warden still required" if card.clear else "Score goal reached"
+		if key=="relay": threshold_text+="  /  Chain goal reached"
 		expect(labels().any(func(label): return label.ends_with(threshold_text)),"Pause distinguishes the met score goal from the Warden condition")
 		g.resume()
 		g.finish(false)
