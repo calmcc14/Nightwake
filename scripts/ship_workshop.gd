@@ -4,7 +4,7 @@ const Livery := preload("res://scripts/ship_livery.gd")
 const Canvas := preload("res://scripts/ship_workshop_canvas.gd")
 const Stamps := preload("res://scripts/ship_stamps.gd")
 const Paint := preload("res://scripts/ship_paint_tools.gd")
-const PAINT_TOOLS := ["Pencil","Round brush","Chisel pen","Eraser","Fill","Eyedropper","Line","Rectangle","Ellipse"]
+const PAINT_TOOLS := ["Pencil","Round brush","Chisel pen","Eraser","Fill","Eyedropper","Line","Rectangle","Ellipse","Recolor"]
 const COLORS := ["#eff2fe","#182235","#82f1e6","#5b86ff","#8d69ee","#f786b7","#ff685b","#ffce7a","#c1ee80","#39916a"]
 var g
 var seat := 0
@@ -206,9 +206,10 @@ func draw():
 	for i in PAINT_TOOLS.size():
 		var label: String=PAINT_TOOLS[i]
 		var shape_row:=i>=6
-		var pos:=Vector2(464+(i-6)*81,326) if shape_row else Vector2(464+(i%2)*121,224+floori(i*.5)*34)
-		var control: Button=g.button(label,pos,77 if shape_row else 118,pick_tool.bind(label))
+		var pos:=Vector2(464+[0,48,128,194][i-6],326) if shape_row else Vector2(464+(i%2)*121,224+floori(i*.5)*34)
+		var control: Button=g.button(label,pos,[45,77,63,65][i-6] if shape_row else 118,pick_tool.bind(label))
 		if label=="Ellipse": control.tooltip_text="Drag between opposite corners to outline an ellipse."
+		if label=="Recolor": control.tooltip_text="Click painted pixels to replace that color everywhere with the current paint."
 		control.add_theme_font_size_override("font_size",14)
 		control.size.y=31
 		paint_buttons[label]=control
@@ -373,6 +374,9 @@ func pick_tool(name: String):
 	finish_pointer(false)
 	shape_anchor=Vector2i(-1,-1)
 	tool=name
+	if name=="Recolor":
+		update_view("Recolor: click a painted pixel to replace that color across the ship.")
+		return
 	update_view(name+" selected. "+("Drag from a start point to an end point." if name in Paint.SHAPES else ""))
 
 func toggle_grid():
@@ -644,6 +648,14 @@ func use_at(cell: Vector2i, quick_erase := false):
 		return
 	if tool=="Fill" and not quick_erase:
 		for q in images_of(cell):flood(q)
+		return
+	if tool=="Recolor" and not quick_erase:
+		var index:=Livery.cell_index(cell)
+		if not draft.pixels.has(index):return
+		var old_color: Color=draft.pixels[index]
+		if old_color==brush:return
+		for pixel in draft.pixels:
+			if draft.pixels[pixel]==old_color:draft.pixels[pixel]=brush
 		return
 	var erase:=quick_erase or tool=="Eraser"
 	if not quick_erase and tool in ["Round brush","Chisel pen","Eraser"]:
