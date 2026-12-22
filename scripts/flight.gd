@@ -1911,7 +1911,7 @@ func show_pause():
 		return
 	if run_mode=="Test Range":
 		action("Flight Trials",trials.menu)
-		if trials.key!="": action("Retry "+trials.COURSES[trials.key],trials.start.bind(trials.key))
+		if trials.key!="": action("Restart "+trials.COURSES[trials.key],trials.request_start.bind(trials.key,show_pause))
 		else: action("Reset practice targets",reset_training_targets.bind(true))
 		action("Return to hangar",hangar)
 		return

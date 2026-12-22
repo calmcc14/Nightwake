@@ -73,6 +73,17 @@ func leave(resume_now: bool=true):
 		g.resume()
 		g.announce("FREE PRACTICE   /   Pause for Flight Trials")
 
+func request_start(mode:String,return_to:Callable):
+	if not allowed() or not COURSES.has(mode):return
+	if key.is_empty() or not result.is_empty():
+		start(mode)
+		return
+	var verb:="Restart" if mode==key else "Switch to"
+	g.panel("%s %s?"%[verb,COURSES[mode]],"Your current attempt will be discarded. Saved bests will stay.")
+	g.cancel_confirmation=return_to
+	g.action("Keep current attempt",return_to)
+	g.action("%s %s"%[verb,COURSES[mode]],start.bind(mode))
+
 func start(mode: String):
 	if not allowed() or not COURSES.has(mode): return
 	key=mode;reset_lab()
@@ -213,7 +224,7 @@ func menu():
 		var last:Variant=session_last.get(record_key(mode))
 		var best_label:=str(saved) if saved>0 else "-"
 		var last_label:=str(last) if last!=null else "-"
-		g.action("%s   /   Best: %s   /   Last: %s"%[COURSES[mode],best_label,last_label],start.bind(mode))
+		g.action("%s   /   Best: %s   /   Last: %s"%[COURSES[mode],best_label,last_label],request_start.bind(mode,menu))
 	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,526),16,g.MUTED)
 	g.action("Free practice",leave)
 	g.action("Back to pause",g.show_pause)
