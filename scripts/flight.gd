@@ -534,6 +534,7 @@ func _ready():
 	audio.tape_enabled = settings.get_value("audio","tape_music",true)
 	tape_display_enabled = settings.get_value("display","tape_display",true)
 	reduced_motion = settings.get_value("flight","reduce_motion",false)
+	couch_arrow_long = settings.get_value("flight","couch_arrow_long",false)==true
 	apply_tape_display()
 	auto_aim = settings.get_value("flight","auto_aim",true)
 	touch_joystick_enabled = settings.get_value("flight","touch_joystick",true)
@@ -573,6 +574,7 @@ func save_settings():
 	settings.set_value("flight","pilot_names",local_pilot_names)
 	settings.set_value("flight","best",best)
 	settings.set_value("flight","reduce_motion",reduced_motion)
+	settings.set_value("flight","couch_arrow_long",couch_arrow_long)
 	settings.set_value("flight","auto_aim",auto_aim)
 	settings.set_value("flight","touch_joystick",touch_joystick_enabled)
 	settings.set_value("display","hazard_shapes",hazard_shapes)
@@ -1449,6 +1451,10 @@ func options():
 		Vector2(535,497),524,toggle_secondary_setting.bind("tape_display",buttons.size()))
 	button(localized("Tape music effects")+"     "+localized("On" if audio.tape_enabled else "Off"),
 		Vector2(535,547),524,toggle_secondary_setting.bind("tape_music",buttons.size()))
+	var tap_setting: Button=button(localized("P2 arrow taps")+"     "+localized("Long" if couch_arrow_long else "Normal"),
+		Vector2(407,75),327,toggle_secondary_setting.bind("couch_arrow_long",buttons.size()))
+	tap_setting.set_meta("couch_arrow_long",true)
+	tap_setting.tooltip_text=localized("Long makes quick arrow taps steer Pilot 2 farther in local co-op. Held keys are unchanged.")
 	var tester: Button=button("Test controller sticks",Vector2(754,75),327,open_controller_axis_test)
 	tester.set_meta("controller_axis_test",true)
 	setup_spatial_menu()
@@ -1523,6 +1529,7 @@ func toggle_secondary_setting(key: String, index: int):
 			tape_display_enabled = not tape_display_enabled
 			apply_tape_display()
 		"tape_music": audio.tape_enabled = not audio.tape_enabled
+		"couch_arrow_long": couch_arrow_long=not couch_arrow_long
 	save_settings()
 	options()
 	buttons[index].grab_focus()
@@ -2346,6 +2353,8 @@ func pad_direction(device: int) -> Vector2:
 # Buffer only short taps; held keys and other input devices remain unchanged.
 const COUCH_ARROW_TAP_MS := 40
 const COUCH_ARROW_BUFFER_SECONDS := .11
+const COUCH_ARROW_LONG_BUFFER_SECONDS := .25
+var couch_arrow_long := false
 const COUCH_OPPOSITE_ARROW := {KEY_UP: KEY_DOWN, KEY_DOWN: KEY_UP, KEY_LEFT: KEY_RIGHT, KEY_RIGHT: KEY_LEFT}
 var couch_arrow_down := {}
 var couch_arrow_buffer := {}
@@ -2365,7 +2374,7 @@ func track_couch_arrow(event: InputEventKey):
 		var elapsed: int = now-int(couch_arrow_down[code])
 		couch_arrow_down.erase(code)
 		if elapsed<=COUCH_ARROW_TAP_MS:
-			couch_arrow_buffer[code]=COUCH_ARROW_BUFFER_SECONDS
+			couch_arrow_buffer[code]=COUCH_ARROW_LONG_BUFFER_SECONDS if couch_arrow_long else COUCH_ARROW_BUFFER_SECONDS
 		else:
 			couch_arrow_buffer.erase(code)
 

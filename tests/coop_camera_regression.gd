@@ -41,6 +41,14 @@ func run() -> void:
 	game=view.game
 	game.sound=false
 	game.music=false
+	game.options()
+	check(not game.couch_arrow_long,"Fresh settings preserve normal tap distance")
+	choose("", "couch_arrow_long")
+	check(game.couch_arrow_long,"Settings toggles long local arrow taps")
+	game.couch_arrow_long=false
+	var settings := ConfigFile.new()
+	check(settings.load(game.settings_path)==OK and settings.get_value("flight","couch_arrow_long",false)==true,"Long tap setting saves to the profile")
+	game.hangar()
 	choose("Launch local co-op")
 	choose("Choose difficulty")
 	choose("", "launch_flight")
@@ -66,6 +74,14 @@ func run() -> void:
 	check(game.keyboard_direction(1)==Vector2.LEFT,"Opposite tap takes effect without a stale opposing buffer")
 	for frame in 10: await physics_frame
 	check(game.keyboard_direction(1)==Vector2.ZERO,"Released short taps expire")
+	game.couch_arrow_long=true
+	key(KEY_RIGHT,true)
+	key(KEY_RIGHT,false)
+	Input.flush_buffered_events()
+	for frame in 10: await physics_frame
+	check(game.keyboard_direction(1)==Vector2.RIGHT and game.keyboard_direction(0)==Vector2.ZERO,"Long taps outlast normal taps without affecting Pilot 1")
+	for frame in 9: await physics_frame
+	check(game.keyboard_direction(1)==Vector2.ZERO,"Long taps still expire")
 	key(KEY_RIGHT,true)
 	key(KEY_RIGHT,false)
 	Input.flush_buffered_events()
