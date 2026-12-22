@@ -35,8 +35,9 @@ const RIVAL_HINTS := ["Two pilots, two arenas. Highest score wins.",
 	"Cadet: circles its targets and dashes away from close threats.",
 	"Ace: hunts valuable targets, intercepts with dashes and uses the relay."]
 # Indexes 0/1/2/3 are the original public time/arena/back/start actions.
-const SERIES_BOX := Rect2(330,337,492,48)
-const SETUP_ORDER := [4,0,1,5,2,3]
+const SERIES_BOX := Rect2(330,337,240,48)
+const PRESSURE_BOX := Rect2(582,337,240,48)
+const SETUP_ORDER := [4,0,1,5,6,2,3]
 const CHANGE_BOX := Rect2(446,449,260,44)
 const SETUP_BACK := Rect2(330,467,220,52)
 const SETUP_GO := Rect2(572,467,250,52)
@@ -70,6 +71,7 @@ var wins := [0,0]
 var ties := 0
 var rounds_played := 0
 var first_to_two := false
+var catch_up_pressure := true
 var series_rules := Vector4i(-1,-1,-1,-1)
 
 func _ready() -> void:
@@ -84,7 +86,8 @@ func _ready() -> void:
 
 func reset_match() -> void:
 	pilots.clear()
-	var rules := Vector4i(length_index,arena_index,opponent,int(first_to_two))
+	var rule_flags := int(first_to_two) | (int(catch_up_pressure) << 1)
+	var rules := Vector4i(length_index,arena_index,opponent,rule_flags)
 	rival_move=Vector2.ZERO
 	rival_aim=Vector2.UP
 	rival_rethink=0.0
@@ -179,18 +182,19 @@ func adjust_rule(row: int, direction: int) -> void:
 	elif row==1: arena_index=posmod(arena_index+direction,ARENA_LABELS.size())
 	elif row==4: opponent=posmod(opponent+direction,OPPONENTS.size())
 	elif row==5 and direction!=0: first_to_two=not first_to_two
+	elif row==6 and direction!=0: catch_up_pressure=not catch_up_pressure
 	queue_redraw()
 
 func setup_action(which: int) -> void:
 	match which:
-		0,1,4,5: adjust_rule(which,1)
+		0,1,4,5,6: adjust_rule(which,1)
 		2: return_requested.emit()
 		3: reset_match()
 
 func navigate(x: int,y: int) -> void:
 	if mode=="setup":
 		if y!=0: setup_focus=SETUP_ORDER[posmod(SETUP_ORDER.find(setup_focus)+y,SETUP_ORDER.size())]
-		elif setup_focus in [0,1,4,5]: adjust_rule(setup_focus,x)
+		elif setup_focus in [0,1,4,5,6]: adjust_rule(setup_focus,x)
 		else: setup_focus=5-setup_focus
 	elif mode in ["paused","results"]:
 		menu_focus=posmod(menu_focus+(x if x!=0 else y),3 if mode=="results" else 2)
@@ -300,8 +304,8 @@ func integrate(dt: float, directions: Array, aims: Array, boosts: Array) -> void
 	# Snapshot scores before advancing either arena, so simultaneous ticks are fair.
 	var left: int = pilots[0].score
 	var right: int = pilots[1].score
-	surge(0,tier_for(right-left))
-	surge(1,tier_for(left-right))
+	surge(0,tier_for(right-left) if catch_up_pressure else 0)
+	surge(1,tier_for(left-right) if catch_up_pressure else 0)
 	advance_pilot(0,step,directions[0],aims[0],boosts[0])
 	if opponent>0:
 		rival_input(step)
@@ -434,6 +438,10 @@ func click_at(at: Vector2) -> bool:
 		if OPPONENT_BOX.has_point(at):
 			setup_focus=4
 			adjust_rule(4,-1 if at.x<OPPONENT_BOX.get_center().x else 1)
+			return true
+		if PRESSURE_BOX.has_point(at):
+			setup_focus=6
+			adjust_rule(6,1)
 			return true
 		if SERIES_BOX.has_point(at):
 			setup_focus=5
@@ -599,7 +607,7 @@ func draw_arena(slot: int) -> void:
 	text("%04d"%p.score,q+Vector2(124,-14),WHITE,31)
 	for h in 4:
 		draw_circle(q+Vector2(304+20*h,-23),5.0,tint if h<p.hull else Color("#384560"))
-	text("ENEMY SURGE %d/4"%p.tier,q+Vector2(387,-17),tint if p.tier else NOTE,14)
+	text("ENEMY SURGE %d/4"%p.tier if catch_up_pressure else "EQUAL PRESSURE",q+Vector2(387,-17),tint if p.tier else NOTE,14)
 	for beam in p.shots:
 		draw_line(q+beam.p-beam.v.normalized()*10,q+beam.p,tint,2.8,true)
 	for enemy in p.enemies:
@@ -639,7 +647,8 @@ func draw_setup() -> void:
 	framed_box(OPPONENT_BOX,"<     RIVAL    /    %s     >"%OPPONENTS[opponent],setup_focus==4)
 	framed_box(RULE_ROWS[0],"<     TIME    /    %s     >"%LENGTH_LABELS[length_index],setup_focus==0)
 	framed_box(RULE_ROWS[1],"<     ARENA    /    %s     >"%ARENA_LABELS[arena_index],setup_focus==1)
-	framed_box(SERIES_BOX,"<     SERIES    /    %s     >"%("First to 2 wins" if first_to_two else "Open rematches"),setup_focus==5)
+	framed_box(SERIES_BOX,"< SERIES / %s >"%("First to 2" if first_to_two else "Open rematch"),setup_focus==5)
+	framed_box(PRESSURE_BOX,"< PRESSURE / %s >"%("Catch-up" if catch_up_pressure else "Equal"),setup_focus==6)
 	center_text(RIVAL_HINTS[opponent],Vector2(576,408),TINT[1] if opponent>0 else NOTE,14)
 	center_text(ARENA_HINTS[arena_index],Vector2(576,433),NOTE,14)
 	framed_box(SETUP_BACK,"HANGAR",setup_focus==2)

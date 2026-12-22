@@ -25,7 +25,9 @@ func run() -> void:
 	var pad:=InputEventJoypadButton.new()
 	pad.device=63;pad.pressed=true;pad.button_index=JOY_BUTTON_DPAD_UP
 	race._input(pad);race._input(pad)
-	assert(race.setup_focus==5 and not race.first_to_two)
+	assert(race.setup_focus==6 and not race.first_to_two and race.catch_up_pressure)
+	race._input(pad)
+	assert(race.setup_focus==5)
 	race._input(pad)
 	assert(race.setup_focus==1)
 	pad.button_index=JOY_BUTTON_DPAD_RIGHT;race._input(pad)
@@ -185,6 +187,31 @@ func run() -> void:
 	race.menu_action(1)
 	assert(race.mode=="countdown" and race.rounds_played==0 and race.wins==[0,0] and race.ties==0)
 	assert(race.first_to_two and race.series_champion()==-1)
+	# Equal pressure keeps identical caps and spawn pace even with different scores.
+	race.open_setup()
+	assert(race.click_at(race.PRESSURE_BOX.get_center()) and not race.catch_up_pressure)
+	race.click_at(race.SETUP_GO.get_center())
+	race.integrate(3.01,zeros,zeros,no_dash)
+	race.pilots[0].score=120
+	for i in 2:
+		race.pilots[i].gun=10.0
+		race.pilots[i].spawn=0.0
+		for j in 5: race.pilots[i].enemies.append({"p":Vector2(12,12),"kind":0,"hp":2})
+	race.integrate(.01,zeros,zeros,no_dash)
+	assert(race.pilots[0].enemies.size()==5 and race.pilots[1].enemies.size()==5)
+	assert(race.pilots[0].tier==0 and race.pilots[1].tier==0)
+	for i in 2: race.pilots[i].enemies.pop_back()
+	race.integrate(.01,zeros,zeros,no_dash)
+	assert(race.pilots[0].enemies.size()==5 and race.pilots[1].enemies.size()==5)
+	assert(is_equal_approx(race.pilots[0].spawn,race.pilots[1].spawn))
+	race.remaining=.01
+	race.integrate(.02,zeros,zeros,no_dash)
+	race.menu_action(1)
+	assert(not race.catch_up_pressure and race.wins==[1,0] and race.rounds_played==1)
+	race.open_setup()
+	assert(race.click_at(race.PRESSURE_BOX.get_center()) and race.catch_up_pressure)
+	race.setup_action(3)
+	assert(race.wins==[0,0] and race.rounds_played==0)
 	race.toggle_pause()
 	race.menu_action(0)
 	await process_frame
