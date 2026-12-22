@@ -143,7 +143,7 @@ static void draw(void){
  if(state==FLIGHT){
   if(route==2){
    str(score_trial?"PTS ":"YOU ");num(score,4);pos=10;str(score_trial?"BEST  ":"RIVAL ");num(score_trial?trial_best:peer_score,4);row(0);
-   str("TIME ");num(seconds,2);pos=8;if(score_trial)str("SOLO");else{str("SURGE ");num(handicap,1);}pos=16;str("HP ");num(hull,1);row(17);
+   str("TIME ");num(seconds,2);pos=8;if(score_trial)str(cooldown||respawn?"DASH ---":"DASH RDY");else{str("SURGE ");num(handicap,1);}pos=16;str("HP ");num(hull,1);row(17);
   }else {hp_line(hull);stage_line();}
   if(dirty==2){
    tint(sec()&3);

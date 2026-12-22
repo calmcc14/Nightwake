@@ -7,7 +7,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  tap('a');tap('a');assert get('route')==2 and 'SOLO TRIAL' in row(8)
  tap('start');assert get('state')==7 and 'SOLO TRIAL' in row(12) and 'SOLO BEST ----' in row(16)
  tap('start');assert get('state')==1 and get('score_trial')==1 and get('link_role')==0 and get('seconds')==60
- assert 'SOLO' in row(17) and 'RIVAL' not in row(0) and 'BEST' in row(0)
+ assert 'DASH RDY' in row(17) and 'RIVAL' not in row(0) and 'BEST' in row(0)
  # Real weapon scoring against a repositioned encounter, never inject score.
  block('foe',25,[80,84,1,2,0]+[0]*20);put('px',80);put('py',105);put('facing',0);put('gun',0)
  tap('a');frame(7);assert word('score')==20,('scoring',word('score'))
@@ -54,6 +54,14 @@ def run(get,put,word,block,tap,frame,row,picture):
  tap('a');tap('a');assert get('state')==1 and get('seconds')==60 and not get('respawn')
  assert word('score')==0 and word('trial_best')==20 and not get('link_role')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
+ # Real B input spends the ready dash; the HUD restores it only after recovery.
+ assert row(17)[8:16]=='DASH RDY' and row(17)[16:19]=='HP '
+ tap('b');assert get('cooldown')>0 and row(17)[8:16]=='DASH ---'
+ for _ in range(240):
+  if not get('cooldown'):break
+  frame(1)
+ frame(3)  # Allow the cartridge to finish the VRAM transfer.
+ assert not get('cooldown') and not get('respawn') and row(17)[8:16]=='DASH RDY',(get('cooldown'),get('respawn'),row(17))
  tap('start');tap('b');assert get('state')==7 and not get('score_trial') and not get('link_role') and word('trial_best')==20
  assert 'SOLO BEST 0020' in row(16)
  tap('a');assert get('state')==8 and get('link_role')==1,'Host is still a real cable handshake'
