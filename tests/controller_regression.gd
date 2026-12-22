@@ -136,6 +136,37 @@ func check_settings_controller_status():
 		"Controller readout never becomes a focus stop or a pointer obstacle")
 	press(JOY_BUTTON_B)
 
+func check_controls_guide():
+	game.hangar()
+	if not choose("Flight controls"): return
+	await process_frame
+	await process_frame
+	var expected := {
+		"keyboard": ["Arrows + Enter","Comma, Period, Slash"],
+		"standard_pad": ["A / Cross","RB / R1"],
+		"nes": ["D-pad","Hold Select"],
+		"touch": ["Tap Dash","Tools"],
+	}
+	var groups := {}
+	var rows: VBoxContainer
+	for control in game.ui.get_children():
+		if control.has_meta("guide_input_rows"): rows=control
+	check(rows!=null,"Controls guide has a natural-height column")
+	if rows==null: return
+	var bottom:=0.0
+	for line: Label in rows.get_children():
+		check(line.get_line_count()==1 and line.get_minimum_size().x<=392,"Controls guide row fits its column on one line")
+		check(line.position.y>=bottom,"Controls guide rows do not overlap")
+		bottom=line.position.y+line.size.y
+		if line.has_meta("guide_inputs"):
+			var id: String=line.get_meta("guide_inputs")
+			groups[id]=groups.get(id,"")+" "+line.text
+	check(rows.position.y+bottom<=552,"Controls guide rows finish inside the left panel")
+	check(groups.size()==expected.size(),"Controls guide includes keyboard, standard pad, NES and touch sections")
+	for id in expected:
+		check(expected[id].all(func(fragment): return fragment in groups.get(id,"")),"Controls guide section explains its primary and alternate actions")
+	press(JOY_BUTTON_B)
+
 func check_hangar_return_focus():
 	game.hangar()
 	check(focus() != null and not focus().has_meta("hangar_item"), "Cold hangar keeps default Launch or Resume focus")
@@ -358,6 +389,7 @@ func run_checks():
 
 	check_controller_axis_test()
 	check_settings_controller_status()
+	await check_controls_guide()
 	check_hangar_return_focus()
 	check_modes()
 	await check_online_menus()

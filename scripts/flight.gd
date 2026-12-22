@@ -1367,13 +1367,28 @@ func guide():
 	menu_card(Rect2(508,136,588,416),GOLD)
 	caption("Inputs",Vector2(76,156),21,ICE)
 	caption("Combat and salvage",Vector2(528,156),21,GOLD)
-	var inputs="P1     WASD to fly  /  Space to dash\nP2     Arrow keys to fly  /  Enter to dash\nPad   Left stick to fly  /  Right stick to aim  /  Cross (A) to dash\nEsc or Options    Pause or resume"
-	var input_text=wrapped_caption(inputs,Vector2(76,200),392,17,WHITE)
-	input_text.add_theme_constant_override("line_spacing",8)
-	wrapped_caption("Switch NES: D-pad to fly, A to dash, Start to pause. Hold Select with A for cannon, B for beacon, or Start to ping.",Vector2(76,344),392,15,WHITE)
-	wrapped_caption("Brake / recall / cannon / ping\nP1 Q E F G · P2 , . / 0 · Pad B X RB Y",Vector2(76,408),392,14,WHITE)
-	caption("F11   /   Fullscreen",Vector2(76,475),15,MUTED)
-	caption("F8 / Back / View / NES Select   ·   Save replay",Vector2(76,506),15,MUTED)
+	var input_rows:=VBoxContainer.new()
+	input_rows.position=Vector2(76,185)
+	input_rows.size.x=392
+	input_rows.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	input_rows.add_theme_constant_override("separation",0)
+	input_rows.set_meta("guide_input_rows",true)
+	ui.add_child(input_rows)
+	guide_inputs(input_rows,"keyboard","Keyboard",[
+		"P1: WASD + Space  |  P2/solo: Arrows + Enter",
+		"Brake / Beacon / Cannon / Ping:",
+		"P1: Q E F G  |  P2: Comma, Period, Slash, 0"])
+	guide_inputs(input_rows,"standard_pad","Xbox / PlayStation",[
+		"Fly: Left stick  |  Aim & fire rail: Right stick",
+		"Dash: A / Cross  |  Pause: Menu / Options",
+		"Brake: B / Circle  |  Beacon: X / Square",
+		"Cannon: RB / R1  |  Ping: Y / Triangle"])
+	guide_inputs(input_rows,"nes","Switch NES controller",[
+		"Fly: D-pad  |  Dash: A  |  Pause: Start",
+		"Hold Select: A Cannon / B Beacon / Start Ping"])
+	guide_inputs(input_rows,"touch","Touch",["Drag to fly. Tap Dash, or open Tools for actions."])
+	guide_input_line(input_rows,"Esc: Pause  |  F11: Fullscreen",MUTED,13)
+	guide_input_line(input_rows,"F8 / pad Back / NES Select: Save replay",MUTED,13)
 	var combat="Hold the right stick to aim and fire the rail.\nAuto Aim leads enemies in clear lanes, then looks for ore.\nWith Auto Aim off, keyboard movement and the NES D-pad aim and fire the rail.\nBreak gold ore and fly close to collect scrap for the Exchange.\nStay near a downed pilot for two seconds to revive them."
 	var combat_text=wrapped_caption(combat,Vector2(528,200),548,16,WHITE)
 	combat_text.add_theme_constant_override("line_spacing",1)
@@ -1381,6 +1396,21 @@ func guide():
 	wrapped_caption("Complete optional flight contracts for extra scrap at the next dock.",Vector2(528,492),548,16,ICE)
 	wrapped_caption("Block a shot during your dash to recover 30% of its charge.",Vector2(528,395),548,16,GOLD)
 	button("Return to hangar",Vector2(56,570),345,hangar,true)
+
+func guide_inputs(rows: VBoxContainer, id: String, heading: String, hints: Array[String]):
+	guide_input_line(rows,heading,ICE,15)
+	for hint in hints:
+		var line := guide_input_line(rows,hint,WHITE,14)
+		line.set_meta("guide_inputs",id)
+
+func guide_input_line(rows: VBoxContainer, content: String, tint: Color, font_size: int) -> Label:
+	var line := Label.new()
+	line.text=localized(content)
+	line.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	line.add_theme_font_size_override("font_size",font_size)
+	line.add_theme_color_override("font_color",tint)
+	rows.add_child(line)
+	return line
 
 const ControllerAxisTest = preload("res://scripts/controller_axis_test.gd")
 var settings_pad_status: Label
