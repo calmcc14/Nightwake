@@ -30,6 +30,15 @@ def run(get,put,word,block,tap,frame,row,picture):
  picture('score-trial-results')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
  tap('a');assert get('state')==1 and word('score')==0 and word('trial_best')==20
+ # The first attempt above ran the full timer and scored a real hit.
+ # Seed final scores and the last second to exercise both result comparisons.
+
+ for score,hint in [(20,'MATCHED BEST'),(5,'0015 BEHIND BEST')]:
+  word('score',score);put('seconds',1);frame(125)
+  assert get('state')==13 and not get('trial_record') and word('trial_best')==20
+  assert hint in row(11)
+  tap('a');assert get('state')==1 and word('score')==0
+
  # Guard restart from Pause with elapsed time, an active respawn and run score.
  frame(150);assert get('seconds')<60
  for n,v in [('px',80),('py',85),('hull',1),('invuln',0),('shield',0),('dash',0)]:put(n,v)

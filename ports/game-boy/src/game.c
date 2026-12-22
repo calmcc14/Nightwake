@@ -208,6 +208,10 @@ static void draw(void){
   text(5,2,trial_record?"NEW SESSION BEST":"TIME IS UP");
   pos=3;str("POINTS   ");num(score,4);row(8);
   pos=1;str("SESSION BEST ");num(trial_best,4);row(10);
+  if(trial_best&&!trial_record){
+   if(score==trial_best)text(11,1,"MATCHED BEST");
+   else {pos=1;num(trial_best-score,4);str(" BEHIND BEST");row(11);}
+  }
   text(13,1,"A: TRY AGAIN");
   text(15,1,"START: MODE MENU");
  }else if(state>=LINK_MENU){
