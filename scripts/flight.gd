@@ -5234,6 +5234,10 @@ func show_results():
 		var position=Vector2(538+i%3*184,208+int(i/3)*91)
 		caption(metrics[i][0],position,13,MUTED)
 		caption(metrics[i][1],position+Vector2(0,20),30)
+		if run_mode=="Boss Circuit":
+			var comparison:=CircuitJournal.comparison(archive.result_record,i)
+			if not comparison.is_empty():
+				caption(comparison,position+Vector2(0,55),13,GOLD if comparison.begins_with("+") else ICE,false)
 	if run_mode==ChallengeCards.MODE:
 		var met := ChallengeCards.complete(run_challenge,score,won,best_chain)
 		var progress := challenge_goal_status(won)

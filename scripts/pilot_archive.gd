@@ -100,7 +100,7 @@ func _init(flight):
 	game=flight
 	var saved = game.settings.get_value("archive","pilot",{})
 	profile=saved.duplicate(true) if saved is Dictionary else {}
-	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts","achievements","unlocks","totals","pets","circuit_bests"]:
+	for field in ["seen","mastery","trophies","transmissions","appearance","ghosts","achievements","unlocks","totals","pets","circuit_bests","circuit_best_splits"]:
 		if not profile.get(field) is Dictionary: profile[field]={}
 	if not profile.get("log") is Array: profile.log=[]
 	clips=ClipStore.load_clips(clip_path())
@@ -223,7 +223,7 @@ func result(won: bool, pilot: int):
 		"gear":lead.cargo.duplicate(),"modules":lead.modules.duplicate(),"damage":lead.get("damage_sources",{}).duplicate(),
 		"last_hits":lead.get("last_hits",[]).duplicate(true),"mastery":cleared_hulls}
 	if game.run_mode=="Boss Circuit":
-		result_record.merge(game.CircuitJournal.summarize(game,won,profile.circuit_bests))
+		result_record.merge(game.CircuitJournal.summarize(game,won,profile.circuit_bests,profile.circuit_best_splits))
 	update_achievements(won,pilots)
 	result_record.reward_receipt=new_reward_rows.duplicate(true)
 	profile.log.push_front(result_record)

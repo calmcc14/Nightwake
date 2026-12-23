@@ -71,6 +71,29 @@ func run():
 				g.run_danger+=1
 				expect(g.CircuitJournal.summarize(g,true,bests).circuit_record,"Different dangers get independent records")
 				g.run_danger-=1
+				var reference:Dictionary=g.archive.profile.circuit_best_splits.duplicate(true)
+				expect(reference.size()==course+1 and g.CircuitJournal.comparison(data,0).is_empty(),"First clear records real splits but no fictional previous PB")
+				g.circuit_splits[0]+=4.0
+				g.circuit_splits[1]-=1.0
+				bests=g.archive.profile.circuit_bests.duplicate()
+				var repeat:Dictionary=g.CircuitJournal.summarize(g,true,bests,reference)
+				expect(g.CircuitJournal.comparison(repeat,0)=="+0:04.000 vs PB" and g.CircuitJournal.comparison(repeat,1)=="-0:01.000 vs PB" and g.CircuitJournal.comparison(repeat,4)=="+0:03.000 vs PB","Real signed fight/total differences compare to previous best")
+				expect(reference==g.archive.profile.circuit_best_splits,"Slower repeat preserves exact best-split reference")
+				var legacy:Dictionary=g.CircuitJournal.summarize(g,true,bests,{})
+				expect(g.CircuitJournal.comparison(legacy,0).is_empty() and g.CircuitJournal.comparison(legacy,4)=="+0:03.000 vs PB","Legacy course best supports total delta only")
+				g.circuit_splits[0]-=8.0
+				var faster:Dictionary=g.CircuitJournal.summarize(g,true,bests,reference)
+				expect(faster.circuit_record and g.CircuitJournal.comparison(faster,0)=="-0:04.000 vs PB" and g.CircuitJournal.comparison(faster,4)=="-0:05.000 vs PB" and reference!=g.archive.profile.circuit_best_splits,"New record compares to old best then saves its own splits")
+				# Exercise the actual result screen, not just the string helper.
+				g.archive.result_record=faster
+				g.show_results()
+				var labels:Array=g.menu_parent.get_children().filter(func(node): return node is Label)
+				expect(labels.any(func(node): return node.text=="-0:04.000 vs PB") and labels.any(func(node): return node.text=="-0:05.000 vs PB"),"Result screen displays measured per-fight and total comparisons")
+				for node in labels:
+					if " vs PB" in node.text:
+						expect(node.get_combined_minimum_size().x<=178,"Delta fits within its result metric column")
+				g.archive.result_record=data
+				g.circuit_splits=saved
 	g.selected_mode="Test Range"
 	g.launch(1)
 	g.age=119.99
