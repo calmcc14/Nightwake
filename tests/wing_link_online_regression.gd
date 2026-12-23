@@ -89,6 +89,15 @@ func _run_checks():
 	check(await wait_for(func():return "Siphon coil" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest receives Siphon offer")
 	guest.flight_network.dock_action("buy","Siphon coil",1)
 	check(await wait_for(func():return guest.pilots[1].cargo.get("Siphon coil",0)==1) and wing.cargo.get("Siphon coil",0)==1 and is_equal_approx(wing.rate,guest_rate*1.15) and wing.income==guest_income+2 and not lead.cargo.has("Siphon coil") and is_equal_approx(lead.rate,lead_rate) and lead.income==lead_income,"Online Siphon tradeoff affects only its owner")
+	wing.wallet=40
+	var guest_pierce:int=wing.get("pierce",0)
+	var guest_reach:float=wing.reach
+	var lead_pierce:int=lead.get("pierce",0)
+	var lead_reach:float=lead.reach
+	host.dock[1].stock=["Focusing iris"];host.show_shop();host.flight_network.sync_phase()
+	check(await wait_for(func():return "Focusing iris" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest receives Focusing iris offer")
+	guest.flight_network.dock_action("buy","Focusing iris",1)
+	check(await wait_for(func():return guest.pilots[1].cargo.get("Focusing iris",0)==1) and wing.cargo.get("Focusing iris",0)==1 and wing.pierce==guest_pierce+1 and is_equal_approx(wing.reach,guest_reach-30) and not lead.cargo.has("Focusing iris") and lead.get("pierce",0)==lead_pierce and is_equal_approx(lead.reach,lead_reach),"Remote Iris purchase affects only the owning pilot")
 	host.flight_network.dock_action("leave","",0);guest.flight_network.dock_action("leave","",1)
 	if not await wait_for(func():return guest.state=="flight" and host.state=="flight"):check(false,"Both pilots leave Exchange");_done();return
 	# Lose a streamed visual flag between reliable phase updates. It must recover on

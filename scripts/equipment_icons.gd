@@ -19,7 +19,7 @@ static func build(goods, modules, catalog):
 		"Afterimage Decoy":"Afterburner","Drift Shot":"Piercing rail","Redline":"Pulse drive",
 		"Shard Press":"Shard fan","Hot Chamber":"Ion core","Magnet Launcher":"Tractor array",
 		"Return Blade":"Orbit blades","Scrap Cannon":"Lance beam","Cold Snap":"Rift mine",
-		"Lens drone":"Long lens","Anchor plating":"Grudge shield","Siphon coil":"Scrap prism","Wing Salvage":"Tractor array","Wing Guard":"Repair bay","Wing Rescue":"Pulse emitter"
+		"Lens drone":"Long lens","Anchor plating":"Grudge shield","Siphon coil":"Scrap prism","Focusing iris":"Piercing rail","Wing Salvage":"Tractor array","Wing Guard":"Repair bay","Wing Rescue":"Pulse emitter"
 	}
 	for key in shared_art:
 		icons[key]=icons[shared_art[key]]

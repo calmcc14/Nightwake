@@ -182,6 +182,54 @@ func run():
 	game.trade_in("Siphon coil",0)
 	game.trade_in("Siphon coil",0)
 	check(not q.cargo.has("Siphon coil") and is_equal_approx(q.rate,base_rate) and q.income==base_income,"Selling both copies restores income and rail interval")
+	# Concentric iris focuses short rail lanes; two copies punch through two additional ships.
+	check(ordinary_roll_has("Focusing iris"),"Focusing iris rolls in the ordinary Exchange")
+	q.wallet=100
+	game.dock[0].stock=["Focusing iris"]
+	game.show_shop()
+	var iris_button: Button=game.buttons.filter(func(b):return b.get_meta("dock_action",[])==[0,"buy","Focusing iris"])[0]
+	check(iris_button.icon!=null and C.category("Focusing iris",game.GOODS)=="pierce","Iris has piercing artwork and a visible fitting category")
+	var base_pierce:int=q.get("pierce",0)
+	var iris_reach:float=q.reach
+	var iris_price:int=game.price_for("Focusing iris",0)
+	var iris_fit:int=q.fittings.size()
+	iris_button.pressed.emit()
+	check(q.wallet==100-iris_price and q.cargo.get("Focusing iris",0)==1 and q.pierce==base_pierce+1 and is_equal_approx(q.reach,iris_reach-30) and q.fittings.size()==iris_fit+1,"Iris purchase charges once, fits and applies both effects")
+	for copy in 2:
+		game.dock[0].stock=["Focusing iris"]
+		game.buy("Focusing iris")
+	check(q.cargo.get("Focusing iris",0)==2 and q.pierce==base_pierce+2 and is_equal_approx(q.reach,iris_reach-60),"Two copies stack, third rejected")
+	check(game.save_flight(),"Iris checkpoint writes")
+	var iris_cold=Scene.instantiate()
+	iris_cold.settings_path=game.settings_path
+	root.add_child(iris_cold)
+	iris_cold.set_process(false)
+	iris_cold.set_physics_process(false)
+	iris_cold.restore_flight(iris_cold.FlightSave.read(iris_cold.settings_path,false))
+	var restored_iris:Dictionary=iris_cold.pilots[0]
+	check(restored_iris.cargo.get("Focusing iris",0)==2 and restored_iris.pierce==base_pierce+2 and is_equal_approx(restored_iris.reach,iris_reach-60),"Fresh scene restores exact iris tradeoff")
+	iris_cold.queue_free()
+	game.leave_exchange(0)
+	game.swarm.clear()
+	game.ore_deposits.clear()
+	game.rounds.clear()
+	game.stage_sites=[]
+	game.contract={}
+	game.auto_aim=true
+	q.p=Vector2(600,600)
+	q.a=0.0
+	q.fire=0.0
+	q.pet_reach_until=0.0
+	var iris_target:Dictionary=game.spawn_enemy("drone")
+	iris_target.p=q.p+Vector2(65,0)
+	iris_target.velocity=Vector2.ZERO
+	game.move_pilot(0,0.016)
+	var rails:Array=game.rounds.filter(func(shot):return shot.get("rail",false))
+	check(not rails.is_empty() and rails[0].pierce==base_pierce+2 and is_equal_approx(rails[0].left,(game.rail_reach(q)-game.RAIL_MUZZLE)/game.RAIL_SPEED),"Actual fired rail gains pierce and loses range")
+	game.start_exchange()
+	game.trade_in("Focusing iris",0)
+	game.trade_in("Focusing iris",0)
+	check(not q.cargo.has("Focusing iris") and q.pierce==base_pierce and is_equal_approx(q.reach,iris_reach),"Trading both copies restores pierce and reach")
 	game.kills=350
 	game.score=3400
 	game.best_chain=25
@@ -284,7 +332,11 @@ func run():
 	check(not game.pilots[0].has("pet") and not game.equipment_available("Relay drone",0),"Daily competition ignores account boosts")
 	game.start_exchange()
 	check(not game.dock[0].stock.any(func(key): return C.PETS.has(key)), "Daily flight stock contains no pets")
-	check(not game.equipment_available("Lens drone",0) and not game.equipment_available("Anchor plating",0) and not game.equipment_available("Siphon coil",0),"Legacy fixed daily pool unchanged")
+	check(not game.equipment_available("Lens drone",0) and not game.equipment_available("Anchor plating",0) and not game.equipment_available("Siphon coil",0) and not game.equipment_available("Focusing iris",0),"Legacy fixed daily pool unchanged")
+	for fixed_mode in ["Daily Flight","Seeded Flight","Bounty Board",game.ChallengeCards.MODE]:
+		game.run_mode=fixed_mode
+		check(not game.equipment_available("Focusing iris",0),"Fixed competition excludes Focusing iris: "+fixed_mode)
+	game.run_mode="Daily Flight"
 	var reloaded = Scene.instantiate()
 	reloaded.settings_path=game.settings_path
 	root.add_child(reloaded)
