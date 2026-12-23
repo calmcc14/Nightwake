@@ -60,9 +60,9 @@ try{
     for(let i=0;i<160&&!invite;i++){if(host.exitCode!==null)throw Error(hostLog);await wait(200);}
     assert(invite,"Host did not print a private WebSocket invite: "+hostLog);
     await send("Page.navigate",{url:"http://127.0.0.1:"+server.address().port+"/#"+encodeURIComponent(invite)});
-    for(let i=0;i<180&&(!browserOK||!hostLog.includes("PROBE_HOST_OK"));i++){if(errors.length)break;await wait(250);}
-    assert.deepEqual(errors,[]);
-    assert(browserOK,"Browser never committed authenticated trade: "+hostLog);
-    assert(hostLog.includes("PROBE_HOST_OK"),"Native host never committed authenticated trade: "+hostLog);
-    console.log("PASS: actual Chromium Web build and native desktop TCP lobby verified room identity, authenticated friendship, and committed one-for-one Scout/Anvil card trade with exact persisted counts on both peers.");
+    for(let i=0;i<600&&(!browserOK||!hostLog.includes("PROBE_HOST_OK"));i++){if(errors.length)break;await wait(250);}
+    assert.deepEqual(errors,[],hostLog);
+    assert(browserOK,"Browser never verified co-op flight and rewards: "+hostLog);
+    assert(hostLog.includes("PROBE_HOST_OK"),"Native host never verified co-op flight and rewards: "+hostLog);
+    console.log("PASS: actual Chromium Web build and native desktop TCP lobby verified room identity, authenticated friendship, and committed card trade, real co-op input and host-simulated movement, authoritative results and per-device persisted rewards (deterministic completion fixture).");
 } finally {ws?.close();chrome.kill();host.kill();server.closeAllConnections();server.close();}
