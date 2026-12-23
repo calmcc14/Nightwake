@@ -1654,6 +1654,29 @@ func revive_marker_status(slot: int) -> String:
 	if progress>0: return "%s %d%%" % [localized("FADING"),progress]
 	return localized("PILOT DOWN")
 
+# Mirrors the revive rule without touching simulation or networking. The
+# label identifies the closest available helper, not the viewer, and rounds
+# up so it never promises a shorter hold or approach than the real threshold.
+func revive_assist_hint(slot: int) -> String:
+	var downed: Dictionary = pilots[slot]
+	var helper := -1
+	var closest := INF
+	for i in pilots.size():
+		var wing: Dictionary = pilots[i]
+		if wing.hp<=0: continue
+		if wing.get("towing",false) and wing.get("tow_target",1-i)==slot:
+			return "P%d %s"%[i+1,localized("RELEASE TOW")]
+		var distance := Vector2(wing.p).distance_to(downed.p)
+		if distance<closest:
+			closest=distance
+			helper=i
+	if helper<0:return localized("NO WINGMATE")
+	if closest<REVIVE_RANGE:
+		var remaining := maxf(.1,ceilf((REVIVE_SECONDS-float(downed.revive))*10.0)/10.0)
+		return "P%d %s %.1fs"%[helper+1,localized("HOLD"),remaining]
+	var approach:=floori(closest-REVIVE_RANGE)+1
+	return "P%d %s %du"%[helper+1,localized("CLOSE"),approach]
+
 func draw_revive_marker(p,q,pilot):
 	# The marked perimeter is the actual range for a wingmate to revive you.
 	for k in 8:
@@ -1664,9 +1687,14 @@ func draw_revive_marker(p,q,pilot):
 		draw_arc(p,22,-PI/2,-PI/2+TAU*clampf(q.revive/REVIVE_SECONDS,0,1),40,q.color,3,true)
 	label_at(p+Vector2(-8,4),"P%d"%(pilot+1),11,q.color)
 	var status := revive_marker_status(pilot)
-	var badge=p+Vector2(-49,27)
-	draw_rect(Rect2(badge,Vector2(98,21)),HUD_PANEL)
-	draw_string(ThemeDB.fallback_font,badge+Vector2(0,15),status,HORIZONTAL_ALIGNMENT_CENTER,98,10 if polish_nightmare else 11,WHITE)
+	var hint:=revive_assist_hint(pilot)
+	var font:=ThemeDB.fallback_font
+	var font_size:=10 if polish_nightmare else 11
+	var width:=maxf(98.0,maxf(font.get_string_size(status,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x,font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x)+10.0)
+	var badge=p+Vector2(-width*.5,27)
+	draw_rect(Rect2(badge,Vector2(width,36)),HUD_PANEL)
+	draw_string(font,badge+Vector2(0,14),status,HORIZONTAL_ALIGNMENT_CENTER,width,font_size,WHITE)
+	draw_string(font,badge+Vector2(0,29),hint,HORIZONTAL_ALIGNMENT_CENTER,width,font_size,REPAIR_TINT)
 
 func draw_meter(bounds: Rect2, fraction: float, tint: Color):
 	draw_rect(bounds,METER_TRACK)

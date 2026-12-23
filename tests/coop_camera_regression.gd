@@ -157,15 +157,24 @@ func run() -> void:
 
 	game.polish_nightmare=false
 	check(game.revive_marker_status(1)=="REVIVING 0%","A nearby living wingmate can start the revive")
+	check(game.revive_assist_hint(1)=="P1 HOLD 2.0s","Badge identifies helper and full hold duration")
 	game.move_pilot(1,1.0)
 	check(game.revive_marker_status(1)=="REVIVING 50%","The live badge tracks earned rescue progress")
+	check(game.revive_assist_hint(1)=="P1 HOLD 1.0s","Hint tracks actual remaining hold time")
 	game.pilots[1].p=center+Vector2(game.REVIVE_RANGE,0)
 	game.move_pilot(1,.25)
 	check(game.revive_marker_status(1)=="FADING 37%","At the actual range boundary, stored progress is fading, not reviving")
+	check(game.revive_assist_hint(1)=="P1 CLOSE 1u","Strict radius boundary still requires approach")
+	game.pilots[1].p=center+Vector2(game.REVIVE_RANGE+20,0)
+	check(game.revive_assist_hint(1)=="P1 CLOSE 21u","Outside range shows conservative additional distance")
 	game.pilots[1].p=center+Vector2(20,0)
 	game.pilots[0].towing=true
 	game.pilots[0].tow_target=1
 	check(game.revive_marker_status(1)=="BEING TOWED","Tow takes precedence even inside rescue range")
+	check(game.revive_assist_hint(1)=="P1 RELEASE TOW","Tow hint reports the carrier and release action")
+	game.polish_nightmare=true
+	check(game.revive_assist_hint(1)=="P1 ZWOLNIJ HOL","Rescue helper label is localized")
+	game.polish_nightmare=false
 	game.move_pilot(1,.25)
 	check(game.pilots[1].revive==0.0 and game.pilots[1].hp==0,"Tow does not accidentally revive the pilot")
 	game.pilots[0].towing=false

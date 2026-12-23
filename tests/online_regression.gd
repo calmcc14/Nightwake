@@ -176,6 +176,14 @@ func _run_checks():
 		check(not peer.combat_screen().has_point(peer.world_to_screen(peer.pilots[1-peer.online_pilot].p)), "The remote ship can fly off-screen independently")
 		var distance := roundi(Vector2(peer.pilots[peer.online_pilot].p).distance_to(peer.pilots[1-peer.online_pilot].p))
 		check(peer.pilot_navigation_marker(1-peer.online_pilot)=="P%d %du"%[2-peer.online_pilot,distance],"Each real network peer reports distance to the other pilot")
+	var saved_hp=host.pilots[1].hp
+	host.pilots[1].hp=0
+	check(await wait_for(func(): return guest.pilots[1].hp<=0),"Real guest receives a downed pilot snapshot")
+	for peer in [host,guest]:
+		var required:=floori(Vector2(peer.pilots[0].p).distance_to(peer.pilots[1].p)-peer.REVIVE_RANGE)+1
+		check(peer.revive_assist_hint(1)=="P1 %s %du"%["ZBLIZ SIE" if peer.polish_nightmare else "CLOSE",required],"Peer uses its replicated rescue positions and actual range")
+	host.pilots[1].hp=saved_hp
+	check(await wait_for(func(): return guest.pilots[1].hp>0),"Guest receives restored pilot snapshot")
 	host.pilots[1].p = home
 	check(await wait_for(func(): return guest.pilots[1].p.distance_to(home)<10), "Both peers agree after regrouping")
 	guest.pilot_pads = [-1, 9]
