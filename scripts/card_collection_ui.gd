@@ -189,7 +189,7 @@ func draw(focus_key: String=""):
 	exchange.disabled=unlocked or not all_owned(data)
 	if not unlocked and not all_owned(data):exchange.tooltip_text="Own at least one of each card in this set."
 	var trade:=btn("Trade with a friend",Vector2(50,564),305,open_trade)
-	trade.disabled=seat!=0 or OS.has_feature("web")
+	trade.disabled=seat!=0 or (OS.has_feature("web") and not g.online.has_method("join_websocket"))
 	trade.tooltip_text="Trading is in an idle online lobby, between the host and connected guest. Use Pilot 01."
 	var daily:=btn("Daily missions",Vector2(366,564),275,open_missions)
 	daily.disabled=opened_from_lobby or g.online.mode!=g.online.OFFLINE
@@ -247,7 +247,7 @@ func exchange_set():
 	draw()
 
 func open_trade():
-	if seat!=0 or OS.has_feature("web") or g.online.running:return
+	if seat!=0 or (OS.has_feature("web") and not g.online.has_method("join_websocket")) or g.online.running:return
 	if g.online.has_partner():
 		g.online_menu.open_card_trade()
 	else:

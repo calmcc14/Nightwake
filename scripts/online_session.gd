@@ -76,7 +76,8 @@ var partner_ready: bool:
 var friend_request: String:
 	get: return member(partner_id).get("friend_request", "")
 
-var _peer: ENetMultiplayerPeer
+var _peer: MultiplayerPeer
+var _ws_url := ""
 var _pending = {}
 var _host = {}
 var _room_key = ""
@@ -114,9 +115,6 @@ var _router_renew_at := 0
 var _router_cancelled := false
 
 func _ready():
-	if OS.has_feature("web"):
-		set_process(false)
-		return
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
 	multiplayer.connected_to_server.connect(_connected_to_server)
@@ -162,7 +160,7 @@ func _process(_dt):
 	var now := Time.get_ticks_msec()
 	_poll_router(now)
 	if _deadline != 0 and now >= _deadline:
-		_join_failed("Connection timed out. Check the address and the host's UDP port.")
+		_join_failed("WebSocket connection timed out. Check the URL and TCP port." if is_websocket() else "Connection timed out. Check the address and the host's UDP port.")
 	for id in _pending.keys():
 		if now >= _pending[id].deadline:
 			_pending.erase(id)
@@ -180,6 +178,7 @@ func _process(_dt):
 			_publish_short_invite(_invite_url, _invite_listing)
 
 func local_address() -> String:
+	if OS.has_feature("web"): return "127.0.0.1"
 	for candidate in IP.get_local_addresses():
 		if candidate.count(".") == 3 and not candidate.begins_with("127.") and not candidate.begins_with("169.254."):
 			return candidate
@@ -211,7 +210,7 @@ func is_friend(id := 0) -> bool:
 	return pilot.get("authenticated", false) and friends.has(pilot.profile)
 
 func share_short_invite() -> String:
-	if mode != HOST or is_automatic_host():
+	if mode != HOST or is_automatic_host() or is_websocket():
 		return ""
 	if not _short_invite.is_empty():
 		return _short_invite if _invite_url.is_empty() or _invite_directory_ready else ""
@@ -263,6 +262,7 @@ func _withdraw_short_invite(url: String, listing: Dictionary):
 func invite_code() -> String:
 	if mode != HOST:
 		return ""
+	if is_websocket(): return websocket_invite()
 	var endpoint: PackedByteArray = host_endpoint.to_ascii_buffer()
 	var flags := 0
 	if host_endpoint.is_valid_ip_address() and not host_endpoint.contains(":"):
@@ -332,6 +332,7 @@ func _decode_invite(encoded: String) -> Dictionary:
 	return {"address": endpoint, "port": endpoint_port, "host": host_prefix, "key": payload.slice(key_offset).hex_encode()}
 
 func host(endpoint: String, endpoint_port: int, listed := false) -> bool:
+	if OS.has_feature("web"): return false
 	if mode != OFFLINE or _matching:
 		return false
 	if not _is_address(endpoint) or endpoint_port < 1024 or endpoint_port > 65535:
@@ -345,6 +346,7 @@ func host(endpoint: String, endpoint_port: int, listed := false) -> bool:
 	return true
 
 func host_wifi() -> bool:
+	if OS.has_feature("web"): return false
 	if mode != OFFLINE or _matching:
 		return false
 	var transport := ENetMultiplayerPeer.new()
@@ -358,6 +360,7 @@ func host_wifi() -> bool:
 	return true
 
 func host_internet() -> bool:
+	if OS.has_feature("web"): return false
 	if mode != OFFLINE or _matching:
 		return false
 	if _router_thread != null or _router_gateway != null:
@@ -446,7 +449,7 @@ func _poll_router(now: int):
 			_router_thread = null
 			_set_note("Could not renew the internet port. New connections may fail.")
 
-func _open_host(transport: ENetMultiplayerPeer, endpoint: String, game_port: int, listed: bool, wifi: bool):
+func _open_host(transport: MultiplayerPeer, endpoint: String, game_port: int, listed: bool, wifi: bool):
 	_peer = transport
 	host_endpoint = endpoint
 	host_game_port = game_port
@@ -466,8 +469,72 @@ func _open_host(transport: ENetMultiplayerPeer, endpoint: String, game_port: int
 	multiplayer.multiplayer_peer = _peer
 	_publish_roster()
 
+func is_websocket() -> bool:
+	return _peer is WebSocketMultiplayerPeer
+
+func websocket_invite() -> String:
+	if mode != HOST or not is_websocket(): return ""
+	return PROTOCOL+"-WS|"+_ws_url+"|"+profile_id+"|"+_room_key
+
+func _configure_websocket(peer: WebSocketMultiplayerPeer):
+	peer.inbound_buffer_size = 1048576
+	peer.outbound_buffer_size = 1048576
+	peer.max_queued_packets = 1024
+
+func host_websocket(endpoint: String, endpoint_port: int) -> bool:
+	if OS.has_feature("web") or mode != OFFLINE or _matching: return false
+	var bind := "127.0.0.1" if endpoint == "localhost" else endpoint
+	if not LanDiscovery.is_local_ipv4(bind) or endpoint_port < 1024 or endpoint_port > 65535:
+		_set_note("Enter a private LAN IPv4 address or localhost and TCP port 1024–65535.")
+		return false
+	var transport := WebSocketMultiplayerPeer.new()
+	_configure_websocket(transport)
+	if transport.create_server(endpoint_port, bind) != OK:
+		_set_note("Could not open a local WebSocket lobby on that address and TCP port.")
+		return false
+	_ws_url = "ws://%s:%d"%[endpoint,endpoint_port]
+	_open_host(transport, endpoint, endpoint_port, false, false)
+	return true
+
+func join_websocket(url: String, invite_key: String) -> bool:
+	var fields := invite_key.split(":")
+	if fields.size()!=2 or not _is_key(fields[0]) or not _is_key(fields[1]):
+		_set_note("A complete WebSocket invite is required.")
+		return false
+	return _join_websocket(url, fields[0], fields[1])
+
+func _join_websocket(url: String, host_id: String, key: String) -> bool:
+	if mode != OFFLINE or _matching or (_router_transport != null and not _router_cancelled): return false
+	# Unencrypted URLs are restricted to local hosts; HTTPS sites require WSS.
+	var pattern := RegEx.new()
+	pattern.compile("^(ws|wss)://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?(/[A-Za-z0-9._~/-]*)?$")
+	var parsed := pattern.search(url)
+	if url.length()>280 or parsed==null or not _is_key(host_id) or not _is_key(key):
+		_set_note("Enter a complete valid WebSocket invite.")
+		return false
+	var endpoint:=parsed.get_string(2)
+	var secure:=parsed.get_string(1)=="wss"
+	var game_port:=int(parsed.get_string(3)) if not parsed.get_string(3).is_empty() else (443 if secure else 80)
+	if game_port<1 or game_port>65535 or (not secure and endpoint!="localhost" and not LanDiscovery.is_local_ipv4(endpoint)):
+		_set_note("Use a private LAN WebSocket address or a secure wss:// endpoint.")
+		return false
+	var transport:=WebSocketMultiplayerPeer.new()
+	_configure_websocket(transport)
+	if transport.create_client(url)!=OK:
+		_set_note("Could not open the WebSocket connection.")
+		return false
+	_ws_url=url
+	_connect_guest(transport,endpoint,game_port,host_id,key,false,12000)
+	return true
+
 func join_invite(code: String) -> bool:
 	var value := code.strip_edges()
+	if value.begins_with(PROTOCOL+"-WS|"):
+		var ws := value.split("|")
+		return ws.size()==4 and _join_websocket(ws[1],ws[2],ws[3])
+	if OS.has_feature("web"):
+		_set_note("Browser multiplayer requires a WebSocket invite.")
+		return false
 	if mode != OFFLINE or _matching:
 		return false
 	if value.length() > MAX_INVITE_LENGTH:
@@ -542,12 +609,14 @@ func forget_last_lobby():
 func rejoin_last_lobby() -> bool:
 	if mode != OFFLINE or _matching or _last_lobby.is_empty():
 		return false
+	if _last_lobby.has("ws"): return _join_websocket(_last_lobby.ws,_last_lobby.host,_last_lobby.key)
 	return _join(_last_lobby.address, _last_lobby.port, _last_lobby.host, _last_lobby.key, _last_lobby.open)
 
 func join_address(endpoint: String, endpoint_port: int) -> bool:
 	return _join(endpoint, endpoint_port, "", "", true)
 
 func find_public(random := false, wifi := false):
+	if OS.has_feature("web"): return
 	if mode != OFFLINE or _matching:
 		return
 	_matching = true
@@ -591,6 +660,7 @@ func _join_next_public():
 	_set_note("Could not join an open public server. Refresh the list and try again.")
 
 func _join(endpoint: String, endpoint_port: int, host_id: String, key: String, open := false, timeout := 12000) -> bool:
+	if OS.has_feature("web"): return false
 	if mode != OFFLINE or (_router_transport != null and not _router_cancelled):
 		return false
 	if not _is_address(endpoint) or endpoint_port < 1024 or endpoint_port > 65535:
@@ -600,6 +670,10 @@ func _join(endpoint: String, endpoint_port: int, host_id: String, key: String, o
 	if transport.create_client(endpoint, endpoint_port) != OK:
 		_set_note(_localized("Could not reach %s. Check the host address.") % endpoint)
 		return false
+	_connect_guest(transport,endpoint,endpoint_port,host_id,key,open,timeout)
+	return true
+
+func _connect_guest(transport: MultiplayerPeer, endpoint: String, endpoint_port: int, host_id: String, key: String, open: bool, timeout: int):
 	_peer = transport
 	_join_key = key
 	_expected_host = host_id
@@ -614,7 +688,6 @@ func _join(endpoint: String, endpoint_port: int, host_id: String, key: String, o
 		multiplayer.server_relay = false
 	multiplayer.multiplayer_peer = _peer
 	changed.emit()
-	return true
 
 func close(message := "", retry := false):
 	var had_partner := has_partner()
@@ -637,6 +710,7 @@ func close(message := "", retry := false):
 		_peer.close()
 		multiplayer.multiplayer_peer = null
 	_peer = null
+	_ws_url = ""
 	mode = OFFLINE
 	public_lobby = false
 	wifi_lobby = false
@@ -756,6 +830,9 @@ func _receive_roster(pilots: Array):
 
 func _peer_connected(id: int):
 	if mode == HOST:
+		if _pending.size()+guests.size() >= MAX_PILOTS-1:
+			_peer.disconnect_peer(id)
+			return
 		_pending[id] = {"deadline": Time.get_ticks_msec() + 8000, "challenge": _new_key()}
 
 func _peer_disconnected(id: int):
@@ -793,7 +870,7 @@ func _connected_to_server():
 
 func _connection_failed():
 	if mode == GUEST and not _closing:
-		_join_failed("Connection failed. Check the server address and UDP port.")
+		_join_failed("WebSocket connection failed. Check the URL and TCP port." if is_websocket() else "Connection failed. Check the server address and UDP port.")
 
 func _server_disconnected():
 	if mode == GUEST and not _closing:
@@ -821,13 +898,16 @@ func _hello(version: String, id: String, display_name: String, key: String, proo
 	var challenge: String = _pending[sender].challenge
 	var token: String = friends.get(id, {}).get("token", "") if _is_key(id) else ""
 	var by_friend := not token.is_empty() and proof == _friend_proof(token, challenge, "guest")
-	var peer := _peer.get_peer(sender)
-	var open_lobby := public_lobby or (wifi_lobby and LanDiscovery.is_local_ipv4(peer.get_remote_address()))
+	var open_lobby: bool = public_lobby
+	if wifi_lobby and _peer is ENetMultiplayerPeer:
+		var udp_peer = _peer.get_peer(sender)
+		open_lobby = LanDiscovery.is_local_ipv4(udp_peer.get_remote_address())
 	var admitted := key == _room_key or by_friend or (open and open_lobby)
 	_pending.erase(sender)
-	if running or version != PROTOCOL or not _is_key(id) or id == profile_id or id in crew_profiles() or not admitted:
+	if running or guests.size() >= MAX_PILOTS-1 or version != PROTOCOL or not _is_key(id) or id == profile_id or id in crew_profiles() or not admitted:
 		_rejected.rpc_id(sender)
-		peer.peer_disconnect_later()
+		if _peer is ENetMultiplayerPeer: _peer.get_peer(sender).peer_disconnect_later()
+		else: _peer.disconnect_peer(sender)
 		return
 	guests[sender] = {"profile": id, "name": _clean_name(display_name), "ready": false,
 		"loadout": [], "preferences": {}, "authenticated": by_friend, "controls": {}}
@@ -862,6 +942,7 @@ func _welcome(id: String, display_name: String, proof: String, listed: bool):
 	_host = {"profile": id, "name": _clean_name(display_name), "authenticated": authenticated}
 	_last_lobby = {"host": id, "name": _host.name, "address": _join_address, "port": _join_port,
 		"key": _join_key, "open": _allow_public}
+	if is_websocket(): _last_lobby.ws = _ws_url
 	_deadline = 0
 	_match_queue.clear()
 	_update_friend(SERVER)
@@ -1050,7 +1131,7 @@ func _update_friend(id: int):
 	var pilot := member(id)
 	var friend: Dictionary = friends[pilot.profile]
 	friend.name = pilot.name
-	if mode == GUEST:
+	if mode == GUEST and not is_websocket():
 		friend.address = _join_address
 		friend.port = _join_port
 	save_profile(pilot_name, address, port)

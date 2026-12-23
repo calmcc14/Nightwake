@@ -84,6 +84,12 @@ func refresh():
 func finish_edit():
 	if _refresh_pending: refresh()
 
+func _browser_only() -> bool:
+	return OS.has_feature("web")
+
+func _ws_available() -> bool:
+	return session.has_method("host_websocket")
+
 func _show_connect():
 	game.state = "online"
 	_background("Online co-op", "Host or join a crew of up to four pilots.")
@@ -91,21 +97,32 @@ func _show_connect():
 	game.menu_card(Rect2(599,156,512,382),game.GOLD)
 	var connecting = session.mode == session.GUEST or session.is_searching()
 	_field("Pilot name", display_name, Vector2(56, 172), 470, 24, func(value): display_name = value, connecting)
-	if manual_hosting:
+	if _browser_only():
+		connect_tab = "invite"
+		game.wrapped_caption("Browser clients join a private browser-compatible lobby. Ask a native host for their full invite.", Vector2(56,248), 470, 17, game.MUTED)
+		game.wrapped_caption("HTTPS pages need a trusted WSS endpoint. Local HTTP pages may use WS. Wi-Fi discovery and automatic hosting are unavailable in browsers.", Vector2(56,350), 470, 15, game.MUTED)
+	elif manual_hosting:
 		_field("Host address to share", host_address, Vector2(56, 248), 338, 253, func(value): host_address = value, connecting)
-		_field("UDP port", host_port, Vector2(414, 248), 112, 5, func(value): host_port = value, connecting)
+		_field("Port", host_port, Vector2(414, 248), 112, 5, func(value): host_port = value, connecting)
 		game.button("Host private", Vector2(56, 320), 228, _host, true).disabled = connecting
 		game.button("Host public", Vector2(296, 320), 230, _host.bind(true)).disabled = connecting
 		game.wrapped_caption("Internet hosts may need to forward the UDP port.", Vector2(56, 370), 470, 15, game.MUTED)
+		if _ws_available():
+			var ws_button: Button = game.button("Host browser-compatible game", Vector2(56,410), 470, _host_browser)
+			ws_button.disabled = connecting
+			ws_button.set_meta("browser_host", true)
+			ws_button.tooltip_text = "Private WebSocket lobby. Enter a local IP and TCP port above."
 	else:
 		game.button("Host internet game", Vector2(56, 248), 470, _host_internet, true).disabled = connecting
 		game.wrapped_caption("Internet hosting tries to open a temporary UDP port on your router.", Vector2(56, 299), 470, 15, game.MUTED)
 		game.button("Host Wi-Fi game", Vector2(56, 367), 470, _host_wifi).disabled = connecting
 		game.wrapped_caption("Players on your local network can find and join this lobby.", Vector2(56, 416), 470, 15, game.MUTED)
-	var manual: Button = game.button("Quick hosting" if manual_hosting else "Manual hosting", Vector2(56, 480), 470, _toggle_manual_hosting)
-	manual.set_meta("manual_hosting", true)
-	manual.disabled = connecting
+	if not _browser_only():
+		var manual: Button = game.button("Quick hosting" if manual_hosting else "Manual hosting", Vector2(56, 480), 470, _toggle_manual_hosting)
+		manual.set_meta("manual_hosting", true)
+		manual.disabled = connecting
 	var tabs := [["Invite", "invite", 98], ["Wi-Fi", "wifi", 62], ["Public servers", "public", 127], ["By address", "address", 90], ["Friends", "friends", 79]]
+	if _browser_only(): tabs = [["Invite", "invite", 98]]
 	var tab_x := 615
 	for tab in tabs:
 		var tab_button: Button = game.button(tab[0], Vector2(tab_x, 170), tab[2], _open_tab.bind(tab[1]), connect_tab == tab[1])
@@ -129,19 +146,44 @@ func _show_connect():
 		rejoin.disabled = connecting
 		var forget: Button = game.button("Forget lobby", Vector2(789, 580), 306, session.forget_last_lobby)
 		forget.disabled = connecting
+	var compatibility: Button = game.button("Cross-platform help", Vector2(810,93), 285, _show_compatibility)
+	compatibility.disabled = session.mode != session.OFFLINE or session.is_searching()
+	compatibility.set_meta("crossplay_help", true)
 	game.setup_spatial_menu(_fields_and_lists)
 	if connecting:
 		back_button.grab_focus()
 	_status()
 
 func _join_by_invite(connecting: bool):
-	game.wrapped_caption("Ask the host for an invite code from their lobby.", Vector2(615, 237), 480, 16, game.MUTED)
+	game.wrapped_caption("Paste the full browser-compatible invite from your host." if _browser_only() else "Ask the host for an invite code from their lobby.", Vector2(615, 237), 480, 16, game.MUTED)
 	var input = _field("Invite code", invite, Vector2(615, 286), 480, session.MAX_INVITE_LENGTH, func(value): invite = value, connecting)
 	if not connecting:
 		input.text_submitted.connect(func(_value): _join())
 	game.button("Join by invite", Vector2(615, 365), 230, _join, true).disabled = connecting
 	var paste: Button = game.button("Paste and join", Vector2(863, 365), 232, _paste_and_join)
 	paste.disabled = connecting or not DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD)
+
+func _show_compatibility():
+	game.state = "online"
+	_background("Cross-platform help", "Use the same Nightwake release and online protocol on both devices.")
+	game.menu_card(Rect2(40,156,1071,383),game.ICE)
+	game.caption("Native co-op  /  UDP",Vector2(56,172),22,game.ICE)
+	game.wrapped_caption("Compatible desktop and mobile builds use the same online protocol. Join by invite or use the same Wi-Fi network. Internet hosts may need UDP forwarding.",Vector2(56,208),1035,17,game.WHITE)
+	game.caption("Browser-compatible co-op  /  WebSocket",Vector2(56,279),22,game.GOLD)
+	game.wrapped_caption(("A native host uses Manual hosting and shares a full private browser-compatible invite. WebSocket and UDP lobbies are separate. HTTPS requires a trusted WSS endpoint; there is no automatic browser discovery." if _ws_available() else "Browser cross-play is not available in this build. Use native desktop or mobile builds for online co-op."),Vector2(56,315),1035,17,game.WHITE)
+	game.caption("Compatibility limits",Vector2(56,394),22,game.ICE)
+	game.wrapped_caption("Older revisions, retro cartridge ports and licensed console builds are not automatically compatible with modern online lobbies. If an invite is rejected, update both players and ask for a fresh invite using the correct transport.",Vector2(56,430),1035,17,game.WHITE)
+	game.button("Back to online co-op",Vector2(56,580),420,show,true)
+	game.setup_spatial_menu()
+
+func _host_browser():
+	if not _ws_available() or _browser_only():return
+	if not host_port.is_valid_int() or host_port.to_int()<1024 or host_port.to_int()>65535:
+		session.note = "Enter a TCP port from 1024 to 65535."
+		show()
+		return
+	_save_draft()
+	session.host_websocket(host_address.strip_edges(), host_port.to_int())
 
 func _toggle_manual_hosting():
 	manual_hosting = not manual_hosting
@@ -329,6 +371,11 @@ func _partner(hosting: bool):
 		else:
 			game.button("Send friend request",Vector2(615,379),280,session.request_friend.bind(selected_pilot))
 	if hosting:
+		if session.has_method("is_websocket") and session.is_websocket():
+			game.button("Copy browser-compatible invite",Vector2(615,427),480,_copy_direct_invite,true)
+			_single_line("Sharing %s  /  TCP %d" % [session.host_endpoint,session.host_game_port],Vector2(615,472),480,15,game.MUTED,false)
+			_single_line("Private WebSocket lobby",Vector2(615,500),480,15,game.GOLD,false)
+			return
 		var automatic: bool = session.is_automatic_host()
 		game.button("Copy invite code",Vector2(615,427),480 if automatic else 228,_copy_invite,true).disabled = _copying_invite
 		if not automatic:

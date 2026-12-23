@@ -752,7 +752,7 @@ func hangar():
 		y+=43
 	button("Launch solo",Vector2(56,y),430,crew_screen.bind(1),checkpoint.is_empty())
 	button("Launch local co-op",Vector2(56,y+43),430,crew_screen.bind(2))
-	if web_build:
+	if web_build and not online.has_method("join_websocket"):
 		caption("Online co-op is available in the desktop builds.",Vector2(56,y+92),17,MUTED)
 	else:
 		hangar_entry("online","Wi-Fi & online co-op",Vector2(56,y+86),430,open_online)
