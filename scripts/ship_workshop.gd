@@ -338,13 +338,18 @@ func open_transfer():
 	g.button("Back to workshop",Vector2(836,311),258,close_transfer)
 	g.caption("Import replaces only this hull's draft paint. Save explicitly; undo restores the original.",Vector2(49,388),18,g.MUTED,false)
 	transfer_status=g.caption("",Vector2(49,431),18,g.ICE,false)
+	var share_selection: Button=g.button("Show copied selection code",Vector2(49,478),340,show_selection_code)
+	share_selection.disabled=clip_pixels.is_empty()
+	share_selection.tooltip_text="Copy a selected patch of art in the Workshop first. A selection works on any hull that fits."
+	g.button("Load selection for pasting",Vector2(402,478),340,import_selection_code)
+	g.caption("Selection codes preserve margins and load the paste tool without replacing the hull.",Vector2(49,540),18,g.MUTED,false)
 	var extras: Array[Control]=[code]
 	g.setup_spatial_menu(extras)
 	code.grab_focus()
 	code.select_all()
 
 func copy_transfer_code():
-	DisplayServer.clipboard_set(Livery.paint_code(model,draft))
+	DisplayServer.clipboard_set(transfer_field.text)
 	transfer_status.text="Code copied. Keep it somewhere safe for the other device."
 
 func paste_transfer_code():
@@ -354,6 +359,25 @@ func paste_transfer_code():
 		return
 	transfer_field.text=pasted
 	transfer_status.text="Inspect the code, then choose Import into draft."
+
+func show_selection_code():
+	var code:=Livery.selection_code(clip_size,clip_pixels)
+	if code.is_empty(): return
+	transfer_field.text=code
+	transfer_field.grab_focus()
+	transfer_field.select_all()
+	transfer_status.text="Selection code ready. Copy it or share the text."
+
+func import_selection_code():
+	var decoded:=Livery.decode_selection(transfer_field.text.strip_edges())
+	if decoded.is_empty():
+		transfer_status.text="Invalid selection code. Nothing changed."
+		return
+	clip_pixels=decoded.pixels
+	clip_size=decoded.size
+	close_transfer()
+	pick_tool("Paste")
+	update_view("Selection loaded. Click a top-left cell to paste if all pixels fit.")
 
 func close_transfer():
 	transfer_open=false

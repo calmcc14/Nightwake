@@ -114,3 +114,39 @@ static func decode_paint(code: String, model: String) -> Dictionary:
 		if i>=SIZE*SIZE or pixels.has(i) or not on_hull(Vector2i(i%SIZE,int(float(i)/SIZE)),model): return {}
 		pixels[i]=Color.html(part.substr(3))
 	return {"pixels":pixels}
+
+
+# A transferable copied rectangle, independent of hull and progression.
+# Transparent margins are retained; the destination hull is checked on paste.
+static func selection_code(size: Vector2i, pixels: Dictionary) -> String:
+	if size.x<1 or size.y<1 or size.x>SIZE or size.y>SIZE or pixels.is_empty() or pixels.size()>size.x*size.y: return ""
+	var indices: Array[int]=[]
+	var colors: Dictionary={}
+	for offset in pixels:
+		if not offset is Vector2i or not Rect2i(Vector2i.ZERO,size).has_point(offset) or not pixels[offset] is Color: return ""
+		var c: Color=pixels[offset]
+		if not is_finite(c.r) or not is_finite(c.g) or not is_finite(c.b): return ""
+		var i:=cell_index(offset)
+		indices.append(i);colors[i]=c.clamp()
+	indices.sort()
+	var code:="NWS1:%02x%02x:"%[size.x,size.y]
+	for i in indices:
+		code+="%03x"%i+colors[i].to_html(false)
+	return code
+
+static func decode_selection(code: String) -> Dictionary:
+	if code.length()<19 or code.length()>9250 or not code.begins_with("NWS1:") or code.substr(9,1)!=":": return {}
+	var dimensions:=code.substr(5,4)
+	if not dimensions.is_valid_hex_number(false): return {}
+	var size:=Vector2i(dimensions.substr(0,2).hex_to_int(),dimensions.substr(2,2).hex_to_int())
+	var body:=code.substr(10)
+	if size.x<1 or size.y<1 or size.x>SIZE or size.y>SIZE or body.length()%9!=0 or body.length()/9.0>size.x*size.y: return {}
+	var pixels: Dictionary={}
+	for offset in range(0,body.length(),9):
+		var part:=body.substr(offset,9)
+		if not part.is_valid_hex_number(false): return {}
+		var i:=part.substr(0,3).hex_to_int()
+		var cell:=Vector2i(i%SIZE,int(float(i)/SIZE))
+		if not Rect2i(Vector2i.ZERO,size).has_point(cell) or pixels.has(cell): return {}
+		pixels[cell]=Color.html(part.substr(3))
+	return {"size":size,"pixels":pixels}

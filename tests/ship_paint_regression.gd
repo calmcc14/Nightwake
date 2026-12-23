@@ -294,6 +294,19 @@ func run():
 	expect(w.selection_rect==Rect2i(14,16,2,2) and w.draft==copy_before and w.undo_stack.size()==copy_history,"Selection creates no paint or undo change")
 	button("Copy paint").pressed.emit()
 	expect(w.clip_pixels.size()==2 and w.tool=="Paste" and w.draft==copy_before,"Copy preserves only painted colors and automatically selects paste")
+	var shared_clip:Dictionary=w.clip_pixels.duplicate(true)
+	button("Share / import paint").pressed.emit()
+	button("Show copied selection code").pressed.emit()
+	var share_code:String=w.transfer_field.text
+	expect(share_code.begins_with("NWS1:0202:") and Livery.decode_selection(share_code).pixels==shared_clip,"Actual selection code preserves RGB8 art and transparent margins")
+	w.transfer_field.text="NWS1:0022:000ffffff"
+	button("Load selection for pasting").pressed.emit()
+	expect(w.transfer_open and w.clip_pixels==shared_clip and w.draft==copy_before,"Invalid portable selection preserves draft and clipboard")
+	expect(Livery.decode_selection("NWS1:0202:000ffffff000ffffff").is_empty(),"Duplicate selection cells rejected")
+	expect(Livery.decode_selection("NWS1:0202:002ffffff").is_empty(),"Out-of-selection cell rejected")
+	w.transfer_field.text=share_code
+	button("Load selection for pasting").pressed.emit()
+	expect(not w.transfer_open and w.tool=="Paste" and w.clip_size==Vector2i(2,2) and w.clip_pixels==shared_clip and w.draft==copy_before and w.undo_stack.size()==copy_history,"Import loads paste tool without changing design or history")
 	push_mouse(point(Vector2i(0,0)),true);push_mouse(point(Vector2i(0,0)),false)
 	expect(w.draft==copy_before and w.undo_stack.size()==copy_history and "blocked" in w.status.text,"Blocked paste changes nothing")
 	push_mouse(point(Vector2i(17,16)),true);push_mouse(point(Vector2i(17,16)),false)
