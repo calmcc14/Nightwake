@@ -1,21 +1,27 @@
 extends RefCounted
 ## Local-only earned cards. No payment, marketplace, or network authority lives here.
 ## Each complete transaction writes one verified replacement of the profile sidecar.
-const KEYS := ["Scout","Anvil","Needle","Moth"]
+const FOUNDER_KEYS := ["Scout","Anvil","Needle","Moth"]
+const VETERAN_KEYS := ["Interceptor","Firefly","Bastion"]
+const KEYS := ["Scout","Anvil","Needle","Moth","Interceptor","Firefly","Bastion"]
 const CATALOG := {
 	"Scout":{"description":"+20 rail reach","stat":"reach","amount":20},
 	"Anvil":{"description":"+1 hull","stat":"hull","amount":1},
 	"Needle":{"description":"+10 movement speed","stat":"speed","amount":10},
-	"Moth":{"description":"+20 crystal pickup range","stat":"pull","amount":20}
+	"Moth":{"description":"+20 crystal pickup range","stat":"pull","amount":20},
+	"Interceptor":{"description":"-8% rail firing interval","stat":"rate","amount":0.92},
+	"Firefly":{"description":"-0.20s dash cooldown","stat":"dash_cooldown","amount":-0.20},
+	"Bastion":{"description":"+0.20s dash shield","stat":"shield","amount":0.20}
 }
 const BADGE := {"name":"Founder's Badge","description":"+10 crystal pickup range","stat":"pull","amount":10}
+const VETERAN_BADGE := {"name":"Veteran's Badge","description":"+0.5 rail damage","stat":"power","amount":0.5}
 const CARD_PRICE := 3
 const MISSION_REWARD := 3
 const MAX_CREDITS := 999999
 const MAX_COUNT := 9999
 const MAX_RECORDS := 50000
 const MAX_FILE_BYTES := 32*1024*1024
-const VERSION := 1
+const VERSION := 2
 var path: String
 var read_only := false
 var _data: Dictionary
@@ -31,7 +37,7 @@ func _init(settings_path: String):
 			_data=saved
 
 static func _new_seat() -> Dictionary:
-	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0},"equipped":[],"badge":false,"awards":{},"credits":0,"missions":{}}
+	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0,"Interceptor":0,"Firefly":0,"Bastion":0},"equipped":[],"badge":false,"veteran_badge":false,"awards":{},"credits":0,"missions":{}}
 
 static func _empty() -> Dictionary:
 	return {"version":VERSION,"seats":[_new_seat(),_new_seat(),_new_seat(),_new_seat()],"trades":{}}
@@ -45,28 +51,31 @@ static func _token_ok(token) -> bool:
 		if token.unicode_at(i)<32:return false
 	return true
 
-static func _valid(value) -> bool:
-	if not value is Dictionary or value.get("version",-1)!=VERSION: return false
+static func _valid(value, version: int=VERSION) -> bool:
+	if version not in [1,VERSION] or not value is Dictionary or value.get("version",-1)!=version: return false
+	var valid_keys: Array=FOUNDER_KEYS if version==1 else KEYS
 	if not value.get("seats") is Array or value.seats.size()!=4 or not value.get("trades") is Dictionary or value.trades.size()>MAX_RECORDS: return false
 	for seat in value.seats:
-		if not seat is Dictionary or not seat.get("credits") is int or seat.credits<0 or seat.credits>MAX_CREDITS or not seat.get("missions") is Dictionary or seat.missions.size()>MAX_RECORDS or not seat.get("counts") is Dictionary or seat.counts.size()!=4 or not seat.get("equipped") is Array or seat.equipped.size()>3 or not seat.get("badge") is bool or not seat.get("awards") is Dictionary or seat.awards.size()>MAX_RECORDS: return false
-		for key in KEYS:
+		if not seat is Dictionary or not seat.get("credits") is int or seat.credits<0 or seat.credits>MAX_CREDITS or not seat.get("missions") is Dictionary or seat.missions.size()>MAX_RECORDS or not seat.get("counts") is Dictionary or seat.counts.size()!=valid_keys.size() or not seat.get("equipped") is Array or seat.equipped.size()>3 or not seat.get("badge") is bool or not seat.get("awards") is Dictionary or seat.awards.size()>MAX_RECORDS: return false
+		if version==VERSION and not seat.get("veteran_badge") is bool:return false
+		if version==1 and seat.has("veteran_badge"):return false
+		for key in valid_keys:
 			var count=seat.counts.get(key)
 			if not count is int or count<0 or count>MAX_COUNT: return false
 		var seen: Array=[]
 		for key in seat.equipped:
-			if not key is String or key not in KEYS or key in seen or seat.counts[key]<=0:return false
+			if not key is String or key not in valid_keys or key in seen or seat.counts[key]<=0:return false
 			seen.append(key)
 		var mission_runs: Dictionary={}
 		for day in seat.missions:
 			if not _day_ok(day) or not _token_ok(seat.missions[day]) or seat.missions[day] in mission_runs:return false
 			mission_runs[seat.missions[day]]=true
 		for token in seat.awards:
-			if not _token_ok(token) or seat.awards[token] not in KEYS:return false
+			if not _token_ok(token) or seat.awards[token] not in valid_keys:return false
 	for token in value.trades:
 		var t=value.trades[token]
 		if not _token_ok(token) or not t is Dictionary or t.get("token")!=token or not t.get("seat") is int or not _seat_ok(t.seat):return false
-		if t.get("give") not in KEYS or t.get("receive") not in KEYS or t.give==t.receive or t.get("state") not in ["prepared","committed","aborted"]: return false
+		if t.get("give") not in valid_keys or t.get("receive") not in valid_keys or t.give==t.receive or t.get("state") not in ["prepared","committed","aborted"]: return false
 		if not t.get("peer_profile") is String or (not t.peer_profile.is_empty() and not _token_ok(t.peer_profile)) or not t.get("proposer") is bool:return false
 	# Reserve capacity on both possible exits from a prepared exchange.
 	var reserved: Array=[{}, {}, {}, {}]
@@ -75,7 +84,7 @@ static func _valid(value) -> bool:
 		for key in [t.give,t.receive]:
 			reserved[t.seat][key]=int(reserved[t.seat].get(key,0))+1
 	for seat in 4:
-		for key in KEYS:
+		for key in valid_keys:
 			if value.seats[seat].counts[key]+int(reserved[seat].get(key,0))>MAX_COUNT:return false
 	return true
 
@@ -95,7 +104,16 @@ static func _read_one(file_path: String):
 	if payload.size()!=n-32 or digest.size()!=32 or digest!=_digest(payload):return null
 	# No object decoding from untrusted disk. Reject the entire invalid ledger.
 	var value=bytes_to_var(payload)
-	return value if _valid(value) else null
+	if _valid(value):return value
+	if not _valid(value,1):return null
+	# Validate the exact legacy ownership/journals before migrating. Normalizing
+	# on read also permits stale-writer comparisons against v1 disk bytes.
+	var migrated: Dictionary=value.duplicate(true)
+	migrated.version=VERSION
+	for seat in migrated.seats:
+		for key in VETERAN_KEYS:seat.counts[key]=0
+		seat.veteran_badge=false
+	return migrated if _valid(migrated) else null
 
 func _commit(next: Dictionary) -> bool:
 	if read_only or not _valid(next):return false
@@ -129,9 +147,9 @@ func _commit(next: Dictionary) -> bool:
 	return true
 
 func snapshot(seat: int) -> Dictionary:
-	if not _seat_ok(seat):return {"counts":_new_seat().counts,"equipped":[],"badge":false,"credits":0}
+	if not _seat_ok(seat):return {"counts":_new_seat().counts,"equipped":[],"badge":false,"veteran_badge":false,"credits":0}
 	var record: Dictionary=_data.seats[seat]
-	return {"counts":record.counts.duplicate(true),"equipped":record.equipped.duplicate(true),"badge":record.badge,"credits":record.credits}
+	return {"counts":record.counts.duplicate(true),"equipped":record.equipped.duplicate(true),"badge":record.badge,"veteran_badge":record.veteran_badge,"credits":record.credits}
 
 func award(seat: int, run_id: String, key: String) -> bool:
 	if read_only or not _seat_ok(seat) or not _token_ok(run_id) or key not in KEYS:return false
@@ -153,18 +171,20 @@ func equip(seat: int, keys: Array) -> bool:
 	next.seats[seat].equipped=seen
 	return _commit(next)
 
-func redeem(seat: int) -> bool:
-	if read_only or not _seat_ok(seat):return false
+func redeem(seat: int, set_name: String="founder") -> bool:
+	if read_only or not _seat_ok(seat) or set_name not in ["founder","veteran"]:return false
 	var current: Dictionary=_data.seats[seat]
-	if current.badge:return false
-	for key in KEYS:
+	var badge_key: String="badge" if set_name=="founder" else "veteran_badge"
+	var set_keys: Array=FOUNDER_KEYS if set_name=="founder" else VETERAN_KEYS
+	if current[badge_key]:return false
+	for key in set_keys:
 		if current.counts[key]<=0:return false
 	var next:=_data.duplicate(true)
 	var record: Dictionary=next.seats[seat]
-	for key in KEYS:
+	for key in set_keys:
 		record.counts[key]-=1
 		if record.counts[key]==0:record.equipped.erase(key)
-	record.badge=true
+	record[badge_key]=true
 	return _commit(next)
 
 static func _day_ok(value) -> bool:

@@ -115,7 +115,7 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 	if not ChallengeCards.valid_checkpoint(data,online): return {}
 	var card_token=data.get("run_card_token","")
 	if not card_token is String or not data.get("run_mission_day","") is String: return {}
-	if not card_token.is_empty() and (online or card_token.length()!=32 or not card_token.is_valid_hex_number(false) or data.get("run_mode","Standard") not in ["Standard","Quick Flight","Endless Wake","Draft Flight","Route Map","Blackout Run"]): return {}
+	if not card_token.is_empty() and (card_token.length()!=32 or not card_token.is_valid_hex_number(false) or data.get("run_mode","Standard") not in ["Standard","Quick Flight","Endless Wake","Draft Flight","Route Map","Blackout Run"]): return {}
 	# No Warden course or split times were stored before v4.7. An unknown legacy split (-1)
 	# may be displayed, but NaN, infinity or malformed values must never become a record.
 	var course = data.get("run_circuit",0)

@@ -83,6 +83,50 @@ func run():
 	legacy.erase("run_card_token");legacy.erase("run_mission_day")
 	g.restore_flight(legacy)
 	ck(g.run_card_token.is_empty() and g.run_mission_day.is_empty(),"Legacy checkpoint without new fields restores with safe empty entitlement")
+	# Both badge sets remain independent, and new effects apply to real run mechanics.
+	ck(g.ship_cards.redeem(0),"Founder set can still be redeemed independently")
+	for key in ["Interceptor","Firefly","Bastion"]:
+		ck(g.ship_cards.award(0,"new-set-"+key,key),"Fixture owns Veteran hull card")
+	ck(g.ship_cards.redeem(0,"veteran"),"Veteran set redeems separately")
+	for key in ["Interceptor","Firefly","Bastion"]:
+		ck(g.ship_cards.award(0,"new-equip-"+key,key),"New hull card can be collected again")
+	ck(g.ship_cards.equip(0,["Interceptor","Firefly","Bastion"]),"Equip all three Veteran cards, both badges remain passive")
+	g.best=1000
+	for key in ["Firefly","Bastion"]: g.archive.profile.unlocks[g.Collection.reward_key("hull",key)]=true
+	g.rig="Interceptor";g.wing_rig="Firefly";g.extra_rigs[0]="Bastion"
+	g.selected_mode="Quick Flight";g.launch(3)
+	var veteran: Dictionary=g.pilots[0]
+	ck(veteran.rig=="Interceptor" and g.pilots[1].rig=="Firefly" and g.pilots[2].rig=="Bastion","All three new hulls launch with actual selected kits")
+	ck(veteran.ship_card_badge and veteran.ship_card_veteran_badge and veteran.pull==g.CREW.Interceptor[6]+10 and is_equal_approx(veteran.power,g.CREW.Interceptor[4]+.5),"Both permanent badges modify actual stats independently")
+	ck(is_equal_approx(g.rail_interval(veteran),g.CREW.Interceptor[3]*.92),"Interceptor card affects actual rail firing interval")
+	veteran.shield=0;veteran.cool=0;g.dash(0)
+	ck(is_equal_approx(veteran.cool,g.CREW.Interceptor[7]-.20) and is_equal_approx(veteran.shield,.58),"Firefly and Bastion cards affect actual dash cooldown and protection")
+	veteran.boost=0;veteran.fire=0;g.rounds.clear()
+	var enemy: Dictionary=g.spawn_enemy("training_dummy")
+	enemy.p=veteran.p+Vector2(100,0);enemy.hp=20.0;enemy.maxhp=20.0
+	g.move_pilot(0,.016)
+	var shots: Array=g.rounds.filter(func(shot):return shot.get("rail",false) and shot.pilot==0)
+	ck(not shots.is_empty() and is_equal_approx(float(shots[0].power),1.5),"Veteran badge sends fractional damage through actual rail projectile")
+	g.move_ammo(.25)
+	ck(is_equal_approx(float(enemy.hp),18.5),"Actual rail impact removes 1.5 hull without integer truncation")
+	ck(g.save_flight(),"Save Veteran flight checkpoint")
+	var new_checkpoint: Dictionary=FS.read(g.settings_path,false)
+	ck(g.ship_cards.equip(0,[]),"Change binder while flight is saved")
+	g.restore_flight(new_checkpoint)
+	var restored: Dictionary=g.pilots[0]
+	ck(restored.ship_cards_equipped==["Interceptor","Firefly","Bastion"] and restored.ship_card_veteran_badge and is_equal_approx(restored.power,1.5) and is_equal_approx(restored.dash_shield,.2),"Restored Veteran checkpoint retains exact perks without reapplying")
+	var before_veteran: Dictionary=g.ship_cards.snapshot(0).counts
+	var before_firefly: Dictionary=g.ship_cards.snapshot(1).counts
+	var before_bastion: Dictionary=g.ship_cards.snapshot(2).counts
+	g.age=175.99;g.next_dock=198.0
+	g.advance(.02)
+	for e in g.swarm:
+		if e.kind=="warden": e.hp=0
+	g.advance(.016)
+	ck(g.state=="results" and g.result_view.won,"New hull flight genuinely wins Warden encounter")
+	ck(g.ship_cards.snapshot(0).counts.Interceptor==before_veteran.Interceptor+1 and g.ship_cards.snapshot(1).counts.Firefly==before_firefly.Firefly+1 and g.ship_cards.snapshot(2).counts.Bastion==before_bastion.Bastion+1,"Every new flown hull awards matching card only to its local seat")
+	g.rig="Scout";g.selected_mode="Test Range";g.launch(1)
+	ck(g.run_card_token.is_empty() and g.pilots[0].power==g.CREW.Scout[4] and g.pilots[0].pull==g.CREW.Scout[6],"Both permanent badges excluded in practice")
 	deck.queue_free()
 	await process_frame
 	print("Ship card flight effects: ",checks-failed,"/",checks," passed")

@@ -12,7 +12,7 @@ func complete_mission(pilot:int, metrics:Dictionary, run_id:String)->bool:
 	var day:String=game.run_mission_day
 	var mission:Dictionary=game.ship_cards.mission()
 	if day.is_empty() or day!=mission.get("day",""):return false
-	if game.online.running or game.online.mode!=game.online.OFFLINE:return false
+	if game.online.mode!=game.online.OFFLINE and not (game.online.mode==game.online.HOST and game.online.running and pilot==0):return false
 	var score:int=maxi(0,int(metrics.get("score",0)))
 	var crystals:int=maxi(0,int(metrics.get("crystals",0)))
 	var won:bool=metrics.get("won",false)==true

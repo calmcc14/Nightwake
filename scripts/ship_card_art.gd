@@ -1,12 +1,18 @@
 extends Control
 ## Self-contained original vector collectible artwork. The collection UI owns text
 ## and unlock semantics; this Control is purely decorative and never takes focus.
-const HULLS := ["Scout","Anvil","Needle","Moth"]
+const FOUNDER_HULLS := ["Scout","Anvil","Needle","Moth"]
+const VETERAN_HULLS := ["Interceptor","Firefly","Bastion"]
+const HULLS := ["Scout","Anvil","Needle","Moth","Interceptor","Firefly","Bastion"]
+const VETERAN_ACCENT := Color("#d3e6ff")
 const HULL_ACCENTS := {
 	"Scout": Color("#83f1e7"),
 	"Anvil": Color("#ffca81"),
 	"Needle": Color("#c6adff"),
 	"Moth": Color("#b9ee86"),
+	"Interceptor": Color("#ff91a7"),
+	"Firefly": Color("#76caff"),
+	"Bastion": Color("#e5b985"),
 }
 const INK := Color("#10182d")
 const MATTE := Color("#1d3048")
@@ -25,6 +31,10 @@ var unlocked := false:
 var badge := false:
 	set(value):
 		badge=value
+		queue_redraw()
+var badge_tier := 1:
+	set(value):
+		badge_tier=clampi(value,1,2)
 		queue_redraw()
 
 func _init():
@@ -47,11 +57,23 @@ static func hull_geometry(model: String) -> Dictionary:
 			nose=28.0
 			wing=Vector2(-13,11)
 		"Moth": wing=Vector2(1,22)
+		"Interceptor":
+			nose=22.0
+			wing=Vector2(-20,15)
+		"Firefly":
+			nose=17.0
+			wing=Vector2(5,25)
+		"Bastion":
+			nose=24.0
+			wing=Vector2(-21,20)
 	return {"nose":nose,"wing":wing,"plates":model=="Anvil"}
+
+func badge_hulls() -> Array:
+	return VETERAN_HULLS.duplicate() if badge_tier==2 else FOUNDER_HULLS.duplicate()
 
 func art_color() -> Color:
 	if not unlocked: return CLOSED
-	if badge: return HULL_ACCENTS.Anvil
+	if badge: return VETERAN_ACCENT if badge_tier==2 else HULL_ACCENTS.Anvil
 	return HULL_ACCENTS.get(hull_name,HULL_ACCENTS.Scout)
 
 func art_bounds() -> Rect2:
@@ -77,7 +99,8 @@ func _draw():
 	draw_line(Vector2(8,13),Vector2(25,13),accent,2)
 	draw_line(Vector2(95,87),Vector2(112,87),accent,2)
 	if badge:
-		draw_badge(accent)
+		if badge_tier==2: draw_veteran_badge(accent)
+		else: draw_badge(accent)
 	else:
 		draw_arc(Vector2(59,46),35,-PI*.8,PI*.8,24,Color(accent,.40),1.5,true)
 		draw_hull(hull_name,Vector2(57,46),1.38,accent,unlocked)
@@ -98,6 +121,8 @@ func draw_hull(model: String, center: Vector2, scale_factor: float, accent: Colo
 		polygon(center,scale_factor,[Vector2(9,side*3),tip+Vector2(2,0),tip.lerp(Vector2(-13,side*6),.50)],fill,accent)
 		if geometry.plates:
 			polygon(center,scale_factor,[Vector2(-14,side*9-2),Vector2(10,side*9-2),Vector2(10,side*9+2),Vector2(-14,side*9+2)],shadow,accent)
+		elif model=="Interceptor":
+			draw_line(center+tip*scale_factor,center+Vector2(12,side*6)*scale_factor,accent,1.5,true)
 	polygon(center,scale_factor,[Vector2(nose,0),Vector2(3,-6),Vector2(-11,-5),Vector2(-14,0),Vector2(-11,5),Vector2(3,6)],fill,accent)
 	polygon(center,scale_factor,[Vector2(nose,0),Vector2(3,-6),Vector2(-11,-5),Vector2(-7,0)],highlight,accent)
 	polygon(center,scale_factor,[Vector2(12,0),Vector2(2,-3.5),Vector2(-6,0),Vector2(2,3.5)],shadow,accent)
@@ -123,6 +148,18 @@ func draw_perk_emblem(model:String,center:Vector2,accent:Color):
 			draw_line(center+Vector2(5,0),center+Vector2(1,4),accent,2,true)
 		"Moth":
 			polygon(center,1.0,[Vector2(0,-4),Vector2(-6,-6),Vector2(-4,3),Vector2(0,0),Vector2(4,3),Vector2(6,-6)],MATTE,accent)
+		"Interceptor":
+			for y in [-3,3]:
+				draw_line(center+Vector2(-5,y),center+Vector2(4,y),accent,1.5,true)
+				draw_polyline(PackedVector2Array([center+Vector2(1,y-3),center+Vector2(5,y),center+Vector2(1,y+3)]),accent,1.5,true)
+		"Firefly":
+			draw_arc(center,5.0,-PI*.75,PI*.75,18,accent,2,true)
+			draw_line(center+Vector2(-4,-4),center+Vector2(-1,-6),accent,1.5,true)
+			draw_line(center+Vector2(-4,-4),center+Vector2(-6,-1),accent,1.5,true)
+		"Bastion":
+			polygon(center,1.0,[Vector2(-6,-4),Vector2(6,-4),Vector2(5,2),Vector2(0,6),Vector2(-5,2)],MATTE,accent)
+			draw_line(center+Vector2(-3,0),center+Vector2(3,0),accent,2,true)
+			draw_line(center+Vector2(0,-3),center+Vector2(0,3),accent,2,true)
 		_:
 			for x in [-3,2]:
 				draw_polyline(PackedVector2Array([center+Vector2(x-2,-4),center+Vector2(x+2,0),center+Vector2(x-2,4)]),accent,1.5,true)
@@ -146,9 +183,24 @@ func draw_badge(accent:Color):
 	points.append(points[0])
 	draw_polyline(points,accent,2,true)
 	draw_arc(center,26,0,TAU,48,Color(accent,.6),1,true)
-	for i in HULLS.size():
+	for i in FOUNDER_HULLS.size():
 		var pos:=center+Vector2(-13+26*(i%2),-12+24*floori(i/2.0))
-		var tint:Color=HULL_ACCENTS[HULLS[i]] if unlocked else CLOSED
-		draw_hull(HULLS[i],pos,.40,tint,unlocked)
+		var tint:Color=HULL_ACCENTS[FOUNDER_HULLS[i]] if unlocked else CLOSED
+		draw_hull(FOUNDER_HULLS[i],pos,.40,tint,unlocked)
 	# The crest's central diamond is readable even when the badge is very small.
 	polygon(center,1.0,[Vector2(0,-5),Vector2(5,0),Vector2(0,5),Vector2(-5,0)],accent,INK)
+
+# A three-ship silver shield crest, deliberately distinct from the
+# four-ship golden Founder medallion even in the locked neutral state.
+func draw_veteran_badge(accent:Color):
+	var center:=Vector2(60,46)
+	polygon(center,1.0,[Vector2(-30,-28),Vector2(30,-28),Vector2(36,-16),Vector2(28,15),Vector2(0,36),Vector2(-28,15),Vector2(-36,-16)],INK,accent)
+	polygon(center,1.0,[Vector2(-25,-23),Vector2(25,-23),Vector2(30,-13),Vector2(23,12),Vector2(0,29),Vector2(-23,12),Vector2(-30,-13)],MATTE,Color(accent,.55))
+	var positions:=[Vector2(0,-11),Vector2(-14,9),Vector2(13,9)]
+	for i in VETERAN_HULLS.size():
+		var model:String=VETERAN_HULLS[i]
+		var tint:Color=HULL_ACCENTS[model] if unlocked else CLOSED
+		draw_hull(model,center+positions[i],.50,tint,unlocked)
+	# A pair of engraved chevrons makes tier two recognizable in monochrome.
+	for y in [20,24]:
+		draw_polyline(PackedVector2Array([center+Vector2(-6,y-3),center+Vector2(0,y),center+Vector2(6,y-3)]),accent,1.7,true)

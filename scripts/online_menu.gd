@@ -256,18 +256,24 @@ func _show_lobby():
 	else:
 		game.button("Cancel ready" if session.local_ready else "Ready for launch", Vector2(56, 449), 476, _ready_up, true)
 	_partner(hosting)
-	game.button("Close lobby" if hosting else "Leave lobby", Vector2(56, 580), 280, back)
+	game.button("Close lobby" if hosting else "Leave lobby", Vector2(56, 580), 244, back)
 	# This device owns one actual pilot. Host inspection of a guest on the right
 	# must never change whose local favorites the button opens.
 	if game.locker.allowed(0):
-		var locker_button: Button = game.button(game.locker.msg("Loadout Locker"), Vector2(355,580), 280, _open_locker)
+		var locker_button: Button = game.button(game.locker.msg("Loadout Locker"), Vector2(312,580), 244, _open_locker)
 		locker_button.set_meta("online_locker",true)
+	var cards_button:Button=game.button("Card Collection",Vector2(568,580),244,_open_card_collection)
+	cards_button.set_meta("online_card_collection",true)
 	if trade.valid_peer(selected_pilot):
 		var has_offer:bool=not trade.offer_for(selected_pilot).is_empty()
-		var card_button:Button=game.button("Ship Cards / OFFER" if has_offer else "Ship Cards trade",Vector2(663,580),430,open_card_trade,has_offer)
+		var card_button:Button=game.button("Ship Cards / OFFER" if has_offer else "Ship Cards trade",Vector2(824,580),272,open_card_trade,has_offer)
 		card_button.set_meta("card_trade",true)
 	game.setup_spatial_menu()
 	_status()
+
+func _open_card_collection():
+	if game.state!="online_lobby" or session.running:return
+	game.cards_ui.open_lobby()
 
 func _open_locker():
 	if game.state != "online_lobby" or session.running or (session.mode!=session.HOST and not session.has_partner()) or not game.locker.allowed(0): return
@@ -290,15 +296,21 @@ func _partner(hosting: bool):
 			continue
 		var pilot: Dictionary = session.roster[i]
 		var label := "P%d   %s   /   %s" % [i+1,pilot.name,game.localized("Host" if i==0 else ("Ready" if pilot.ready else "Choosing a loadout"))]
+		var card_keys:Array=pilot.get("ship_cards",[])
+		var badge_keys:Array=pilot.get("ship_card_badges",[])
+		var card_note:String="Cards: "+(", ".join(card_keys) if not card_keys.is_empty() else "None")
+		if not badge_keys.is_empty():card_note+=" / "+", ".join(badge_keys)
 		var local_id: int = session.SERVER if hosting else session.multiplayer.get_unique_id()
 		if pilot.id==local_id: label+=game.localized("  /  You")
+		if not card_keys.is_empty():label+="  /  %d cards"%card_keys.size()
 		if hosting and i>0:
 			var choose: Button = game.button(label, position, 480, _select_pilot.bind(pilot.id), selected_pilot==pilot.id)
 			choose.add_theme_font_size_override("font_size", 16)
 			choose.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			choose.tooltip_text = "  /  ".join(pilot.loadout.map(game.localized))
+			choose.tooltip_text = "  /  ".join(pilot.loadout.map(game.localized))+"\n"+card_note
 		else:
-			_single_line(label, position+Vector2(8,8), 460, 16, game.WHITE, false)
+			var roster_label:Label=_single_line(label, position+Vector2(8,8), 460, 16, game.WHITE, false)
+			roster_label.tooltip_text=label+"\n"+card_note
 	if session.has_partner():
 		var pilot: Dictionary = session.member(selected_pilot)
 		var request: String = pilot.get("friend_request","")
@@ -365,6 +377,7 @@ func _single_line(value: String, position: Vector2, width: int, font_size: int, 
 	label.clip_text = true
 	label.set_deferred("size", Vector2(width,label.size.y))
 	label.tooltip_text = label.text
+	return label
 
 func _field(label: String, value: String, position: Vector2, width: int, limit: int, update: Callable, locked: bool) -> LineEdit:
 	game.caption(label, position, 15, game.MUTED)

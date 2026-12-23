@@ -12,7 +12,7 @@ var status := ""
 var give_index:=0
 var receive_index:=1
 var selected_peer:=0
-const CARDS := ["Scout","Anvil","Needle","Moth"]
+const CARDS := preload("res://scripts/ship_cards.gd").KEYS
 
 func _init(flight,online):
 	game=flight
@@ -22,6 +22,15 @@ func _init(flight,online):
 
 func model():
 	return game.get("ship_cards")
+
+func sync_equipped():
+	if model()==null or session.running:return
+	var seat:Dictionary=model().snapshot(0)
+	var badges:Array=[]
+	if seat.get("badge",false):badges.append("founder")
+	if seat.get("veteran_badge",false):badges.append("veteran")
+	var after:Dictionary=session.sanitize_card_preferences({"ship_cards":seat.equipped,"ship_card_badges":badges})
+	if session.card_loadout_changed(session.local_preferences,after):game.online_refresh_loadout(false)
 
 func valid_peer(id:int)->bool:
 	return id>0 and not session.running and session.is_friend(id) and session.member(id).get("profile","")!=session.profile_id
@@ -78,6 +87,7 @@ func begin_offer(id:int,give:String,receive:String)->bool:
 		status="Could not reserve the offered card."
 		changed.emit()
 		return false
+	sync_equipped()
 	status="Waiting for your friend to accept."
 	send(id,"offer",token,give,receive)
 	changed.emit()
@@ -88,6 +98,7 @@ func answer(id:int,accept:bool)->bool:
 	if row.is_empty():return false
 	incoming.erase(row.token)
 	if accept and model().prepare_trade(0,row.token,row.receive,row.give,row.peer,false):
+		sync_equipped()
 		status="Accepted. Waiting for the proposer to finish."
 		send(id,"prepared",row.token,row.give,row.receive)
 	else:
@@ -101,6 +112,7 @@ func cancel(id:int,token:String)->bool:
 	var row:Dictionary=model().trade_record(token)
 	if row.is_empty() or not row.proposer or row.peer_profile!=peer_profile(id) or row.state!="prepared":return false
 	if not model().abort_trade(token):return false
+	sync_equipped()
 	record_message(id,model().trade_record(token))
 	status="Your offer was cancelled."
 	changed.emit()

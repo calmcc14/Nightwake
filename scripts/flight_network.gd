@@ -41,6 +41,7 @@ var _guest_dock_revision = 0
 var _last_guest_dock = {}
 var _dock_revisions = {}
 var _won = false
+var _guest_card_run:Dictionary={}
 
 func _init(flight, online):
 	game = flight
@@ -68,6 +69,7 @@ func reset():
 	_last_guest_dock.clear()
 	_dock_revisions.clear()
 	_won = false
+	_guest_card_run.clear()
 	session.reset_controls()
 
 func to_lobby():
@@ -180,7 +182,7 @@ func sync_phase():
 		session.reset_controls()
 	session.send_phase(revision, {
 		"state": phase, "map": game.run_map, "danger": game.run_danger,
-		"pilots": game.pilots, "frame": _capture_frame(),
+		"pilots": _private_pilot_rows(phase), "frame": _capture_frame(),
 		"run_circuit":game.run_circuit, "circuit_splits":game.circuit_splits, "circuit_fight_start":game.circuit_fight_start,
 		"resumed": game.archive.resumed, "seed": game.run_seed, "route_pool": game.run_route_pool, "loadouts": game.launch_loadouts, "remix": game.run_remix,
 		"boss_started_at": game.boss_started_at, "boss_clear_seconds": game.boss_clear_seconds,
@@ -191,6 +193,78 @@ func sync_phase():
 
 # Other devices need the public ship and its visible offers, not its owner's
 # complete wishlist, lifetime unlock lists, private damage report or counters.
+# Card receipts travel only in the recipient's PRIVATE pilot row of the existing
+# authority-only reliable phase RPC. Public rows and combat frames never include
+# these keys. No collection counts, ownership records, balances or badge history.
+func _card_token(value:Variant)->bool:
+	return value is String and value.length()==32 and value.is_valid_hex_number(false)
+
+func _private_pilot_rows(phase:String)->Array:
+	var rows:Array=game.pilots.duplicate(true)
+	if not game.ship_card_run_allowed() or not _card_token(game.run_card_token):return rows
+	if game.ShipCards.mission(game.run_mission_day).is_empty() or game.run_mission_day.is_empty():return rows
+	var outcome:Dictionary=game.card_mission_result(_won) if phase=="results" else {}
+	for peer in session.guests:
+		var slot:int=session.pilot_slot(peer)
+		if slot<1 or slot>=rows.size():continue
+		var profile:String=session.guests[peer].get("profile","")
+		if not _card_token(profile):continue
+		var pilot:Dictionary=rows[slot]
+		var binding:Dictionary={"run":game.run_card_token,"day":game.run_mission_day,"seat":slot,
+			"profile":profile,"mode":game.run_mode,"hull":pilot.rig}
+		pilot["_card_binding"]=binding
+		if phase!="results" or not outcome.get("eligible",false):continue
+		var cleared:bool=outcome.get("cleared",false)
+		var defeat:bool=outcome.get("genuine_defeat",false)
+		if not (cleared or defeat):continue
+		var stats:Dictionary=pilot.get("collection_stats",{})
+		pilot["_card_result"]={"binding":binding.duplicate(true),"cleared":cleared,"defeat":defeat,
+			"score":int(game.score),"crystals":int(stats.get("crystals",0))}
+	return rows
+
+func _valid_card_binding(binding:Variant,slot:int,pilot:Dictionary)->bool:
+	if not binding is Dictionary:return false
+	if not _card_token(binding.get("run")) or binding.get("profile")!=session.profile_id:return false
+	if not binding.get("seat") is int or binding.seat!=slot or slot!=game.online_pilot:return false
+	if not binding.get("day") is String or binding.day.is_empty() or game.ShipCards.mission(binding.day).is_empty():return false
+	if binding.get("mode")!=game.run_mode or game.run_mode not in game.SHIP_CARD_MODES:return false
+	return binding.get("hull") is String and binding.hull==pilot.get("rig") and game.CREW.has(binding.hull)
+
+func _guest_card_receipt(receipt:Variant,slot:int,won:bool)->Dictionary:
+	var awards:Dictionary={"card":"","mission":false}
+	if session.mode!=session.GUEST or not session.running or game.ship_cards==null:return awards
+	if _guest_card_run.is_empty() or not receipt is Dictionary or receipt.get("binding")!=_guest_card_run:return awards
+	if slot<1 or slot>=game.pilots.size() or not _valid_card_binding(receipt.binding,slot,game.pilots[slot]):return awards
+	if not receipt.get("cleared") is bool or not receipt.get("defeat") is bool:return awards
+	if receipt.cleared!=won or receipt.defeat==won or receipt.cleared==receipt.defeat:return awards
+	if receipt.cleared and (not game.boss_arrived or game.swarm.any(func(e):return e.kind in ["warden","black_box"] and e.hp>0)):return awards
+	if receipt.defeat and game.pilots.any(func(q):return q.hp>0):return awards
+	if not receipt.get("score") is int or receipt.score<0 or receipt.score!=int(game.score):return awards
+	var stats:Dictionary=game.pilots[slot].get("collection_stats",{})
+	if not receipt.get("crystals") is int or receipt.crystals<0 or receipt.crystals!=int(stats.get("crystals",0)):return awards
+	var token:String=_guest_card_run.run
+	var day:String=_guest_card_run.day
+	var hull:String=_guest_card_run.hull
+	# Each online guest is its own device's local seat zero; never write the
+	# host's numeric remote crew seat, or a ledger on another device.
+	if receipt.cleared and game.ShipCards.CATALOG.has(hull) and game.ship_cards.award(0,token,hull):
+		awards.card=hull
+	if day==Time.get_date_string_from_system(true):
+		if game.daily_missions!=null:game.daily_missions.latest[0]={"day":day,"score":receipt.score,"crystals":receipt.crystals,"won":receipt.cleared}
+		awards.mission=game.ship_cards.complete_mission(0,token,day,receipt.score,receipt.crystals,receipt.cleared)
+	return awards
+
+func _present_guest_card_receipt(awards:Dictionary):
+	if awards.card.is_empty() and not awards.mission:return
+	if not awards.card.is_empty():
+		var cards:Array=game.result_view.get("earned_ship_cards",[])
+		cards.append("P1: "+awards.card);game.result_view.earned_ship_cards=cards
+	if awards.mission:
+		var missions:Array=game.result_view.get("mission_rewards",[])
+		missions.append("P1");game.result_view.mission_rewards=missions
+	game.show_results()
+
+
 func _public_pilot_rows(phase:String) -> Array:
 	var visible:Dictionary={}
 	var visible_masteries:Dictionary={}
@@ -343,6 +417,7 @@ func _receive_phase(at_revision: int, data: Dictionary):
 	game.squad = count
 	var new_flight: bool = not session.running or (game.result_recorded and phase!="results")
 	if new_flight:
+		_guest_card_run.clear()
 		session.running = true
 		game.assign_online_pad(slot)
 		game.result_recorded = false
@@ -365,12 +440,19 @@ func _receive_phase(at_revision: int, data: Dictionary):
 	game.run_remix = data.get("remix",0)
 	game.boss_started_at = data.get("boss_started_at",-1.0)
 	game.boss_clear_seconds = data.get("boss_clear_seconds",-1.0)
-	game.pilots = data.pilots
+	var private_row:Dictionary=data.pilots[slot] if data.pilots[slot] is Dictionary else {}
+	var binding:Variant=private_row.get("_card_binding",{})
+	var receipt:Variant=private_row.get("_card_result",{})
+	game.pilots = data.pilots.duplicate(true)
+	for row in game.pilots:
+		if row is Dictionary:row.erase("_card_binding");row.erase("_card_result")
 	game.dock = data.dock
 	game.next_dock = data.next_dock
 	game.kills = data.kills
 	game.best_chain = data.best_chain
 	_apply_frame(data.frame)
+	if new_flight and phase!="results" and _valid_card_binding(binding,slot,game.pilots[slot]):
+		_guest_card_run=binding.duplicate(true)
 	# A short restored flight is still resumed. Never infer device-local recorder/ghost
 	# eligibility from the age of the first snapshot or transmit a device's clips.
 	if new_flight: game.archive.start_flight(data.get("resumed",false))
@@ -387,4 +469,6 @@ func _receive_phase(at_revision: int, data: Dictionary):
 		"shop":
 			game.show_shop()
 		"results":
+			var awards:Dictionary=_guest_card_receipt(receipt,slot,data.won)
 			game.finish(data.won, slot)
+			_present_guest_card_receipt(awards)

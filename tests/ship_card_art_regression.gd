@@ -46,14 +46,35 @@ func run_checks():
 		a.unlocked=true
 		await process_frame
 		check(a.is_visible_in_tree(),"Card remains visible on update")
-	check(seen.size()==4,"All four actual silhouettes distinct")
+	check(seen.size()==7,"All seven actual silhouettes distinct")
+	check(Art.FOUNDER_HULLS==["Scout","Anvil","Needle","Moth"],"Founder hull set unchanged")
+	check(Art.VETERAN_HULLS==["Interceptor","Firefly","Bastion"],"Veteran hull set is the three advanced craft")
+	check(Art.hull_geometry("Interceptor").wing==Vector2(-20,15) and Art.hull_geometry("Interceptor").nose==22.0,"Interceptor profile matches ship")
+	check(Art.hull_geometry("Firefly").wing==Vector2(5,25) and Art.hull_geometry("Firefly").nose==17.0,"Firefly profile matches ship")
+	check(Art.hull_geometry("Bastion").wing==Vector2(-21,20) and Art.hull_geometry("Bastion").nose==24.0,"Bastion profile matches ship")
 	var badge=Art.new()
 	badge.badge=true
 	badge.unlocked=true
 	badge.size=Vector2(180,100)
 	game.add_child(badge)
 	badge.draw.connect(func():draws+=1)
-	check(badge.art_color()==Art.HULL_ACCENTS.Anvil,"Distinct collection badge accent")
+	check(badge.art_color()==Art.HULL_ACCENTS.Anvil and badge.badge_tier==1,"Founder golden badge remains the default")
+	check(badge.badge_hulls()==Art.FOUNDER_HULLS,"Founder crest still uses four originals")
+	var veteran=Art.new()
+	veteran.badge=true
+	veteran.badge_tier=2
+	veteran.unlocked=false
+	veteran.position=Vector2(400,220)
+	veteran.size=Vector2(100,80)
+	game.add_child(veteran)
+	veteran.draw.connect(func():draws+=1)
+	check(veteran.badge_hulls()==Art.VETERAN_HULLS,"Veteran crest has exactly three advanced craft")
+	check(veteran.art_color()==Art.CLOSED,"Locked Veteran uses neutral art")
+	await process_frame
+	veteran.unlocked=true
+	check(veteran.art_color()==Art.VETERAN_ACCENT and veteran.art_color()!=badge.art_color(),"Unlocked Veteran has distinct silver crest")
+	check(Rect2(Vector2.ZERO,veteran.size).encloses(veteran.art_bounds()),"Compact Veteran crest fits")
+	await process_frame
 	check(Rect2(Vector2.ZERO,badge.size).encloses(badge.art_bounds()),"Wide badge bounds")
 	await process_frame
 	await process_frame

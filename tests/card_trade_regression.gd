@@ -47,9 +47,49 @@ func run():
 	check(await wait_for(func():return b.online.friend_request=="incoming"),"Friend request received")
 	b.online.answer_friend(true)
 	check(await wait_for(func():return a.online.is_friend() and b.online.is_friend()),"Mutual authenticated friendship established")
+	check(Cards.KEYS.size()==7 and Cards.KEYS.has("Interceptor") and Cards.KEYS.has("Firefly") and Cards.KEYS.has("Bastion"),"All seven known card keys are available")
+	check(a.buttons.any(func(btn):return btn.has_meta("online_card_collection")) and b.buttons.any(func(btn):return btn.has_meta("online_card_collection")),"Both peers see their own collection button in lobby")
+	var pref:Dictionary={"ship_cards":["Bastion","INVALID","Bastion","Scout","Firefly","Interceptor","Needle"],"ship_card_badges":["veteran","founder"],"counts":{"Scout":999},"credits":999,"ship_cards_seat_1":["Moth"],"rail_power":99999}
+	var sanitized:Dictionary=b.online.sanitize_preferences(pref)
+	check(sanitized.ship_cards==["Bastion","Firefly","Scout"] and sanitized.ship_card_badges==["founder","veteran"],"Only three distinct known card keys and two badge keys survive")
+	check(not sanitized.has("counts") and not sanitized.has("credits") and not sanitized.has("ship_cards_seat_1") and not sanitized.has("rail_power"),"No inventory, currency, other seat or raw statistics")
+	b.online.set_loadout(b.online.local_loadout,true,pref)
+	check(await wait_for(func():return a.online.member(a.online.partner_id).get("ready",false) and a.online.member(a.online.partner_id).preferences.get("ship_cards",[])==sanitized.ship_cards),"Host receives authenticated sender own cards and readiness")
+	check(await wait_for(func():return b.online.roster.size()==2 and b.online.roster[1].get("ship_cards",[])==sanitized.ship_cards),"Only equipped keys and badge keys appear in real guest roster")
+	check(b.online.roster[1].get("ship_card_badges",[])==sanitized.ship_card_badges and not b.online.roster[1].has("preferences") and not b.online.roster[1].has("counts"),"Roster hides private preference payload and counts")
+	pref.ship_cards=["Scout","Firefly","Bastion"]
+	b.online.set_loadout(b.online.local_loadout,true,pref)
+	check(await wait_for(func():return a.online.member(a.online.partner_id).get("ready",false)) and b.online.local_ready,"Equivalent card order keeps ready")
+	pref.ship_cards=["Scout","Firefly","Interceptor"]
+	b.online.set_loadout(b.online.local_loadout,true,pref)
+	check(await wait_for(func():return not a.online.member(a.online.partner_id).get("ready",true)) and not b.online.local_ready,"Actual equipped change dirties readiness even with ready=true")
+	b.online.set_loadout(b.online.local_loadout,true,pref)
+	check(await wait_for(func():return a.online.member(a.online.partner_id).get("ready",false)),"Explicit ready on unchanged loadout works")
+	pref.ship_card_badges=["veteran","INVALID"]
+	b.online.set_loadout(b.online.local_loadout,true,pref)
+	check(await wait_for(func():return not a.online.member(a.online.partner_id).get("ready",true)) and a.online.member(a.online.partner_id).preferences.ship_card_badges==["veteran"],"Badge change dirties readiness; unknown badge discarded")
+	b.online_refresh_loadout(false)
+
 	for i in 3:
 		check(a.ship_cards.award(0,"a%d"%i,"Scout"),"Host receives earned Scout fixture")
 		check(b.ship_cards.award(0,"b%d"%i,"Anvil"),"Guest receives earned Anvil fixture")
+	# Browsing local collection in a connected lobby keeps readiness; attaching
+	# a genuinely owned local card updates the host and dirties guest readiness.
+	b.online_refresh_loadout(true)
+	check(await wait_for(func():return a.online.member(a.online.partner_id).get("ready",false)),"Guest explicitly ready before browsing")
+	var collection:Button=null
+	for btn in b.buttons:
+		if btn.has_meta("online_card_collection"):collection=btn
+	check(collection!=null,"Local collection entry exists")
+	if collection:collection.pressed.emit()
+	check(b.state=="ship_cards" and b.cards_ui.seat==0 and b.cards_ui.opened_from_lobby,"Lobby collection only opens owning seat")
+	b.cards_ui.choose_set("veteran")
+	b.cards_ui.exit()
+	check(b.state=="online_lobby" and b.online.local_ready,"Browsing and leaving a collection preserves readiness")
+	b.online_menu._open_card_collection()
+	b.cards_ui.toggle_card("Anvil")
+	check(await wait_for(func():return not a.online.member(a.online.partner_id).get("ready",true) and a.online.member(a.online.partner_id).preferences.ship_cards==["Anvil"]),"Actual local attach is sent to host and dirties readiness")
+	b.cards_ui.exit()
 	var na:=count(a,"Scout");var nb:=count(b,"Anvil")
 	var rec_a:=count(a,"Anvil");var rec_b:=count(b,"Scout")
 	check(not ta.begin_offer(a.online.partner_id,"Fake","Anvil") and not ta.begin_offer(a.online.partner_id,"Scout","Scout"),"Reject malformed and same-card offers")
@@ -104,6 +144,26 @@ func run():
 	ta.sync_lobby(true);tb.sync_lobby(true)
 	check(await wait_for(func():return a.ship_cards.trade_state(pending.token)=="committed" and b.ship_cards.trade_state(pending.token)=="committed"),"Reconnect reconciles same trade, both journals committed")
 	check(count(a,"Scout")==na-2 and count(a,"Anvil")==rec_a+2 and count(b,"Anvil")==nb-2 and count(b,"Scout")==rec_b+2,"No duplicates or lost cards after interrupted delivery")
+	# New second-set collectibles use the exact same durable friend transaction.
+	check(a.ship_cards.award(0,"a-veteran","Interceptor"),"Host earns an Interceptor card")
+	check(b.ship_cards.award(0,"b-veteran","Bastion"),"Guest earns a Bastion card")
+	check(b.ship_cards.equip(0,["Bastion"]),"Guest attaches last Bastion copy")
+	b.online_refresh_loadout(false);b.online_refresh_loadout(true)
+	check(await wait_for(func():return a.online.member(a.online.partner_id).get("ready",false)),"Guest ready with last attached card")
+
+	a.online_menu.open_card_trade()
+	ta.give_index=Cards.KEYS.find("Interceptor")
+	ta.receive_index=Cards.KEYS.find("Bastion")
+	ta.draw(a.online.partner_id,a.online_menu._trade_back)
+	check(button(a,"Send exact offer")!=null and not button(a,"Send exact offer").disabled,"Trade picker reaches new hulls")
+	button(a,"Send exact offer").pressed.emit()
+	check(await wait_for(func():return not tb.offer_for(b.online.partner_id).is_empty()),"Second-set trade offer reaches peer")
+	var veteran:Dictionary=tb.offer_for(b.online.partner_id)
+	check(veteran.give=="Interceptor" and veteran.receive=="Bastion","New keys arrive exactly")
+	check(tb.answer(b.online.partner_id,true),"Guest accepts second-set offer")
+	check(await wait_for(func():return not a.online.member(a.online.partner_id).get("ready",true) and a.online.member(a.online.partner_id).preferences.ship_cards.is_empty()),"Giving last equipped card dirties readiness and removes its published perk")
+	check(await wait_for(func():return a.ship_cards.trade_state(veteran.token)=="committed" and b.ship_cards.trade_state(veteran.token)=="committed"),"Second-set cards commit on both devices")
+	check(count(a,"Interceptor")==0 and count(a,"Bastion")==1 and count(b,"Interceptor")==1 and count(b,"Bastion")==0,"Second-set cards exchanged exactly once")
 	a.online.close();b.online.close()
 	print("CARD TRADE: %d checks, %d failures"%[checks,fails])
 	quit(1 if fails else 0)

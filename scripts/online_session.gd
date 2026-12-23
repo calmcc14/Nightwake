@@ -19,10 +19,11 @@ enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
 # Team bests and owner-only action counts for live achievement estimates.
-const PROTOCOL = "NW22"
+const PROTOCOL = "NW23"
 const INPUT_TIMEOUT_MS := 350
 const ACTION_COUNTS := ["crystals","dashes","hits","purchases","revives"]
 const Collection := preload("res://scripts/flight_collection.gd")
+const Cards := preload("res://scripts/ship_cards.gd")
 const MAX_INVITE_LENGTH = 380
 const SHORT_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const SHORT_INVITE_LENGTH = 6
@@ -732,10 +733,12 @@ func set_destination(plan: Dictionary, saved: Dictionary = {}):
 
 func _publish_roster(notify_host := true):
 	roster = [{"id": SERVER, "name": pilot_name, "loadout": local_loadout, "ready": true,
-		"destination": _destination.duplicate(true)}]
+		"destination": _destination.duplicate(true), "ship_cards":local_preferences.get("ship_cards",[]).duplicate(),
+		"ship_card_badges":local_preferences.get("ship_card_badges",[]).duplicate()}]
 	for id in guests:
 		var pilot: Dictionary = guests[id]
-		roster.append({"id": id, "name": pilot.name, "loadout": pilot.loadout, "ready": pilot.ready})
+		roster.append({"id": id, "name": pilot.name, "loadout": pilot.loadout, "ready": pilot.ready,
+			"ship_cards":pilot.preferences.get("ship_cards",[]).duplicate(), "ship_card_badges":pilot.preferences.get("ship_card_badges",[]).duplicate()})
 	for id in guests:
 		_receive_roster.rpc_id(id, roster)
 	if notify_host: changed.emit()
@@ -744,6 +747,11 @@ func _publish_roster(notify_host := true):
 func _receive_roster(pilots: Array):
 	if mode == GUEST and has_partner() and pilots.size() <= MAX_PILOTS:
 		roster = pilots
+		for pilot in roster:
+			if pilot is Dictionary:
+				var card_view := sanitize_card_preferences(pilot)
+				pilot.ship_cards=card_view.ship_cards
+				pilot.ship_card_badges=card_view.ship_card_badges
 		if not running: changed.emit()
 
 func _peer_connected(id: int):
@@ -868,8 +876,10 @@ func set_loadout(loadout: Array, ready: bool, preferences: Dictionary = {}):
 	for key in loadout:
 		if not key is String or key.is_empty() or key.length()>24: return
 	local_loadout = loadout.duplicate()
-	local_preferences = sanitize_preferences(preferences)
-	local_ready = ready
+	var sanitized := sanitize_preferences(preferences)
+	var cards_changed := card_loadout_changed(local_preferences,sanitized)
+	local_preferences = sanitized
+	local_ready = ready and not (local_ready and cards_changed)
 	_send_loadout()
 	if mode == HOST:
 		_publish_roster()
@@ -886,12 +896,37 @@ func _receive_loadout(hull: String, build: String, weapon: String, ready: bool, 
 	if mode == HOST and guests.has(sender) and not running and hull.length() <= 24 and build.length() <= 24 and weapon.length() <= 24:
 		var pilot: Dictionary = guests[sender]
 		pilot.loadout = [hull, build, weapon]
-		pilot.preferences = sanitize_preferences(preferences)
-		pilot.ready = ready
+		var sanitized := sanitize_preferences(preferences)
+		var cards_changed := card_loadout_changed(pilot.preferences,sanitized)
+		pilot.preferences = sanitized
+		pilot.ready = ready and not (pilot.ready and cards_changed)
 		_publish_roster()
+
+# Only published keys leave the owning seat. Host applies fixed catalog
+# effects, never values supplied by a remote client. Membership authenticates
+# the sender; this is not an anti-cheat proof of a remote save's ownership.
+func sanitize_card_preferences(preferences:Dictionary)->Dictionary:
+	var result := {"ship_cards":[],"ship_card_badges":[]}
+	var cards=preferences.get("ship_cards",[])
+	if cards is Array:
+		for key in cards.slice(0,Cards.KEYS.size()):
+			if key is String and key in Cards.KEYS and key not in result.ship_cards and result.ship_cards.size()<3:result.ship_cards.append(key)
+	var badges=preferences.get("ship_card_badges",[])
+	if badges is Array:
+		for badge in badges.slice(0,2):
+			if badge is String and badge in ["founder","veteran"] and badge not in result.ship_card_badges:result.ship_card_badges.append(badge)
+	# Order has no gameplay meaning. Canonical order also prevents a readiness
+	# reset when a pilot merely changes the presentation order.
+	result.ship_cards.sort()
+	result.ship_card_badges.sort()
+	return result
+
+func card_loadout_changed(before:Dictionary,after:Dictionary)->bool:
+	return before.get("ship_cards",[])!=after.get("ship_cards",[]) or before.get("ship_card_badges",[])!=after.get("ship_card_badges",[])
 
 func sanitize_preferences(preferences: Dictionary) -> Dictionary:
 	var sanitized := {"blueprints":[],"appearance":{},"wishlist":[],"pet":"","collection_items":[],"unlocked_pets":[]}
+	sanitized.merge(sanitize_card_preferences(preferences))
 	var pet = preferences.get("pet","")
 	var pets = preferences.get("unlocked_pets",[])
 	if pets is Array:
@@ -926,7 +961,7 @@ func send_card_trade(id: int, kind: String, token: String, give: String, receive
 	return true
 
 func _valid_card_trade(kind: String, token: String, give: String, receive: String) -> bool:
-	return kind in ["offer","prepared","commit","done","abort","decline"] and _is_key(token) and give in ["Scout","Anvil","Needle","Moth"] and receive in ["Scout","Anvil","Needle","Moth"] and give!=receive
+	return kind in ["offer","prepared","commit","done","abort","decline"] and _is_key(token) and give in Cards.KEYS and receive in Cards.KEYS and give!=receive
 
 @rpc("any_peer","call_remote","reliable")
 func _card_trade(kind: String, token: String, give: String, receive: String):

@@ -1,7 +1,25 @@
 extends RefCounted
 ## Local pilot records, cosmetics, and short flight recordings.
 
-const TABS := ["Flight log","Hull mastery","Field guide","Paint shop","Transmissions","Achievements","Replays","Pets"]
+const TABS := ["Flight log","Hull mastery","Field guide","Paint shop","Transmissions","Achievements","Replays","Pets","Profile"]
+const CardArt=preload("res://scripts/ship_card_art.gd")
+const PROFILE_PL={
+	"Profile":"Profil",
+	"PILOT PROFILE / BADGES":"PROFIL PILOTA / ODZNAKI",
+	"Local badge collection. Perks apply in eligible local flights.":"Lokalna kolekcja odznak. Premie dzialaja podczas odpowiednich lotow lokalnych.",
+	"Founder's Badge":"Odznaka zalozyciela",
+	"Veteran's Badge":"Odznaka weterana",
+	"+10 crystal pickup range":"+10 zasiegu zbierania krysztalow",
+	"+0.5 rail damage":"+0,5 obrazen dziala",
+	"EARNED / permanent":"ZDOBYTA / na stale",
+	"NOT EARNED":"NIEZDOBYTA",
+	"%d / %d cards redeemed":"Wymieniono %d / %d kart",
+	"%d / %d distinct cards held":"Posiadane rozne karty: %d / %d",
+	"Redeem a complete set in Card Collection.":"Wymien pelny zestaw w kolekcji kart.",
+	"Permanent; it stays even after the cards are spent.":"Na stale; pozostaje po wydaniu kart.",
+	"Previous local pilot":"Poprzedni lokalny pilot",
+	"Next local pilot":"Nastepny lokalny pilot",
+}
 const Collection := preload("res://scripts/flight_collection.gd")
 const RECORD_SECONDS := 8
 const RECORD_STEP := .12
@@ -69,6 +87,7 @@ var next_route := 0.0
 var session_key := ""
 var resumed := false
 var paint_pilot := 0
+var profile_pilot := 0
 var pet_pilot := 0
 var new_rewards: Array[String] = []
 var replay_index := -1
@@ -245,9 +264,14 @@ func show(tab := "Flight log", page := 0, selected := 0):
 	var tab_widths := [107,129,112,115,148,147,108,102]
 	for index in TABS.size():
 		var name_key: String = TABS[index]
-		game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab or (name_key=="Pets" and tab in ["Drone guide","Wing Links"]))
+		if name_key=="Profile":
+			# Keep the eight existing tabs at their original positions: the
+			# profile entry occupies the spare header area beside the title.
+			game.button(profile_text(name_key),Vector2(810,55),198,show.bind(name_key),name_key==tab)
+		else:
+			game.button(name_key,Vector2(tab_x,110),tab_widths[index],show.bind(name_key),name_key==tab or (name_key=="Pets" and tab in ["Drone guide","Wing Links"]))
+			tab_x+=tab_widths[index]+7
 		game.buttons.back().add_theme_font_size_override("font_size",14)
-		tab_x+=tab_widths[index]+7
 	game.menu_card(Rect2(56,169,1040,365),game.ICE)
 	match tab:
 		"Flight log": draw_log(page,selected)
@@ -261,10 +285,70 @@ func show(tab := "Flight log", page := 0, selected := 0):
 		"Drone guide": draw_drone_guide()
 		"Wing Links": draw_wing_guide(page)
 		"Replays": draw_clips()
+		"Profile": draw_profile()
 	game.button("Return to hangar",Vector2(56,560),253,game.hangar)
 	game.setup_spatial_menu()
 	game.buttons[TABS.find(tab) if tab in TABS else TABS.find("Pets") if tab in ["Drone guide","Wing Links"] else TABS.find("Achievements")].grab_focus()
 	game.focus_spatial_menu_at(previous_position)
+
+func profile_text(label: String)->String:
+	return PROFILE_PL.get(label,label) if game.polish_nightmare else label
+
+func profile_label(content:String,at:Vector2,font_size:int,tint:Color,width:float=0.0)->Label:
+	var node:Label=game.caption(profile_text(content),at,font_size,tint,false)
+	if width>0:
+		node.size.x=width
+		node.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	return node
+
+func switch_profile_pilot(delta:int):
+	if game.online.running or game.online.mode!=game.online.OFFLINE: return
+	profile_pilot=posmod(profile_pilot+delta,4)
+	show("Profile")
+
+func draw_profile():
+	# The archive is local; an online session never opens another local seat
+	# or reads any peer's inventory. It follows Collection's own seat guard.
+	var offline:bool=not game.online.running and game.online.mode==game.online.OFFLINE
+	if not offline: profile_pilot=0
+	var data:Dictionary=game.ship_cards.snapshot(profile_pilot)
+	profile_label("PILOT PROFILE / BADGES",Vector2(78,190),19,game.ICE)
+	var previous:Button=game.button("<",Vector2(724,184),42,switch_profile_pilot.bind(-1))
+	previous.tooltip_text=profile_text("Previous local pilot")
+	previous.disabled=not offline
+	var next:Button=game.button(">",Vector2(1031,184),42,switch_profile_pilot.bind(1))
+	next.tooltip_text=profile_text("Next local pilot")
+	next.disabled=not offline
+	var pilot_name:String=game.local_pilot_names[profile_pilot]
+	var label:="PILOT %02d"%(profile_pilot+1)
+	if not pilot_name.is_empty(): label+=" / "+pilot_name
+	var who:=profile_label(label,Vector2(772,193),17,game.WHITE,253)
+	who.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	profile_label("Local badge collection. Perks apply in eligible local flights.",Vector2(78,229),15,game.MUTED,986)
+	var sets: Array=[
+		{"keys":game.ship_cards.FOUNDER_KEYS,"definition":game.ship_cards.BADGE,"earned":data.badge},
+		{"keys":game.ship_cards.VETERAN_KEYS,"definition":game.ship_cards.VETERAN_BADGE,"earned":data.veteran_badge},
+	]
+	for i in sets.size():
+		var x:=78.0+i*501.0
+		var record:Dictionary=sets[i]
+		var owned:int=record["keys"].filter(func(key):return int(data.counts.get(key,0))>0).size()
+		var earned:bool=record.earned
+		game.menu_card(Rect2(x,265,487,245),game.GOLD if earned else game.ICE)
+		var art:=CardArt.new()
+		art.badge=true
+		art.badge_tier=i+1
+		art.unlocked=earned
+		art.position=Vector2(x+16,301)
+		art.size=Vector2(156,130)
+		art.set_meta("profile_badge_tier",i+1)
+		game.menu_parent.add_child(art)
+		profile_label(record.definition.name,Vector2(x+188,281),22,game.WHITE,285)
+		profile_label("EARNED / permanent" if earned else "NOT EARNED",Vector2(x+188,319),17,game.GOLD if earned else game.MUTED,285)
+		profile_label(record.definition.description,Vector2(x+188,353),17,game.ICE,285)
+		var progress:=profile_text("%d / %d cards redeemed")%[record["keys"].size(),record["keys"].size()] if earned else profile_text("%d / %d distinct cards held")%[owned,record["keys"].size()]
+		profile_label(progress,Vector2(x+188,387),16,game.WHITE,285)
+		game.wrapped_caption(profile_text("Permanent; it stays even after the cards are spent." if earned else "Redeem a complete set in Card Collection."),Vector2(x+188,425),280,15,game.MUTED)
 
 func draw_log(page: int, selected: int):
 	var logs: Array = profile.log

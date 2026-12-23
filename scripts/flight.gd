@@ -794,12 +794,18 @@ func open_online():
 	online_menu.show()
 
 func online_refresh_loadout(ready):
+	var cards: Dictionary=ship_cards.snapshot(0)
+	var badges: Array=[]
+	if cards.get("badge",false): badges.append("founder")
+	if cards.get("veteran_badge",false): badges.append("veteran")
 	online.set_loadout([rig,tracks[0],hardpoints[0]],ready,{"blueprints":archive.unlocked_blueprints(),
 		"appearance":archive.appearance(0),"wishlist":settings.get_value("exchange","wishlist_0",[]),
-		"pet":archive.equipped_pet(0),"collection_items":earned_gear(),"unlocked_pets":archive.unlocked_pets()})
+		"pet":archive.equipped_pet(0),"collection_items":earned_gear(),"unlocked_pets":archive.unlocked_pets(),
+		"ship_cards":cards.get("equipped",[]),"ship_card_badges":badges})
 
 func online_changed():
 	if state in ["online","online_lobby"]: online_menu.refresh()
+	elif state in ["ship_cards","ship_cards_confirm"] and cards_ui!=null: cards_ui.lobby_changed()
 	elif state=="difficulty" and online.mode==online.HOST:
 		for control in buttons:
 			if control.has_meta("online_launch"):
@@ -1790,7 +1796,7 @@ func launch(count,preserve_pads=false):
 		refresh_fittings(q)
 		archive.assign_appearance(q,archive.appearance(i) if remote.is_empty() else preferences.get("appearance",{}))
 		fit_module(q,PATHS[build][0])
-		apply_ship_cards(q,i)
+		apply_ship_cards(q,i,preferences)
 		q.hardpoint=weapon
 		q.modules[q.hardpoint]=1
 		q.secondary_clock=1.0+i*.3
@@ -1808,34 +1814,52 @@ func launch(count,preserve_pads=false):
 	flight_network.sync_phase()
 
 func ship_card_run_allowed() -> bool:
-	return run_mode in SHIP_CARD_MODES and run_crew.is_empty() and not online.running and online.mode==online.OFFLINE
+	return run_mode in SHIP_CARD_MODES and ((run_crew.is_empty() and not online.running and online.mode==online.OFFLINE) or (not run_crew.is_empty() and online.running and online.mode==online.HOST))
 
-func apply_ship_cards(pilot: Dictionary, seat: int):
+func apply_ship_cards(pilot: Dictionary, seat: int, remote_preferences: Dictionary={}):
 	# The launch snapshot is persisted with the pilot stats. Resuming must not
 	# recalculate perks from the current binder or apply them a second time.
 	if not ship_card_run_allowed() or ship_cards==null: return
-	var binder: Dictionary=ship_cards.snapshot(seat)
+	var binder: Dictionary={}
+	if online.mode==online.HOST and seat>0:
+		# The host trusts the selected cooperative peer's bounded equipped keys,
+		# never numerical stats, currency, inventory, or another seat's profile.
+		var remote_cards=remote_preferences.get("ship_cards",[])
+		var remote_badges=remote_preferences.get("ship_card_badges",[])
+		binder={"equipped":remote_cards if remote_cards is Array else [],"badge":remote_badges is Array and "founder" in remote_badges,"veteran_badge":remote_badges is Array and "veteran" in remote_badges}
+	else: binder=ship_cards.snapshot(seat)
 	var equipped: Array=binder.get("equipped",[])
 	var applied: Array=[]
 	for card in equipped:
-		if not ShipCards.CATALOG.has(card) or card in applied or applied.size()>=3: continue
+		if not card is String or not ShipCards.CATALOG.has(card) or card in applied or applied.size()>=3: continue
 		match card:
 			"Scout": pilot.reach+=20
 			"Anvil": pilot.maxhp+=1;pilot.hp+=1
 			"Needle": pilot.speed+=10
 			"Moth": pilot.pull+=20
+			"Interceptor": pilot.rate*=.92
+			"Firefly": pilot.recovery=maxf(.2,pilot.recovery-.20)
+			"Bastion": pilot.dash_shield=pilot.get("dash_shield",0.0)+.20
 		applied.append(card)
 	pilot.ship_cards_equipped=applied
 	pilot.ship_card_badge=binder.get("badge",false)
 	if pilot.ship_card_badge: pilot.pull+=10
+	pilot.ship_card_veteran_badge=binder.get("veteran_badge",false)
+	if pilot.ship_card_veteran_badge: pilot.power+=.5
+
+func card_mission_result(won: bool) -> Dictionary:
+	var eligible:=ship_card_run_allowed() and not run_card_token.is_empty() and not run_mission_day.is_empty()
+	var cleared: bool=eligible and won and boss_arrived and not swarm.any(func(e): return e.kind in ["warden","black_box"] and e.hp>0)
+	var genuine_defeat: bool=eligible and not won and not pilots.is_empty() and not pilots.any(func(q): return q.hp>0)
+	return {"eligible":eligible,"cleared":cleared,"genuine_defeat":genuine_defeat}
 
 func award_flight_ship_cards(won: bool) -> Array:
 	var earned: Array=[]
-	if not won or not ship_card_run_allowed() or ship_cards==null or run_card_token.is_empty(): return earned
-	if not boss_arrived or swarm.any(func(enemy): return enemy.kind in ["warden","black_box"] and enemy.hp>0): return earned
+	if ship_cards==null or not card_mission_result(won).cleared: return earned
 	# A completed ordinary flight is a shared victory. Every participating
-	# local seat earns the card matching its flown default hull, even if downed.
-	for seat in pilots.size():
+	# local seat earns the card matching its flown hull, even if downed.
+	# Host writes only its own profile; validated guest receipts own guest rewards.
+	for seat in (1 if online.mode==online.HOST else pilots.size()):
 		var hull: String=pilots[seat].rig
 		if ShipCards.CATALOG.has(hull) and ship_cards.award(seat,run_card_token,hull):
 			earned.append("P%d: %s"%[seat+1,hull])
@@ -5233,10 +5257,10 @@ func finish(won,pilot_index=0):
 	var earned_ship_cards := award_flight_ship_cards(won)
 	var mission_rewards: Array=[]
 	if ship_card_run_allowed() and daily_missions!=null and not run_card_token.is_empty() and not run_mission_day.is_empty():
-		var cleared: bool=won and boss_arrived and not swarm.any(func(e): return e.kind in ["warden","black_box"] and e.hp>0)
-		var genuine_defeat: bool=not won and not pilots.is_empty() and not pilots.any(func(q): return q.hp>0)
-		if cleared or genuine_defeat:
-			for seat in pilots.size():
+		var qualification:=card_mission_result(won)
+		var cleared: bool=qualification.cleared
+		if cleared or qualification.genuine_defeat:
+			for seat in (1 if online.mode==online.HOST else pilots.size()):
 				var collection: Dictionary=pilots[seat].get("collection_stats",{})
 				if daily_missions.complete_mission(seat,{"score":score,"kills":kills,"crystals":int(collection.get("crystals",0)),"won":cleared},run_card_token): mission_rewards.append("P%d"%(seat+1))
 	if online.mode!=online.GUEST and run_mode!="Test Range":
