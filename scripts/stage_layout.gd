@@ -112,8 +112,20 @@ static func solid(object: Dictionary, age: float) -> bool:
 		return absf(wrapf(float(object.bearing)-door,-PI*.5,PI*.5))>.48
 	return object.kind in ["debris","wreck","core","moon"]
 
+const VENT_WARNING := 5.65
+const VENT_ERUPTION := 6.9
+const VENT_PERIOD := 8.0
+
 static func vent_phase(object: Dictionary, age: float) -> float:
-	return fposmod(age+object.index*1.51,8.0)
+	return fposmod(age+object.index*1.51,VENT_PERIOD)
+
+## A single deterministic phase drives collision and presentation on every peer.
+static func vent_erupting(object: Dictionary, age: float) -> bool:
+	return vent_phase(object,age)>=VENT_ERUPTION
+
+## Fraction of warning completed, 0 while idle and 1 while active.
+static func vent_charge(object: Dictionary, age: float) -> float:
+	return clampf((vent_phase(object,age)-VENT_WARNING)/(VENT_ERUPTION-VENT_WARNING),0.0,1.0)
 
 static func wind(sites: Array, point: Vector2, age: float) -> Vector2:
 	for object in sites:

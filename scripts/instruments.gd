@@ -1099,12 +1099,22 @@ func draw_stage():
 				points.append(points[0])
 				draw_polyline(points,Color(tint,.66),2,true)
 			"vent":
-				var phase := StageLayout.vent_phase(object,age)
-				var flare := phase>=6.9
-				ring(p,r,Color(tint,.9 if flare else .54 if phase>=5.65 else .19),2)
+				var flare := StageLayout.vent_erupting(object,age)
+				var charge := StageLayout.vent_charge(object,age)
+				ring(p,r,Color(tint,.9 if flare else .54 if charge>0 else .19),2)
 				draw_circle(p,r*(1.0 if flare else .48),Color(tint,.32 if flare else .09))
-				for slit in [-1,0,1]:
-					draw_line(p+Vector2(-17,slit*8),p+Vector2(17,slit*8),Color(tint,.86 if flare else .45),3,true)
+				# Shape and progress communicate urgency without color or flashing.
+				if flare:
+					for diagonal in [-1.0,1.0]:
+						var offset := Vector2(1.0,diagonal)*r*.53
+						draw_line(p-offset,p+offset,Color(tint,.94),5,true)
+				else:
+					for slit in [-1,0,1]:
+						draw_line(p+Vector2(-17,slit*8),p+Vector2(17,slit*8),Color(tint,.45),3,true)
+					if charge>0.0:
+						draw_arc(p,r-5,-PI*.5,-PI*.5+TAU*charge,32,Color(tint,.95),4,true)
+						var marker := Vector2.from_angle(-PI*.5+TAU*charge)*(r-5)
+						draw_circle(p+marker,3.5,tint)
 			"lamp":
 				var active := active_lamps.has(object.index)
 				ring(p,r,Color(tint,.78 if active else .3),2)

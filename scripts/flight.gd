@@ -4111,7 +4111,7 @@ func apply_stage_contact(entity: Dictionary, dt: float, is_pilot: bool):
 		if entity.p.distance_squared_to(object.p)>object.r*object.r: continue
 		match object.kind:
 			"vent":
-				if StageLayout.vent_phase(object,age)>=6.9:
+				if StageLayout.vent_erupting(object,age):
 					if is_pilot: damage(entity,1.0,"Heat vent","≈")
 					else: hit_target(entity,16.0*dt,.08)
 			"lamp":
