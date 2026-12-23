@@ -34,7 +34,11 @@ static void serial_done(void){
   else{
    rx_pos=0;
    if(b==((rx_buf[0]^rx_buf[1]^rx_buf[2]^rx_buf[3]^0x49)&0x7f)
-      &&rx_buf[0]>=0x34&&rx_buf[0]<=0x37&&rx_buf[3]<=60){
+      &&(collection_link?
+        (rx_buf[0]==0x38&&rx_buf[2]<=3&&rx_buf[3]==0&&
+         !(((rx_buf[1]>>3)&7)&~rx_buf[1])&&
+         (!rx_buf[2]||(rx_buf[1]&(1<<(rx_buf[2]-1))))):
+        (rx_buf[0]>=0x34&&rx_buf[0]<=0x37&&rx_buf[3]<=60))){
     received[0]=rx_buf[0];received[1]=rx_buf[1];received[2]=rx_buf[2];received[3]=rx_buf[3];++link_seq;
    }
   }
@@ -43,7 +47,10 @@ static void serial_done(void){
 }
 static u16 frame_clock(void) __critical { return sys_time; }
 static void publish(void) __critical {
- published[0]=0x34|link_phase;published[1]=score&0x7f;published[2]=score>>7;published[3]=seconds;
+ if(collection_link){
+  published[0]=0x38;published[1]=collect_owned|(collect_equipped<<3)|(collect_badge<<6);
+  published[2]=collect_offer;published[3]=0;
+ }else{published[0]=0x34|link_phase;published[1]=score&0x7f;published[2]=score>>7;published[3]=seconds;}
 }
 static void link_reset(u8 role) __critical {
  SC_REG=0;link_role=role;link_seq=0;seen_seq=0;tx_pos=0;rx_pos=0;peer_ready=0;peer_phase=LP_LOBBY;

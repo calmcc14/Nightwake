@@ -27,6 +27,7 @@ static void collect_earn(void){
 static void collect_step(void){
  u8 bit=1<<collect_cursor;
  if(press&J_B)scene(TITLE);
+ else if(press&J_START)scene(COLLECT_PORT);
  else if(press&J_UP){collect_cursor=collect_cursor?collect_cursor-1:2;dirty=1;}
  else if(press&J_DOWN){collect_cursor=collect_cursor==2?0:collect_cursor+1;dirty=1;}
  else if((press&J_A)&&(collect_owned&bit)){collect_equipped^=bit;collect_save();dirty=1;sound(2);}

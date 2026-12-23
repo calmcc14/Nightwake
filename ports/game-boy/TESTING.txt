@@ -125,3 +125,12 @@ mGBA harness. Each test kills the last enemy in all three waves by normal
 A input for each hull, verifies menu toggles, perks in campaign, their
 absence in other modes, badge redemption, actual battery power cycles,
 journal fallback and unchanged legacy progress/loadout presets.
+
+Cable Card View: run test_collect_link.py with the same SameBoy library
+argument as test_link.py, NW_LINK_ROMS=Nightwake-GameBoy.gb,Nightwake-GameBoyColor.gbc
+and NW_LINK_MODELS=2,0x203 for real mixed DMG/CGB serial. Use --gba with
+the existing mGBA paired harness for the native GBA version. The fixture
+seeds different ownership/equipment/badge flags and verifies two opt-in
+menus, actual link data and selected offers, cable drop/reconnect, VS
+packet isolation and role reversal without mutation to inventory or
+battery bytes. Ordinary Versus tests remain standalone.

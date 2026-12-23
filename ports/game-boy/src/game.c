@@ -35,6 +35,8 @@ void load_cart_art(void) BANKED;
 #define CARD_MENU 14
 #define CARD_CONFIRM 15
 #define COLLECT_MENU 16
+#define COLLECT_PORT 17
+#define COLLECT_LINK 18
 #define NFOE 5
 #define NSHOT 9
 #define NBOLT 5
@@ -52,6 +54,8 @@ u8 tab, family, cursor, stockitem, dockmsg, claimed, step, gem_step, code_choice
 u16 scrap, score, record;
 u8 wing_mask, wing_clock, dash_queue, clean_flight;
 u16 clean_medals;
+volatile u8 collection_link;
+u8 collect_offer;
 u8 collect_owned,collect_equipped,collect_badge,collect_seq,collect_bank,collect_cursor;
 u8 card_value[2],card_gen[2],card_bank[2],card_selected,card_note;
 /* A disconnected score attack. No peer, no campaign save, no cable I/O. */
@@ -213,6 +217,28 @@ static void draw(void){
   text(13,1,collect_badge?"BADGE COLLECTED":collect_owned==7?"SELECT: EXCHANGE ALL":"COLLECT ALL 3 FIRST");
   text(15,1,"UP/DOWN: PICK CARD");
   text(16,1,"A: TOGGLE   B: BACK");
+  text(17,1,"START: CABLE VIEW");
+ }else if(state==COLLECT_PORT){
+  text(2,1,"CABLE CARD VIEW");
+  text(5,1,"A: HOST    B: JOIN");
+  text(7,1,"BOTH SHARE CARDS");
+  text(9,1,"NO CARDS WILL MOVE");
+  text(13,1,"SELECT: BACK");
+ }else if(state==COLLECT_LINK){
+  text(1,1,"CABLE CARD VIEW");
+  text(3,1,peer_ready?"CONNECTED":"WAITING FOR PEER");
+  text(5,1,"SHIP      YOU  PEER");
+  for(x=0;x<3;++x){
+   pos=1;str(ships[x]);pos=11;str(collect_owned&(1<<x)?"YES":"NO");pos=16;
+   str(peer_ready?(peer_score&(1<<x)?"YES":"NO"):"--");row(6+x);
+  }
+  pos=1;str("BADGE");pos=11;str(collect_badge?"YES":"NO");pos=16;
+  str(peer_ready?(peer_score&64?"YES":"NO"):"--");row(9);
+  pos=1;str("SHOW: ");str(collect_offer?ships[collect_offer-1]:"NONE");row(11);
+  pos=1;str("PEER: ");str(!peer_ready?"--":(peer_score>>7)?ships[(peer_score>>7)-1]:"NONE");row(12);
+  text(14,1,"PREVIEW ONLY");
+  text(15,1,"A: CHOOSE OWN CARD");
+  text(16,1,"B: DISCONNECT");
  }else if(state==CARD_MENU||state==CARD_CONFIRM){
   u8 val=card_value[card_selected];
   pos=2;str("PILOT CARD ");num(card_selected+1,1);str("/2");row(1);
@@ -720,6 +746,7 @@ static void dock_input(void){
  }
 }
 #include "versus.h"
+#include "collect_link.h"
 
 #ifdef __GBA__
 void gba_main(void){
@@ -748,8 +775,10 @@ void main(void){
   ++tick;melody();
   keys=joypad();press=keys&~prev;prev=keys;
   if(score_trial){trial_step(frame_clock());}
+  else if(collection_link){collect_link_step(frame_clock());}
   else if(link_role){vs_service(frame_clock());}
   else if(state==CARD_MENU||state==CARD_CONFIRM)card_step();
+  else if(state==COLLECT_PORT)collect_port_step();
   else if(state==COLLECT_MENU)collect_step();
   else if(state==TITLE){
    if((press&J_DOWN)&&!route){collect_cursor=0;scene(COLLECT_MENU);}

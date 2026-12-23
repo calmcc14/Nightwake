@@ -176,3 +176,17 @@ The collection and badge persist in a separate battery journal. There is
 no duplicate inventory, cable trading or daily-credit shop on this native
 edition yet. Perks and awards apply to campaign only, never the fixed
 Boss Circuit, Score Trial/Sprint or Link Versus.
+
+CABLE CARD VIEW (read-only collection preview)
+On both updated cartridges, open Ship Cards from the campaign title, then
+Start for Cable Card View. Pick A/Host on one and B/Join on the other.
+Each explicitly chooses to share their three card ownership flags and
+Founder Badge. A cycles the highlighted card among owned cards or None;
+the other screen shows the offer preview. B disconnects. No actual card
+transfer, purchase or inventory mutation occurs, including on reconnect.
+This uses the normal GB/GBC link protocol on those consoles (including
+GB mode on compatible hardware) and the native GBA link protocol between
+two GBA builds. Native GBA programs cannot link directly to GB/GBC ROMs
+using the normal cable modes. An older build or Versus lobby is not a
+Card View peer and won't show a connected collection. Neither side
+displays stale ownership or offer data after the link times out.

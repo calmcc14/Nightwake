@@ -100,68 +100,69 @@ def make_menus():
     for i in range(2):
         tap(i,A);tap(i,A);tap(i,START)
     assert state()==(7,7),state()
-frame(45);assert state()==(0,0),state()
-make_menus();capture('link-menu')
-# Verify the linked-arena reset even with an abandoned manifest in volatile RAM.
-for i in range(2):write(i,'parcel',1);write(i,'freight_paid',1)
-lobby()
-# Use normal controller input to earn real points and receive them across the cable.
-key(gbs[0],A,True)
-for _ in range(150):
-    if word(0,'score'):break
-    x,y=read(0,'px'),read(0,'py')
-    a=maps[0]['foe']-0xc000
-    targets=[mem[0][a+n:a+n+3] for n in range(0,25,5) if mem[0][a+n+2]]
-    keys=[]
-    if targets:
-        tx,ty,_=min(targets,key=lambda f:abs(x-f[0])+abs(y-f[1]))
-        if abs(x-tx)*2>=abs(y-ty):keys.append(RIGHT if tx>x else LEFT)
-        if abs(y-ty)*2>=abs(x-tx):keys.append(DOWN if ty>y else UP)
-    for k in keys:key(gbs[0],k,True)
-    frame(3)
-    for k in keys:key(gbs[0],k,False)
-    frame(3)
-key(gbs[0],A,False);frame(24)
-assert word(0,'score')>0 and word(1,'peer_score')==word(0,'score')
-# Exercise exact boundaries through the same emulated serial port.
-for points,tier in ((1,1),(39,1),(40,2),(79,2),(80,3),(119,3),(120,4),(160,4)):
-    word(0,'score',points);frame(20)
-    assert word(1,'peer_score')==points and read(1,'handicap')==tier
-    assert read(0,'handicap')==0
-assert '0160' in row(1,0) and 'SURGE 4' in row(1,17)
-# Leave both ships parked under invulnerability to inspect target count.
-for _ in range(5):
-    for i in range(2):write(i,'invuln',120)
-    frame(32)
-def count(i):
-    a=maps[i]['foe']-0xc000
-    return sum(bool(mem[i][a+2+5*k]) for k in range(5))
-assert [count(i) for i in range(2)]==[2,5],[count(i) for i in range(2)]
-capture('link-surge')
-print('Link handshake via DMG serial bits; tested thresholds and real extra spawns (2 vs 5).',flush=True)
-# Counter switches sides when the lead swaps, then no help when tied.
-word(1,'score',240);frame(24)
-assert [read(i,'handicap') for i in range(2)]==[3,0]
-word(1,'score',160);frame(24)
-assert [read(i,'handicap') for i in range(2)]==[0,0]
-# If a pilot is down, score is kept and the ship returns after two seconds.
-write(1,'hull',0);frame(5);assert read(1,'respawn') and word(1,'score')==160
-frame(132);assert not read(1,'respawn') and read(1,'hull')==4
-# Both machines time the round and agree the higher score won.
-word(0,'score',200);frame(3560)
-assert state()==(11,11),state()
-assert [read(i,'vs_result') for i in range(2)]==[1,2]
-assert word(1,'peer_score')==200 and word(0,'peer_score')==160
-assert all(read(i,"clean_flight")==0 and word(i,"clean_medals")==0 for i in range(2)), "Link Versus must not award campaign stamps"
-capture('link-results')
-print('Respawn preserves score; both peers agree on winner after full timer.',flush=True)
-# Swap roles and check ties; no stale data from prior round.
-tap(0,START);tap(1,START);assert state()==(7,7)
-lobby(1);frame(3650)
-assert state()==(11,11) and [read(i,'vs_result') for i in range(2)]==[0,0]
-tap(0,START);tap(1,START);lobby()
-cable=False;frame(150)
-assert state()==(12,12),state()
-capture('link-disconnect')
-for g in gbs:delgb(g)
-print('Role reversal, rematch, draw and mid-match cable disconnect passed.')
+if __name__=="__main__":
+    frame(45);assert state()==(0,0),state()
+    make_menus();capture('link-menu')
+    # Verify the linked-arena reset even with an abandoned manifest in volatile RAM.
+    for i in range(2):write(i,'parcel',1);write(i,'freight_paid',1)
+    lobby()
+    # Use normal controller input to earn real points and receive them across the cable.
+    key(gbs[0],A,True)
+    for _ in range(150):
+        if word(0,'score'):break
+        x,y=read(0,'px'),read(0,'py')
+        a=maps[0]['foe']-0xc000
+        targets=[mem[0][a+n:a+n+3] for n in range(0,25,5) if mem[0][a+n+2]]
+        keys=[]
+        if targets:
+            tx,ty,_=min(targets,key=lambda f:abs(x-f[0])+abs(y-f[1]))
+            if abs(x-tx)*2>=abs(y-ty):keys.append(RIGHT if tx>x else LEFT)
+            if abs(y-ty)*2>=abs(x-tx):keys.append(DOWN if ty>y else UP)
+        for k in keys:key(gbs[0],k,True)
+        frame(3)
+        for k in keys:key(gbs[0],k,False)
+        frame(3)
+    key(gbs[0],A,False);frame(24)
+    assert word(0,'score')>0 and word(1,'peer_score')==word(0,'score')
+    # Exercise exact boundaries through the same emulated serial port.
+    for points,tier in ((1,1),(39,1),(40,2),(79,2),(80,3),(119,3),(120,4),(160,4)):
+        word(0,'score',points);frame(20)
+        assert word(1,'peer_score')==points and read(1,'handicap')==tier
+        assert read(0,'handicap')==0
+    assert '0160' in row(1,0) and 'SURGE 4' in row(1,17)
+    # Leave both ships parked under invulnerability to inspect target count.
+    for _ in range(5):
+        for i in range(2):write(i,'invuln',120)
+        frame(32)
+    def count(i):
+        a=maps[i]['foe']-0xc000
+        return sum(bool(mem[i][a+2+5*k]) for k in range(5))
+    assert [count(i) for i in range(2)]==[2,5],[count(i) for i in range(2)]
+    capture('link-surge')
+    print('Link handshake via DMG serial bits; tested thresholds and real extra spawns (2 vs 5).',flush=True)
+    # Counter switches sides when the lead swaps, then no help when tied.
+    word(1,'score',240);frame(24)
+    assert [read(i,'handicap') for i in range(2)]==[3,0]
+    word(1,'score',160);frame(24)
+    assert [read(i,'handicap') for i in range(2)]==[0,0]
+    # If a pilot is down, score is kept and the ship returns after two seconds.
+    write(1,'hull',0);frame(5);assert read(1,'respawn') and word(1,'score')==160
+    frame(132);assert not read(1,'respawn') and read(1,'hull')==4
+    # Both machines time the round and agree the higher score won.
+    word(0,'score',200);frame(3560)
+    assert state()==(11,11),state()
+    assert [read(i,'vs_result') for i in range(2)]==[1,2]
+    assert word(1,'peer_score')==200 and word(0,'peer_score')==160
+    assert all(read(i,"clean_flight")==0 and word(i,"clean_medals")==0 for i in range(2)), "Link Versus must not award campaign stamps"
+    capture('link-results')
+    print('Respawn preserves score; both peers agree on winner after full timer.',flush=True)
+    # Swap roles and check ties; no stale data from prior round.
+    tap(0,START);tap(1,START);assert state()==(7,7)
+    lobby(1);frame(3650)
+    assert state()==(11,11) and [read(i,'vs_result') for i in range(2)]==[0,0]
+    tap(0,START);tap(1,START);lobby()
+    cable=False;frame(150)
+    assert state()==(12,12),state()
+    capture('link-disconnect')
+    for g in gbs:delgb(g)
+    print('Role reversal, rematch, draw and mid-match cable disconnect passed.')
