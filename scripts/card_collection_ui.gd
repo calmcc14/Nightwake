@@ -6,6 +6,8 @@ var seat:=0
 var note:=""
 var set_name:="founder"
 var opened_from_lobby:=false
+const FILTERS := ["All", "Owned", "Missing", "Duplicates"]
+var filter_index:=0
 
 func _init(game): g=game
 
@@ -13,6 +15,7 @@ func open():
 	opened_from_lobby=false
 	seat=0
 	set_name="founder"
+	filter_index=0
 	note=""
 	draw()
 
@@ -21,6 +24,7 @@ func open_lobby():
 	opened_from_lobby=true
 	seat=0
 	set_name="founder"
+	filter_index=0
 	note=""
 	draw()
 
@@ -46,6 +50,26 @@ func choose_set(name:String):
 
 func set_keys() -> Array:
 	return g.ship_cards.FOUNDER_KEYS if set_name=="founder" else g.ship_cards.VETERAN_KEYS
+
+func cycle_filter():
+	if g.online.running:return
+	filter_index=(filter_index+1)%FILTERS.size()
+	draw()
+	g.focus_menu_control("card_filter","cycle")
+
+func visible_keys(data: Dictionary) -> Array:
+	var result: Array=[]
+	for key in set_keys():
+		var quantity:=int(data.counts.get(key,0))
+		if filter_index==0 or (filter_index==1 and quantity>0) or (filter_index==2 and quantity==0) or (filter_index==3 and quantity>1):
+			result.append(key)
+	return result
+
+func owned_keys_count(data: Dictionary) -> int:
+	var result:=0
+	for key in set_keys():
+		if int(data.counts.get(key,0))>0:result+=1
+	return result
 
 func badge_data() -> Dictionary:
 	return g.ship_cards.BADGE if set_name=="founder" else g.ship_cards.VETERAN_BADGE
@@ -106,7 +130,11 @@ func draw(focus_key: String=""):
 	var veteran:=btn("Veteran set (3)",Vector2(226,104),170,choose_set.bind("veteran"),set_name=="veteran")
 	founder.size.y=34;veteran.size.y=34
 	founder.set_meta("card_set","founder");veteran.set_meta("card_set","veteran")
-	g.caption("EQUIPPED  /  Three perks across both sets",Vector2(410,112),16,g.ICE,false)
+	var filter:=btn("Filter: "+FILTERS[filter_index],Vector2(410,104),203,cycle_filter)
+	filter.size.y=34
+	filter.set_meta("card_filter","cycle")
+	filter.tooltip_text="Cycle All, Owned, Missing, and Duplicates. Duplicates are cards with at least two copies."
+	g.caption("%d / %d collected"%[owned_keys_count(data),set_keys().size()],Vector2(625,112),16,g.ICE,false)
 	var credits: Label=g.caption("Mission credits: %d"%data.credits,Vector2(810,110),17,g.GOLD,false)
 	credits.size.x=279
 	credits.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
@@ -115,10 +143,14 @@ func draw(focus_key: String=""):
 		var key: String=data.equipped[i] if i<data.equipped.size() else ""
 		g.menu_card(Rect2(x,143,335,55),g.ICE)
 		g.caption("Slot %d  /  %s"%[i+1,key if not key.is_empty() else "Empty"],Vector2(x+14,158),19,g.WHITE,false)
-	var shown:=set_keys()
+	var shown:=visible_keys(data)
+	if shown.is_empty():
+		g.menu_card(Rect2(50,214,1041,229),g.MUTED)
+		g.caption("No cards match this filter.",Vector2(70,260),24,g.WHITE,false)
+		g.caption("Cycle the filter to see other cards in this set.",Vector2(70,298),17,g.MUTED,false)
 	for i in shown.size():
 		var key: String=shown[i]
-		var x: int=(50 if shown.size()==4 else 181)+i*263
+		var x: int=50+int((1041-(shown.size()*263-11))/2.0)+i*263
 		var qty:=int(data.counts.get(key,0))
 		var attached: bool=key in data.equipped
 		g.menu_card(Rect2(x,214,252,229),g.ICE if attached else g.MUTED)
@@ -150,7 +182,7 @@ func draw(focus_key: String=""):
 	var info:=badge_data()
 	g.menu_card(Rect2(50,456,1041,95),g.GOLD if unlocked else g.MUTED)
 	decorate("Scout",Vector2(61,461),Vector2(90,82),unlocked,true,1 if set_name=="founder" else 2)
-	g.caption(str(info.name)+"  /  "+("UNLOCKED" if unlocked else "Collect all %d"%shown.size()),Vector2(163,467),19,g.GOLD if unlocked else g.WHITE,false)
+	g.caption(str(info.name)+"  /  "+("UNLOCKED" if unlocked else "%d/%d collected"%[owned_keys_count(data),set_keys().size()]),Vector2(163,467),19,g.GOLD if unlocked else g.WHITE,false)
 	g.caption(str(info.description)+" permanently in eligible flights.",Vector2(163,496),16,g.MUTED,false)
 	g.caption("Exchange consumes one of each card in this set.",Vector2(163,521),15,g.MUTED,false)
 	var exchange:=btn("Badge unlocked" if unlocked else "Exchange full set",Vector2(804,483),270,confirm_exchange,not unlocked)
