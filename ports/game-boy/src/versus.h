@@ -19,7 +19,7 @@ static void vs_start(u16 now){
 }
 static void vs_finish(void){
  if(score_trial){
-  trial_record=score>trial_high();
+  trial_previous=trial_high();trial_record=score>trial_previous;
   if(trial_record){if(trial_short)sprint_best=score;else trial_best=score;}
   scene(TRIAL_RESULT);sound(3);return;
  }

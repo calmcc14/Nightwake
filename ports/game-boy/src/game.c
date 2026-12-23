@@ -50,7 +50,7 @@ u16 clean_medals;
 u8 card_value[2],card_gen[2],card_bank[2],card_selected,card_note;
 /* A disconnected score attack. No peer, no campaign save, no cable I/O. */
 u8 score_trial,trial_record,trial_restart_confirm;
-u16 trial_best,trial_paused_at,sprint_best;
+u16 trial_best,trial_paused_at,sprint_best,trial_previous;
 u8 trial_short;
 static u16 trial_high(void){return trial_short?sprint_best:trial_best;}
 /* Volatile and opt-in: never stored in the player's battery save. */
@@ -216,7 +216,10 @@ static void draw(void){
   text(5,2,trial_record?"NEW SESSION BEST":"TIME IS UP");
   pos=3;str("POINTS   ");num(score,4);row(8);
   pos=1;str("SESSION BEST ");num(trial_high(),4);row(10);
-  if(trial_high()&&!trial_record){
+  if(trial_record){
+   if(!trial_previous)text(11,1,"FIRST SESSION BEST");
+   else{pos=1;num(score-trial_previous,4);str(" ABOVE OLD BEST");row(11);}
+  }else if(trial_high()){
    if(score==trial_high())text(11,1,"MATCHED BEST");
    else {pos=1;num(trial_high()-score,4);str(" BEHIND BEST");row(11);}
   }
@@ -225,9 +228,10 @@ static void draw(void){
  }else if(state>=LINK_MENU){
   text(2,2,state==LINK_MENU?"RACE MODES":"LINK CABLE VERSUS");
   if(state==LINK_MENU){
-   text(5,0,"60 SEC - HIGH SCORE");
-   text(7,0,"FALL BEHIND TO GET");
-   text(8,0,"MORE TARGETS");
+   text(5,0,"LINK: 60 SEC RACE");
+   text(6,0,trial_short?"SOLO: 30 SEC":"SOLO: 60 SEC");
+   text(7,0,"LINK: FALL BEHIND");
+   text(8,0,"FOR MORE TARGETS");
    text(10,1,"UP/DOWN: SOLO TIME");text(11,2,"A: HOST  B: JOIN");text(12,1,trial_short?"START: 30S SPRINT":"START: SOLO TRIAL");
    text(14,2,"SELECT: TITLE");
    pos=1;str(trial_short?"30S BEST ":"SOLO BEST ");if(trial_high())num(trial_high(),4);else str("----");row(16);

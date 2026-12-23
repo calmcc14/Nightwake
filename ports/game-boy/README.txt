@@ -42,6 +42,9 @@ ship after two seconds; points remain. There is no opponent/pressure in
 solo. Start pauses the timer. While paused, Start resumes, A offers a
 confirmed restart at the selected duration, or B leaves without recording
 that attempt.
+Race Modes labels the cable duration separately from your selected solo time.
+Results report the first positive session best or the exact points gained
+above (or still behind) your previous best for that duration.
 Restarting resets the score and respawn timer, but retains your session best.
 Beat your own session best; A rematches after time is up, Start returns to
 Race Modes. Each duration has its own session best until power-off/reset;

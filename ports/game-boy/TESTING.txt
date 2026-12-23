@@ -81,7 +81,9 @@ patch), scores a genuine rail hit after repositioning an enemy, takes a
 lethal collision, pauses through its respawn, rematches, exits, and checks
 campaign and live-cable mode isolation. The alternate 30-second Sprint
 is also played through the entire emulator countdown with real rail score,
-restart, and separate session best checks. No physical console was used.
+restart, and separate session best checks. Both durations explicitly show
+their selection beside the fixed cable duration, first best, and exact
+point improvement over a previous session best. No physical console was used.
 
 5.0 PILOT CARDS
 Run test_pilot_cards.py on GB/GBC and with --gba for Advance. Both slots

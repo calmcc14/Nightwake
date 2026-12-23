@@ -5,7 +5,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  # Seed already earned campaign progress in memory. The trial must never touch it.
  word('record',987);put('unlocked',4);word('clean_medals',11)
  tap('a');tap('a');assert get('route')==2 and 'SOLO TRIAL' in row(8)
- tap('start');assert get('state')==7 and 'SOLO TRIAL' in row(12) and 'SOLO BEST ----' in row(16)
+ tap('start');assert get('state')==7 and 'SOLO TRIAL' in row(12) and 'SOLO BEST ----' in row(16) and 'LINK: 60 SEC RACE' in row(5) and 'SOLO: 60 SEC' in row(6)
  tap('start');assert get('state')==1 and get('score_trial')==1 and get('link_role')==0 and get('seconds')==60
  assert 'DASH RDY' in row(17) and 'RIVAL' not in row(0) and 'BEST' in row(0)
  # Real weapon scoring against a repositioned encounter, never inject score.
@@ -26,7 +26,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  prev=get('seconds');assert prev>50
  frame((prev-1)*60);assert get('state')==1 and get('seconds') in (1,2),(get('state'),get('seconds'))
  frame(124);assert get('state')==13 and not get('seconds') and word('trial_best')==20
- assert 'NEW SESSION BEST' in row(5) and '0020' in row(8) and 'SESSION BEST 0020' in row(10)
+ assert 'NEW SESSION BEST' in row(5) and '0020' in row(8) and 'SESSION BEST 0020' in row(10) and 'FIRST SESSION BEST' in row(11)
  picture('score-trial-results')
  assert get('unlocked')==4 and word('clean_medals')==11 and word('record')==987
  tap('a');assert get('state')==1 and word('score')==0 and word('trial_best')==20
@@ -39,6 +39,13 @@ def run(get,put,word,block,tap,frame,row,picture):
   assert hint in row(11)
   tap('a');assert get('state')==1 and word('score')==0
 
+ # Completing a better score uses the previous record, not its new value.
+ word('score',35);put('seconds',1);frame(125)
+ assert get('state')==13 and get('trial_record') and word('trial_best')==35
+ assert '0015 ABOVE OLD BEST' in row(11),row(11)
+ # Exercise a higher record after a normal real-time first attempt; return to
+ # the original record for the existing rest of the isolation fixtures.
+ word('trial_best',20);tap('a')
  # Guard restart from Pause with elapsed time, an active respawn and run score.
  frame(150);assert get('seconds')<60
  for n,v in [('px',80),('py',85),('hull',1),('invuln',0),('shield',0),('dash',0)]:put(n,v)
@@ -65,7 +72,7 @@ def run(get,put,word,block,tap,frame,row,picture):
  tap('start');tap('b');assert get('state')==7 and not get('score_trial') and not get('link_role') and word('trial_best')==20
  assert 'SOLO BEST 0020' in row(16)
  # D-pad selects the independently scored 30-second Sprint without changing standard.
- tap('up');assert get('trial_short')==1 and '30S SPRINT' in row(12) and '30S BEST ----' in row(16)
+ tap('up');assert get('trial_short')==1 and '30S SPRINT' in row(12) and '30S BEST ----' in row(16) and 'LINK: 60 SEC RACE' in row(5) and 'SOLO: 30 SEC' in row(6)
  tap('start');assert get('state')==1 and get('seconds')==30 and get('score_trial') and not get('link_role')
  assert word('trial_best')==20 and word('sprint_best')==0 and 'BEST  0000' in row(0)
  block('foe',25,[80,84,1,1,0]+[0]*20);put('px',80);put('py',105);put('facing',0);put('gun',0)
@@ -75,8 +82,9 @@ def run(get,put,word,block,tap,frame,row,picture):
  block('foe',25,[80,84,1,1,0]+[0]*20);put('px',80);put('py',105);put('facing',0);put('gun',0)
  tap('a');frame(7);assert word('score')==15
  frame(30*60+125);assert get('state')==13 and word('sprint_best')==15 and word('trial_best')==20
- assert 'SCORE SPRINT' in row(3) and 'NEW SESSION BEST' in row(5)
- tap('start');assert get('state')==7 and '30S BEST 0015' in row(16)
+ assert 'SCORE SPRINT' in row(3) and 'NEW SESSION BEST' in row(5) and 'FIRST SESSION BEST' in row(11)
+ tap('a');word('score',30);put('seconds',1);frame(125);assert word('sprint_best')==30 and word('trial_best')==20 and '0015 ABOVE OLD BEST' in row(11)
+ tap('start');assert get('state')==7 and '30S BEST 0030' in row(16)
  # Host/Join always retain the standard 60 second contest, even with Sprint selected.
  tap('a');assert get('state')==8 and get('link_role')==1 and get('seconds')==60
  tap('b');assert get('state')==7
