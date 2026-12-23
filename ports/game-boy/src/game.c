@@ -292,7 +292,10 @@ static void draw(void){
   if(!route)text(6,1,clean_flight?"ACE BOUNTY: ACTIVE":"ACE BOUNTY: MISSED");if(parcel&&!route)text(7,1,"PARCEL ABOARD");text(8,2,"START: RESUME");text(10,2,score_trial?"A: RESTART TRIAL":"A: FIRE  B: DASH");
   text(12,2,score_trial?"B: LEAVE TRIAL":"B: ABORT TO TITLE");text(14,1,"D-PAD: MOVE");
   text(15,1,weapon?modules[weapon+16]:"NO SECONDARY");
-  if(weapon)text(16,1,weapon==9?"SELECT: 1 SCRAP":"FIRES AUTOMATICALLY");
+  if(weapon){
+   text(16,1,weapon==9?"SELECT: 1 SCRAP":"FIRES AUTOMATICALLY");
+   text(17,1,aux?"DEPLOYED":charge?"RECHARGING":weapon==9&&!scrap?"NEEDS SCRAP":"READY");
+  }
   }
  }else if(state==CODE){
   text(4,3,"FLIGHT CHECKPOINT");pos=6;str(codes[code_choice]);row(7);
