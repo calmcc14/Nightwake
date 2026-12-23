@@ -11,18 +11,33 @@ const PL={
 	"%d new rewards on this device":"Nowe nagrody na tym urz\u0105dzeniu: %d","Back":"Wstecz",
 	"Crew hangar":"Hangar za\u0142ogi","Map selection":"Wyb\u00f3r mapy","Salvage Exchange":"Gie\u0142da z\u0142omu",
 	"Archive > Pets / Exchange":"Archiwum > Zwierzaki / Gie\u0142da","Archive > Paint shop":"Archiwum > Lakiernia",
-	"TRACKING":"OBSERWOWANE","UNLOCKED":"ODBLOKOWANO","Track":"Obserwuj"
+	"TRACKING":"OBSERWOWANE","UNLOCKED":"ODBLOKOWANO","Track":"Obserwuj",
+	"All goals":"Wszystkie cele","Remaining: %d":"Pozostało: %d","All goals completed.":"Wszystkie cele ukończone."
 }
 const WHERE={"pet":"Archive > Pets / Exchange","hull":"Crew hangar","map":"Map selection","item":"Salvage Exchange","paint":"Archive > Paint shop","trail":"Archive > Paint shop"}
 static func msg(a,s:String)->String:return PL.get(s,s) if a.game.polish_nightmare else s
 
+static func visible_rows(a)->Array:
+	var rows:Array=a.Collection.ACHIEVEMENTS
+	return rows.filter(func(row):return not a.profile.achievements.has(row[0])) if a.unfinished_achievements_only else rows
+
+static func toggle_filter(a):
+	a.unfinished_achievements_only=not a.unfinished_achievements_only
+	a.show("Achievements",0)
+	a.game.focus_menu_control("achievement_filter",true)
+
 static func draw(a,page:int):
 	var g=a.game
-	var rows:Array=a.Collection.ACHIEVEMENTS
-	var pages:=ceili(rows.size()/8.0)
+	var rows:Array=visible_rows(a)
+	var all_rows:Array=a.Collection.ACHIEVEMENTS
+	var remaining:=all_rows.filter(func(row):return not a.profile.achievements.has(row[0])).size()
+	var pages:=maxi(1,ceili(rows.size()/8.0))
 	page=clampi(page,0,pages-1)
-	g.caption(msg(a,"%d / %d unlocked")%[a.profile.achievements.size(),rows.size()],Vector2(78,178),20,g.ICE,false)
+	g.caption(msg(a,"%d / %d unlocked")%[all_rows.size()-remaining,all_rows.size()],Vector2(78,178),20,g.ICE,false)
 	g.caption(msg(a,"Choose an unfinished row to track its reward. Select it again to stop."),Vector2(78,204),14,g.MUTED,false)
+	var filter:Button=g.button(msg(a,"Remaining: %d")%remaining if a.unfinished_achievements_only else msg(a,"All goals"),Vector2(550,178),240,toggle_filter.bind(a),a.unfinished_achievements_only)
+	filter.set_meta("achievement_filter",true)
+	if rows.is_empty():g.caption(msg(a,"All goals completed."),Vector2(80,250),20,g.ICE,false)
 	var tracked_key:String=a.tracked_goal()
 	var tracked_index:=rows.find(a.achievement_row(tracked_key))
 	if tracked_index>=0 and int(tracked_index/8)!=page:
@@ -68,7 +83,7 @@ static func hangar(a):
 static func open_current(a):
 	var key:String=a.tracked_goal()
 	if key.is_empty():return
-	var idx:int=a.Collection.ACHIEVEMENTS.find(a.achievement_row(key))
+	var idx:int=visible_rows(a).find(a.achievement_row(key))
 	if idx<0:return
 	a.show("Achievements",int(idx/8));a.game.focus_menu_control("track_achievement",key)
 

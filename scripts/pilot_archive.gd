@@ -83,6 +83,7 @@ var replay_counter:Label
 var replay_time_label:Label
 const GoalUI=preload("res://scripts/tracked_unlock.gd")
 var new_reward_rows:Array=[]
+var unfinished_achievements_only:=false
 var receipt_back:Callable
 const ClipStore=preload("res://scripts/clip_store.gd")
 const SeekBar=preload("res://scripts/replay_seek_bar.gd")
