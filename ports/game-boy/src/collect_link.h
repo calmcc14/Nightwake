@@ -12,8 +12,7 @@ static void collect_link_step(u16 now){
   link_reset(0);collection_link=0;peer_score=0;scene(COLLECT_MENU);return;
  }
  if(press&J_A){
-  do{collect_offer=collect_offer==3?0:collect_offer+1;}
-  while(collect_offer&&!(collect_owned&(1<<(collect_offer-1))));
+  collect_cycle();
   dirty=1;
  }
  link_poll(now);

@@ -107,17 +107,24 @@ without changing the session best or campaign.
   NW_GB_ROM=Nightwake-GameBoyColor.gbc python3 test_banked_art.py
 
 GBDK 4.5.0 link map: fixed _HOME at 0x0200 (500 bytes), initializer/
-GSINIT below 0x0500, ordinary code at 0x0500 (28,571 bytes, ending
-0x749b exclusive). Bank 2 holds real startup art and loader (3,019
-bytes, 0x24000 through 0x24bca); bank 3 is unused. This is not padding:
-PyBoy verifies all copied BG and sprite tile bytes and the restored
-bank 1 on the actual title and campaign launch. The startup loader
-runs with LCD off before registering the serial ISR; later code keeps
-bank 1 active. No change to MBC5 type 0x1b, SRAM size or save offsets.
-Keep bank-switch callers/copy helpers and interrupt paths in fixed ROM
-before adding new live banked menus; the present migration establishes
-startup-only banking, not general interrupt-safe banking mid-flight.
-Advance does not link the GB banked source.
+GSINIT below 0x0500, ordinary code at 0x0500 (30,385 bytes, ending
+0x7bb1 exclusive with 1,103 bytes remaining). Bank 2 holds real startup
+art and loader (3,019 bytes, 0x24000 through 0x24bca); bank 3 contains
+342 bytes of real collection journal and offer-cycle code. PyBoy verifies
+the copied BG and sprite tile bytes, bank 3 symbol placement, and restored
+bank 1 on the actual title and campaign launch. The startup loader runs
+with LCD off before installing the serial ISR. The three collection
+bank calls use bounded SDCC critical wrappers around the banked
+trampoline. Their code uses only RAM and fixed platform operations; never
+call game.c, wait on an interrupt, or reenable interrupts from bank 3.
+SameBoy mixed DMG/CGB Cable Card View now checks bank 1 restored and
+peer connection live after each real A-button offer-cycle bank call.
+Existing SRAM journal tests cover cold boot, interrupted record fallback,
+badge and normal campaign awards, plus legacy preset/progress isolation.
+No change to MBC5 type 0x1b, SRAM size or saved byte offsets. This verifies
+bounded live banking in Card View, NOT unrestricted bank-safe code during
+flight or a transactional card trade. Advance links the same collection
+worker with no ROM switching or interrupt masking needed.
 
 Ship Cards: run python3 test_collect_cards.py against the GB ROM, again
 with NW_GB_ROM=Nightwake-GameBoyColor.gbc, and --gba with the Advance

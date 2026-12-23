@@ -22,6 +22,10 @@ address,size=sections['_CODE']
 assert address==0x500 and address+size<=0x8000
 address,size=sections['_CODE_2']
 assert address==0x24000 and address+size<=0x28000
+address,size=sections['_CODE_3']
+assert address==0x34000 and address+size<=0x38000
+for symbol in ('collect_read_bank','collect_save_bank','collect_cycle_bank'):
+    assert g.labels[symbol] >> 16 == 3, symbol
 
 # Fixed-ROM trampoline and copying routines must remain visible with bank 2 selected.
 for symbol in ('__sdcc_bcall_ehl', 'set_bkg_data', 'set_sprite_data'):
@@ -45,4 +49,4 @@ with tempfile.TemporaryDirectory() as tmp:
     g.tap('start')
     assert g.read('state') == 1 and g.read('_current_bank') == 1
     g.gb.stop()
-print('PASS: bank 2 real art copy, fixed bank helpers and restored bank 1, native title and campaign launch.')
+print('PASS: bank 2 real art copy, fixed bank helpers and restored bank 1, bank 3 collection placement, native title and campaign launch.')

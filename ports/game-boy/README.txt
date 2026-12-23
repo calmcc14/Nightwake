@@ -190,3 +190,12 @@ two GBA builds. Native GBA programs cannot link directly to GB/GBC ROMs
 using the normal cable modes. An older build or Versus lobby is not a
 Card View peer and won't show a connected collection. Neither side
 displays stale ownership or offer data after the link times out.
+
+
+NATIVE BANKING FOUNDATION
+The 64 KiB GB/GBC ROM now runs the collection journal and selected
+card preview cycling from ROM bank 3. Short protected calls restore
+the ordinary gameplay bank before resuming serial and VBlank IRQs.
+Cable Card View remains read-only. Actual card exchange still needs an
+atomic two-console reservation, commit and recovery protocol; no card
+ownership changes are sent across the cable yet.

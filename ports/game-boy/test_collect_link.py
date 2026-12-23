@@ -1,7 +1,7 @@
 """Two actual emulated consoles opt into read-only cross-cartridge card showcase."""
 import sys
 
-def run(tap,get,put,word,frame,row,wire,sram):
+def run(tap,get,put,word,frame,row,wire,sram,bank_check=lambda: None):
     frame(80)
     assert get(0,'state')==get(1,'state')==0
     # Seed distinct valid collection state; snapshot all battery bytes to ensure
@@ -22,10 +22,10 @@ def run(tap,get,put,word,frame,row,wire,sram):
     assert row(1,9)[16:19]=='YES'
     assert word(0,'peer_score')==18 and word(1,'peer_score')==77
     # Each can only show its owned card. Peer sees the actual transmitted selection.
-    tap(0,'a');frame(32);assert 'RAIL' in row(1,12)
-    tap(0,'a');frame(32);assert 'BULWARK' in row(1,12)
-    tap(1,'a');frame(32);assert 'SWIFT' in row(0,12)
-    tap(0,'a');frame(32);assert 'NONE' in row(1,12)
+    tap(0,'a');frame(32);assert 'RAIL' in row(1,12);bank_check()
+    tap(0,'a');frame(32);assert 'BULWARK' in row(1,12);bank_check()
+    tap(1,'a');frame(32);assert 'SWIFT' in row(0,12);bank_check()
+    tap(0,'a');frame(32);assert 'NONE' in row(1,12);bank_check()
     assert all('PREVIEW ONLY' in row(i,14) for i in range(2))
     wire(False);frame(150)
     assert all(not get(i,'peer_ready') and '--' in row(i,12) for i in range(2))
@@ -57,5 +57,9 @@ if '--gba' in sys.argv:
 else:
     import test_link as g
     def sram(i):return bytes((g.U8*64).from_address(g.access(g.gbs[i],2,None,None)))
-    run(lambda i,k:g.tap(i,{'a':g.A,'b':g.BTN_B,'down':g.DOWN,'select':g.SEL,'start':g.START}[k]),g.read,g.write,g.word,g.frame,g.row,lambda connected:setattr(g,'cable',connected),sram)
+    read_memory=g.api('read_memory',g.U8,g.P,g.C.c_uint16)
+    def bank_check():
+        assert all(read_memory(m,g.maps[i]['_current_bank'])==1 for i,m in enumerate(g.gbs))
+        assert all(g.read(i,'peer_ready') for i in range(2))
+    run(lambda i,k:g.tap(i,{'a':g.A,'b':g.BTN_B,'down':g.DOWN,'select':g.SEL,'start':g.START}[k]),g.read,g.write,g.word,g.frame,g.row,lambda connected:setattr(g,'cable',connected),sram,bank_check)
     for machine in g.gbs:g.delgb(machine)
