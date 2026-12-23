@@ -98,6 +98,11 @@ func _run_checks():
 	check(await wait_for(func():return "Focusing iris" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest receives Focusing iris offer")
 	guest.flight_network.dock_action("buy","Focusing iris",1)
 	check(await wait_for(func():return guest.pilots[1].cargo.get("Focusing iris",0)==1) and wing.cargo.get("Focusing iris",0)==1 and wing.pierce==guest_pierce+1 and is_equal_approx(wing.reach,guest_reach-30) and not lead.cargo.has("Focusing iris") and lead.get("pierce",0)==lead_pierce and is_equal_approx(lead.reach,lead_reach),"Remote Iris purchase affects only the owning pilot")
+	wing.wallet=40
+	host.dock[1].stock=["Interdictor drone"];host.show_shop();host.flight_network.sync_phase()
+	check(await wait_for(func():return "Interdictor drone" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest receives Interdictor offer")
+	guest.flight_network.dock_action("buy","Interdictor drone",1)
+	check(await wait_for(func():return guest.pilots[1].cargo.get("Interdictor drone",0)==1) and wing.companions.any(func(b):return b[0]=="Interdictor drone") and not lead.cargo.has("Interdictor drone"),"Remote Interdictor deploys only for paying owner")
 	host.flight_network.dock_action("leave","",0);guest.flight_network.dock_action("leave","",1)
 	if not await wait_for(func():return guest.state=="flight" and host.state=="flight"):check(false,"Both pilots leave Exchange");_done();return
 	# Lose a streamed visual flag between reliable phase updates. It must recover on

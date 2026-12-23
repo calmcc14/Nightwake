@@ -35,7 +35,8 @@ const DRONES := {
 	"Survey drone": ["pull",4.8],
 	"Queen uplink": ["spread",5.0],
 	"Relay drone": ["pierce",4.4],
-	"Lens drone": ["reach",7.0]
+	"Lens drone": ["reach",7.0],
+	"Interdictor drone": ["intercept",7.5]
 }
 const DRONE_NOTES := {
 	"Suture bot":"Deploys a repair bot (1 hull every 17s).",
@@ -44,10 +45,11 @@ const DRONE_NOTES := {
 	"Guardian drone":"Deploys a drone that periodically shields you.",
 	"Survey drone":"Deploys a drone that gathers nearby crystals.",
 	"Queen uplink":"Deploys a drone that fires a spread.",
-	"Relay drone":"Deploys a drone that fires a piercing shot."
+	"Relay drone":"Deploys a drone that fires a piercing shot.",
+	"Interdictor drone":"Charged drone waits for live shots within 115 units of its pilot."
 }
 const BASE_STATS := {"Ballast plate":"hull","Glass lens":"power","Slip fins":"speed","Static spool":"rate",
-	"Wake battery":"recovery","Scrap prism":"income","Patch drone":"hull","Salvage tether":"pull","Lens drone":"reach","Anchor plating":"shield","Siphon coil":"income","Focusing iris":"pierce"}
+	"Wake battery":"recovery","Scrap prism":"income","Patch drone":"hull","Salvage tether":"pull","Lens drone":"reach","Anchor plating":"shield","Siphon coil":"income","Focusing iris":"pierce","Interdictor drone":"shield"}
 # Additional reward items start locked. Older gear remains available.
 const GOODS := {
 	"Sunspike": [14,"+1.25 rail damage",{"power":1.25},"Collection","power"],
@@ -150,6 +152,7 @@ static func loose_crystal(pickup: Dictionary) -> bool:
 	return not pickup.get("used",false) and not pickup.get("key",false) and not pickup.get("repair",false) and not pickup.get("scrap",false) and not pickup.has("transmission")
 
 static func tint(stat: String) -> Color:
+	if stat=="intercept": return Color("#71ffd5")
 	var index := STATS.find(stat)
 	return COLORS[index] if index>=0 else Color.WHITE
 

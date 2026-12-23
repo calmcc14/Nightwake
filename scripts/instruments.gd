@@ -569,6 +569,10 @@ func draw_companions(q: Dictionary, offset: Vector2, at: float):
 				draw_line(Vector2(0,-3),Vector2(0,3),INK,1.8,true)
 			"shield":
 				draw_arc(Vector2.ZERO,8.6,-1.25,1.25,10,tint,1.5,true)
+			"intercept":
+				draw_line(Vector2(5,-8),Vector2(9,-3),tint,1.8,true)
+				draw_line(Vector2(9,3),Vector2(5,8),tint,1.8,true)
+				draw_line(Vector2(9,-3),Vector2(9,3),WHITE,1.3,true)
 			"pull":
 				draw_arc(Vector2(-1,0),3.5,-PI*.5,PI*.5,8,WHITE,1.3,true)
 			"spread":

@@ -230,6 +230,41 @@ func run():
 	game.trade_in("Focusing iris",0)
 	game.trade_in("Focusing iris",0)
 	check(not q.cargo.has("Focusing iris") and q.pierce==base_pierce and is_equal_approx(q.reach,iris_reach),"Trading both copies restores pierce and reach")
+	# The interceptor reacts only to live threats near the actual owning craft.
+	check(ordinary_roll_has("Interdictor drone"),"Interdictor is offered in ordinary stock")
+	q.wallet=100
+	game.dock[0].stock=["Interdictor drone"]
+	game.show_shop()
+	var intercept_button: Button=game.buttons.filter(func(b): return b.get_meta("dock_action",[])==[0,"buy","Interdictor drone"])[0]
+	var intercept_price:int=game.price_for("Interdictor drone",0)
+	check(intercept_button.icon!=null and C.category("Interdictor drone",game.GOODS)=="shield","Interdictor has defensive icon and fitting")
+	intercept_button.pressed.emit()
+	check(q.wallet==100-intercept_price and q.cargo.get("Interdictor drone",0)==1 and q.companions.any(func(b):return b[0]=="Interdictor drone" and b[1]=="intercept"),"Real purchase deploys interceptor only")
+	game.age=float(q.companion_due["Interdictor drone:0"])
+	for key in q.companion_due:
+		if key!="Interdictor drone:0":q.companion_due[key]=game.age+100
+	game.threats=[{"p":q.p+Vector2(140,0),"left":3.0},{"p":q.p,"left":0.0}]
+	var ready_at:float=q.companion_due["Interdictor drone:0"]
+	game.update_companions(0)
+	check(q.companion_due["Interdictor drone:0"]==ready_at and game.threats[0].left==3.0,"No live nearby threat does not waste charge")
+	game.threats.append_array([{"p":q.p+Vector2(30,0),"left":3.0},{"p":q.p+Vector2(50,0),"left":3.0},{"p":q.p+Vector2(90,0),"left":3.0}])
+	var shield_before:float=q.shield
+	game.update_companions(0)
+	check(game.threats[2].left==0 and game.threats[3].left==0 and game.threats[4].left==3 and game.threats[0].left==3,"Only two nearest live enemy shots are intercepted within owner radius")
+	check(q.shield==shield_before and is_equal_approx(q.companion_due["Interdictor drone:0"],game.age+7.5),"Interception adds no shield and starts 7.5 second recharge")
+	game.update_companions(0)
+	check(game.threats[4].left==3,"Recharge prevents repeated same-frame interception")
+	game.threats.clear()
+	game.dock[0].stock=["Interdictor drone"]
+	game.buy("Interdictor drone")
+	check(q.cargo.get("Interdictor drone",0)==2 and not is_equal_approx(q.companion_due["Interdictor drone:0"],q.companion_due["Interdictor drone:1"]),"Two interceptors stagger their cooldowns")
+	game.save_flight()
+	game.restore_flight(game.FlightSave.read(game.settings_path,false))
+	q=game.pilots[0]
+	check(q.cargo.get("Interdictor drone",0)==2 and q.companions.filter(func(b):return b[0]=="Interdictor drone").size()==2 and q.companion_due.has("Interdictor drone:1"),"Checkpoint restores both interceptors and cooldown keys")
+	game.trade_in("Interdictor drone",0)
+	game.trade_in("Interdictor drone",0)
+	check(not q.cargo.has("Interdictor drone") and not q.companions.any(func(b):return b[0]=="Interdictor drone") and not q.companion_due.has("Interdictor drone:0"),"Selling removes interceptor and cooldown")
 	game.kills=350
 	game.score=3400
 	game.best_chain=25
@@ -336,6 +371,7 @@ func run():
 	for fixed_mode in ["Daily Flight","Seeded Flight","Bounty Board",game.ChallengeCards.MODE]:
 		game.run_mode=fixed_mode
 		check(not game.equipment_available("Focusing iris",0),"Fixed competition excludes Focusing iris: "+fixed_mode)
+		check(not game.equipment_available("Interdictor drone",0),"Fixed competition excludes Interdictor: "+fixed_mode)
 	game.run_mode="Daily Flight"
 	var reloaded = Scene.instantiate()
 	reloaded.settings_path=game.settings_path
