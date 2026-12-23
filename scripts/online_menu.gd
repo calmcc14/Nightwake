@@ -59,10 +59,15 @@ func open_card_trade():
 	if not trade.valid_peer(id):return
 	trade_open=true
 	trade.selected_peer=id
+	trade.journal_open=false
+	trade.journal_page=0
 	trade.sync_lobby(true)
 	trade.draw(id,_trade_back)
 
 func _trade_back():
+	if trade.journal_open:
+		trade.show_journal(false)
+		return
 	trade_open=false
 	show()
 

@@ -30,6 +30,10 @@ func button(game,label:String)->Button:
 	for b in game.buttons:
 		if b.text==label:return b
 	return null
+func has_label(game,text:String)->bool:
+	for child in game.ui.get_children():
+		if child is Label and child.text==text:return true
+	return false
 func run():
 	var a=deck("Host")
 	var b=deck("Guest")
@@ -99,6 +103,14 @@ func run():
 	for child in a.ui.get_children():
 		if child is Label and child.text.contains("No currency required for trades."):subtitle=child
 	check(subtitle!=null and subtitle.get_theme_font("font").get_string_size(subtitle.text,HORIZONTAL_ALIGNMENT_LEFT,-1,subtitle.get_theme_font_size("font_size")).x<=1038,"Trade no-currency subtitle fits logical width")
+	check(has_label(a,ta.perk("Scout")) and has_label(a,ta.perk("Anvil")),"Proposer compares both catalog perks")
+	var journal_button:=button(a,"Private trade journal")
+	check(journal_button!=null,"Journal reachable from actual trade screen")
+	if journal_button:journal_button.pressed.emit()
+	check(await wait_for(func():return has_label(a,"No saved exchanges with this friend.")),"Empty selected-friend journal")
+	check(button(a,"Send exact offer")==null,"Journal has no mutation buttons")
+	button(a,"Back to exchange").pressed.emit()
+	check(await wait_for(func():return button(a,"Send exact offer")!=null),"Journal back returns to exchange")
 	var send_button:=button(a,"Send exact offer")
 	check(send_button!=null and not send_button.disabled,"Real lobby shows exact send button")
 	if send_button==null:quit(1);return
@@ -108,6 +120,7 @@ func run():
 	check(declined.give=="Scout" and declined.receive=="Anvil","No flipped give/get")
 	check(count(a,"Scout")==na-1 and count(b,"Anvil")==nb,"Only proposer reserves before consent")
 	b.online_menu.open_card_trade()
+	check(has_label(b,tb.perk("Anvil")) and has_label(b,tb.perk("Scout")),"Receiver sees both actual perk comparisons")
 	var decline:=button(b,"Decline")
 	check(decline!=null,"Recipient has explicit decline")
 	if decline:decline.pressed.emit()
@@ -164,6 +177,39 @@ func run():
 	check(await wait_for(func():return not a.online.member(a.online.partner_id).get("ready",true) and a.online.member(a.online.partner_id).preferences.ship_cards.is_empty()),"Giving last equipped card dirties readiness and removes its published perk")
 	check(await wait_for(func():return a.ship_cards.trade_state(veteran.token)=="committed" and b.ship_cards.trade_state(veteran.token)=="committed"),"Second-set cards commit on both devices")
 	check(count(a,"Interceptor")==0 and count(a,"Bastion")==1 and count(b,"Interceptor")==1 and count(b,"Bastion")==0,"Second-set cards exchanged exactly once")
+	# A journal belonging to another saved friend/seat must not appear.
+	check(a.ship_cards.award(0,"unrelated","Needle"),"Host earns other-friend fixture")
+	check(a.ship_cards.prepare_trade(0,"other-friend", "Needle","Moth","other-profile",true),"Other friend gets durable local hold")
+	check(a.ship_cards.award(0,"cancel-fixture","Needle"),"Host earns cancellation fixture")
+	check(ta.begin_offer(a.online.partner_id,"Needle","Moth"),"Proposer reserves new trade")
+	check(await wait_for(func():return not tb.offer_for(b.online.partner_id).is_empty()),"Receiver sees cancellation fixture")
+	a.online_menu.open_card_trade()
+	button(a,"Private trade journal").pressed.emit()
+	check(await wait_for(func():return has_label(a,"Reserved / decision pending")),"Prepared journal distinguishes reservation from commit")
+	check(button(a,"Cancel uncommitted offer")==null,"No cancellation within read-only journal")
+	button(a,"Back to exchange").pressed.emit()
+	check(await wait_for(func():return button(a,"Cancel uncommitted offer")!=null),"Proposer can still cancel safely from exchange")
+	button(a,"Cancel uncommitted offer").pressed.emit()
+	check(await wait_for(func():return tb.offer_for(b.online.partner_id).is_empty()),"Actual cancel clears remote offer")
+	var ready_before:bool=a.online.local_ready
+	var held_before:=count(a,"Needle")
+	a.online_menu.open_card_trade()
+	button(a,"Private trade journal").pressed.emit()
+	check(await wait_for(func():return has_label(a,"Committed on this device")),"Real journal lists locally committed decision")
+	check(has_label(a,"Cancelled / card returned"),"Declined transaction marked returned")
+	check(ta.journal_rows(a.online.partner_id).size()==5,"Selected friend counts only its five records")
+	check(button(a,"Next")!=null and not button(a,"Next").disabled,"Second journal page available")
+	button(a,"Next").pressed.emit()
+	check(await wait_for(func():return has_label(a,"Page 2 / 2  -  5 saved exchanges")),"Actual journal pagination works")
+	check(not has_label(a,"Needle / Moth"),"Other friend not exposed on second page")
+	check(button(a,"Next").disabled,"Last page cannot advance")
+	button(a,"Previous").pressed.emit()
+	check(await wait_for(func():return has_label(a,"Page 1 / 2  -  5 saved exchanges")),"Previous page works")
+	check(ta.journal_rows(123456).is_empty(),"Unauthenticated peer cannot access rows")
+	check(not has_label(a,"Trade complete on both devices."),"Journal does not assert remote delivery")
+	button(a,"Back to exchange").pressed.emit()
+	check(await wait_for(func():return button(a,"Send exact offer")!=null),"Back from populated journal works")
+	check(a.online.local_ready==ready_before and count(a,"Needle")==held_before,"Browsing journal changes no readiness or inventory")
 	a.online.close();b.online.close()
 	print("CARD TRADE: %d checks, %d failures"%[checks,fails])
 	quit(1 if fails else 0)
