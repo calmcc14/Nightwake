@@ -173,6 +173,17 @@ func draw():
 			flip.add_theme_stylebox_override(state,style)
 		flip.size.y=24
 		flip.tooltip_text="Reflect all painted pixels and stamps. Gear mounts stay fixed. If paint would leave the hull, nothing changes."
+	for i in range(2):
+		var turn_btn: Button=g.button(["Rotate paint CW","Rotate paint CCW"][i],Vector2(734+i*184,110),176,rotate_paint.bind(i==0))
+		turn_btn.add_theme_font_size_override("font_size",13)
+		turn_btn.alignment=HORIZONTAL_ALIGNMENT_CENTER
+		for state in ["normal","hover","pressed","focus","disabled"]:
+			var style:=turn_btn.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+			style.content_margin_left=4
+			style.content_margin_right=4
+			turn_btn.add_theme_stylebox_override(state,style)
+		turn_btn.size.y=24
+		turn_btn.tooltip_text="Rotate all painted pixels and stamps 90 degrees %s. Gear mounts stay fixed. If paint would leave the hull, nothing changes."%("clockwise" if i==0 else "counterclockwise")
 	var wrap := Control.new()
 	board=wrap
 	wrap.position=Vector2(49,137);wrap.size=Vector2(384,384);wrap.clip_contents=true
@@ -544,6 +555,25 @@ func flip_paint(horizontal: bool):
 	draft.pixels=reflected
 	record(before)
 	update_view("Flipped the paint. Gear mounts stay in place." if before!=draft else "The design is already symmetric.")
+
+func rotate_paint(clockwise: bool):
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
+	if draft.pixels.is_empty():
+		update_view("Paint something before rotating the design.")
+		return
+	var turned := {}
+	for i in draft.pixels:
+		var old_cell:=Vector2i(i%Livery.SIZE,int(float(i)/Livery.SIZE))
+		var cell:=Vector2i(Livery.SIZE-1-old_cell.y,old_cell.x) if clockwise else Vector2i(old_cell.y,Livery.SIZE-1-old_cell.x)
+		if not Livery.on_hull(cell,model):
+			update_view("Rotation blocked: paint would leave the hull. No pixels changed.")
+			return
+		turned[Livery.cell_index(cell)]=draft.pixels[i]
+	var before:=draft.duplicate(true)
+	draft.pixels=turned
+	record(before)
+	update_view("Rotated paint 90 degrees. Gear mounts stay in place." if before!=draft else "The design is already symmetric.")
 
 func clear_paint():
 	var before := draft.duplicate(true)
