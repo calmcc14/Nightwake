@@ -1,8 +1,9 @@
 extends RefCounted
 ## Local-only flight school. Results are independent of campaign money, XP and records.
-const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom"}
+const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom","hunt":"Beacon Hunt"}
 const LIMIT := 30.0
 const GATES := [Vector2(108,-28),Vector2(216,-138),Vector2(5,-202),Vector2(-206,-94),Vector2(-112,102),Vector2(110,160),Vector2(224,8),Vector2(51,-116),Vector2(-176,26),Vector2(-22,140)]
+const BEACONS := [Vector2(-290,-155),Vector2(-165,-210),Vector2(10,-252),Vector2(158,-164),Vector2(290,-84),Vector2(234,110),Vector2(108,235),Vector2(-56,175),Vector2(-250,126),Vector2(-317,-12),Vector2(72,33),Vector2(-91,-42)]
 const TARGETS := [Vector2(153,-54),Vector2(48,144),Vector2(-132,-68),Vector2(-20,-154),Vector2(161,61),Vector2(-155,71),Vector2(86,-107),Vector2(-82,128)]
 var g
 var key := ""
@@ -89,13 +90,21 @@ func start(mode: String):
 	key=mode;reset_lab()
 	if key=="sweep":
 		for i in 3: target()
-	else:
+	elif key=="slalom":
 		var objects: Array=[]
 		for i in GATES.size():
 			objects.append({"objective":"slipgate","p":center()+GATES[i],"r":33.0,"used":false,"order":i+1})
 		g.contract={"kind":"trial_slalom","progress":0,"goal":GATES.size(),"objects":objects}
+	else:
+		var objects: Array=[]
+		for point in BEACONS:
+			objects.append({"objective":"pod","p":center()+point,"r":26.0,"used":false})
+		g.contract={"kind":"trial_hunt","progress":0,"goal":BEACONS.size(),"objects":objects}
 	g.resume()
-	g.announce("TARGET SWEEP   /   Break as many targets as you can" if key=="sweep" else "GATE SLALOM   /   Fly through numbered gates in order")
+	match key:
+		"sweep": g.announce("TARGET SWEEP   /   Break as many targets as you can")
+		"slalom": g.announce("GATE SLALOM   /   Fly through numbered gates in order")
+		"hunt": g.announce("BEACON HUNT   /   Collect every beacon in any order")
 
 func target():
 	var t: Dictionary=g.spawn_enemy("training_dummy")
@@ -108,7 +117,7 @@ func before(dt: float):
 	if key=="" or not result.is_empty(): return
 	elapsed=minf(LIMIT,elapsed+dt)
 	feedback_left=maxf(0,feedback_left-dt)
-	if key=="slalom":
+	if key in ["slalom","hunt"]:
 		clear_gate_motion()
 		for i in g.pilots.size():
 			if g.pilots[i].hp>0: gate_starts[i]=g.pilots[i].p
@@ -137,7 +146,7 @@ func resolve():
 
 func fog(pilot: Dictionary):
 	# The reset to the beacon is a teleport, not part of the pilot's flight path.
-	if key=="slalom":
+	if key in ["slalom","hunt"]:
 		for i in g.pilots.size():
 			if is_same(g.pilots[i],pilot):
 				gate_reset_endpoints[i]=pilot.p
@@ -171,11 +180,30 @@ func after():
 			feedback="GATE %02d CLEAR"%next_gate;feedback_left=.7
 			g.cue("gem",-17,.85+.05*next_gate)
 		clear_gate_motion()
-	if elapsed>=LIMIT-.00001 or (key=="slalom" and next_gate==GATES.size()): finish()
+	if key=="hunt":
+		# Every beacon is independent, so squads can split routes. Each marker can be
+		# claimed just once, even by simultaneous pilots or a boost through it.
+		for marker in g.contract.objects:
+			if marker.used: continue
+			for i in g.pilots.size():
+				var pilot: Dictionary=g.pilots[i]
+				if pilot.hp<=0: continue
+				var end: Vector2=gate_reset_endpoints.get(i,pilot.p)
+				var start: Vector2=gate_starts.get(i,end)
+				if start.distance_squared_to(marker.p)<=marker.r*marker.r or end.distance_squared_to(marker.p)<=marker.r*marker.r or (start!=end and Geometry2D.segment_intersects_circle(start,end,marker.p,marker.r)>=0.0):
+					marker.used=true;next_gate+=1;g.contract.progress=next_gate
+					feedback="BEACON %02d OF %02d"%[next_gate,BEACONS.size()];feedback_left=.7
+					g.cue("gem",-17,.85+.04*next_gate)
+					break
+		clear_gate_motion()
+	if elapsed>=LIMIT-.00001 or (key!="sweep" and next_gate==course_goal()): finish()
+
+func course_goal() -> int:
+	return BEACONS.size() if key=="hunt" else GATES.size()
 
 func score_value() -> int:
 	if key=="sweep": return hits*100
-	return next_gate*100+(maxi(0,int(round((LIMIT-elapsed)*10))) if next_gate==GATES.size() else 0)
+	return next_gate*100+(maxi(0,int(round((LIMIT-elapsed)*10))) if next_gate==course_goal() else 0)
 
 func record_key(mode: String) -> String: return "%s_%dp"%[mode,g.squad]
 
@@ -207,7 +235,7 @@ func finish():
 	if not allowed() or key=="" or not result.is_empty(): return
 	var points:=score_value()
 	var old:=best(key)
-	result={"completed":key=="sweep" or next_gate==GATES.size(),"count":hits if key=="sweep" else next_gate,
+	result={"completed":key=="sweep" or next_gate==course_goal(),"count":hits if key=="sweep" else next_gate,
 		"time":elapsed,"points":points,"previous":old,"record":false,"save_failed":false,"contacts":contacts,"penalties":penalties}
 	session_last[record_key(key)]=points
 	if points>old:
@@ -225,7 +253,7 @@ func menu():
 		var best_label:=str(saved) if saved>0 else "-"
 		var last_label:=str(last) if last!=null else "-"
 		g.action("%s   /   Best: %s   /   Last: %s"%[COURSES[mode],best_label,last_label],request_start.bind(mode,menu))
-	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,526),16,g.MUTED)
+	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,554),16,g.MUTED)
 	g.action("Free practice",leave)
 	g.action("Back to pause",g.show_pause)
 	g.cancel_confirmation=g.show_pause
@@ -234,7 +262,7 @@ func show_result():
 	g.state="trial_result"
 	var detail: String
 	if key=="sweep": detail="%d targets cleared   /   %d damaging hits in %.1f s"%[hits,contacts,elapsed]
-	else: detail="%d of %d gates   /   %.1f s including %.0f s in boundary penalties"%[next_gate,GATES.size(),elapsed,penalties]
+	else: detail="%d of %d %s   /   %.1f s including %.0f s in boundary penalties"%[next_gate,course_goal(),"beacons" if key=="hunt" else "gates",elapsed,penalties]
 	g.panel(COURSES[key],detail)
 	var saved:=best(key)
 	var summary:="This run: %d points   /   Saved best: %s"%[result.points,str(saved) if saved>0 else "-"]
@@ -259,6 +287,7 @@ func draw_hud(view):
 	var rect:=Rect2(pos,Vector2(278,72 if feedback_left>0 else 54))
 	view.draw_rect(rect,Color(g.HUD_PANEL,.95));view.draw_rect(rect,Color(g.ICE,.7),false)
 	var text:String=("TARGET SWEEP   /   %d targets"%hits) if key=="sweep" else ("GATE SLALOM   /   Gate %d of %d"%[mini(next_gate+1,GATES.size()),GATES.size()])
+	if key=="hunt": text="BEACON HUNT   /   %d of %d"%[next_gate,BEACONS.size()]
 	view.label_at(pos+Vector2(11,18),text,14,g.WHITE)
 	view.label_at(pos+Vector2(11,38),"%04d pts    /    %.1f s left"%[score_value(),maxf(0,LIMIT-elapsed)],14,g.ICE)
 	if feedback_left>0: view.label_at(pos+Vector2(11,59),feedback,12,g.GOLD)

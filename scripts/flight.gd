@@ -3001,7 +3001,7 @@ func reset_training_targets(resume_now := false):
 	if run_mode=="Test Range": trials.leave(resume_now)
 
 func draw_contract():
-	if run_mode=="Test Range" and contract.get("kind")=="trial_slalom": return
+	if run_mode=="Test Range" and contract.get("kind") in ["trial_slalom","trial_hunt"]: return
 	super.draw_contract()
 
 func draw_flight_hud():

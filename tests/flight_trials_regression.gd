@@ -154,6 +154,55 @@ func run():
 		if g.state!="flight": break
 		g.advance(1.0/60.0)
 	ck(g.state=="trial_result" and g.trials.hits>0 and g.trials.elapsed>29.99,"Actual auto-rail/loadout and moving targets complete a full 1800-tick Sweep")
+	# Beacon Hunt is a separate route-planning objective reached from the real picker.
+	ck(press_button("Choose a trial") and press_button("Beacon Hunt"),"Beacon Hunt opens from the result course picker")
+	ck(g.trials.key=="hunt" and g.contract.objects.size()==12 and g.swarm.is_empty() and g.trials.best("hunt")==0,"Fixed twelve-beacon field with independent initial PB")
+	var last_beacon: Dictionary=g.contract.objects[11]
+	for q2 in g.pilots: q2.p=last_beacon.p
+	g.advance(.02)
+	ck(g.trials.next_gate==1 and last_beacon.used and not g.contract.objects[0].used,"Any order allowed; two pilots claim a beacon only once")
+	g.advance(.02)
+	ck(g.trials.next_gate==1,"Claimed beacon stays claimed")
+	g.trials.start("hunt")
+	var beacon: Dictionary=g.contract.objects[0]
+	var racer: Dictionary=g.pilots[0]
+	racer.p=beacon.p-Vector2(70,0);racer.a=0.0;racer.boost=1.0
+	g.advance(140.0/(racer.speed*3.25))
+	ck(beacon.used and racer.p.distance_to(beacon.p)>beacon.r,"Fast boost crossing claims without an inside endpoint")
+	g.trials.start("hunt")
+	var outer: Vector2=g.contract.objects[0].p
+	var direction: Vector2=g.trials.center().direction_to(outer)
+	g.pilots[0].p=g.trials.center()+direction*((g.ARENA_MIN.x-g.trials.center().x)/direction.x)
+	g.pilots[0].fog_left=.001
+	g.advance(.016)
+	ck(g.trials.next_gate==0 and g.trials.penalties==2 and g.pilots[0].p==g.trials.center(),"Beacon Hunt ignores boundary teleport path and adds normal time penalty")
+	g.trials.start("hunt")
+	g.pilots[0].hp=0;g.pilots[0].p=g.contract.objects[0].p
+	g.advance(.016)
+	ck(g.trials.next_gate==0,"Downed pilot cannot claim beacon")
+	g.trials.start("hunt")
+	g.pilots[0].p=g.contract.objects[0].p
+	g.advance(.02);g.trials.elapsed=29.99;g.advance(.02)
+	ck(g.state=="trial_result" and not g.trials.result.completed and g.trials.result.points==100 and g.trials.best("hunt")==100,"Time expiry records only collected beacons")
+	ck(press_button("Retry Beacon Hunt") and g.trials.next_gate==0 and g.contract.objects.all(func(m):return not m.used),"Retry resets all markers and preserves saved best")
+	# Navigate by ordinary touch steering, picking the nearest remaining marker.
+	g.touch_joystick_enabled=true
+	for f in 1802:
+		if g.state!="flight": break
+		var pilot:Dictionary=g.pilots[0]
+		var closest:Dictionary={}
+		var dist:=INF
+		for m in g.contract.objects:
+			if not m.used and pilot.p.distance_squared_to(m.p)<dist:
+				dist=pilot.p.distance_squared_to(m.p)
+				closest=m
+		if closest.is_empty(): break
+		var axis:Vector2=Vector2(pilot.p).direction_to(closest.p)
+		g.touch_sticks[0]={"offset":axis*g.TOUCH_STICK_TRAVEL,"origin":Vector2(100,440),"index":707}
+		g.advance(1.0/60.0)
+	ck(g.state=="trial_result" and g.trials.result.completed and g.trials.result.count==12 and g.trials.result.points>1200 and g.trials.best("hunt")==g.trials.result.points,"Real touchscreen navigation collects all 12 beacons within the limit")
+	ck(g.trials.best("hunt")>1200 and g.trials.session_last.has("hunt_2p") and not g.trials.session_last.has("hunt_1p"),"Crew beacon PB stays separate from solo")
+	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals,"Beacon Hunt leaves campaign checkpoint and totals unchanged")
 	g.trials.leave();g.hangar();g.selected_mode="Standard";g.launch(1)
 	g.trials.start("sweep")
 	ck(g.trials.key=="" and g.run_mode=="Standard","Ordinary campaign cannot start a practice trial")
