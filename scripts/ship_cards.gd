@@ -20,6 +20,7 @@ const MISSION_STAMP := "Aurora Crest"
 const MISSION_STAMP_PRICE := 3
 const MISSION_STAMP_PRICES := {"Aurora Crest":3,"Constellation":3}
 const MISSION_REWARD := 3
+const MILESTONE_REWARDS := {3:3,7:6,15:9,30:12}
 const MAX_CREDITS := 999999
 const MAX_COUNT := 9999
 const MAX_RECORDS := 50000
@@ -40,7 +41,7 @@ func _init(settings_path: String):
 			_data=saved
 
 static func _new_seat() -> Dictionary:
-	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0,"Interceptor":0,"Firefly":0,"Bastion":0},"equipped":[],"badge":false,"veteran_badge":false,"awards":{},"credits":0,"missions":{},"mission_stamp":false,"mission_stamps":{}}
+	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0,"Interceptor":0,"Firefly":0,"Bastion":0},"equipped":[],"badge":false,"veteran_badge":false,"awards":{},"credits":0,"missions":{},"mission_stamp":false,"mission_stamps":{},"mission_milestones":{}}
 
 static func _empty() -> Dictionary:
 	return {"version":VERSION,"seats":[_new_seat(),_new_seat(),_new_seat(),_new_seat()],"trades":{}}
@@ -63,6 +64,10 @@ static func _valid(value, version: int=VERSION) -> bool:
 		if version==VERSION and not seat.get("veteran_badge") is bool:return false
 		if version==1 and (seat.has("veteran_badge") or seat.has("mission_stamp") or seat.has("mission_stamps")):return false
 		if seat.has("mission_stamp") and not seat.mission_stamp is bool:return false
+		if seat.has("mission_milestones"):
+			if version==1 or not seat.mission_milestones is Dictionary or seat.mission_milestones.size()>MILESTONE_REWARDS.size():return false
+			for goal in seat.mission_milestones:
+				if not goal is int or goal not in MILESTONE_REWARDS or goal>seat.missions.size() or seat.mission_milestones[goal]!=true or not seat.mission_milestones[goal] is bool:return false
 		if seat.has("mission_stamps"):
 			if not seat.mission_stamps is Dictionary or seat.mission_stamps.size()>MISSION_STAMP_PRICES.size():return false
 			for stamp in seat.mission_stamps:
@@ -119,6 +124,7 @@ static func _read_one(file_path: String):
 		for seat in value.seats:
 			if not seat.has("mission_stamp"):seat.mission_stamp=false
 			if not seat.has("mission_stamps"):seat.mission_stamps={MISSION_STAMP:true} if seat.mission_stamp else {}
+			if not seat.has("mission_milestones"):seat.mission_milestones={}
 		return value
 	if not _valid(value,1):return null
 	# Validate the exact legacy ownership/journals before migrating. Normalizing
@@ -130,6 +136,7 @@ static func _read_one(file_path: String):
 		seat.veteran_badge=false
 		seat.mission_stamp=false
 		seat.mission_stamps={}
+		seat.mission_milestones={}
 	return migrated if _valid(migrated) else null
 
 func _commit(next: Dictionary) -> bool:
@@ -266,6 +273,23 @@ func complete_mission(seat: int, run_id: String, day: String, score: int, crysta
 	var next:=_data.duplicate(true)
 	next.seats[seat].credits+=MISSION_REWARD
 	next.seats[seat].missions[day]=run_id
+	return _commit(next)
+
+# Lifetime goals derive solely from the durable, already validated daily ledger.
+# No consecutive-day requirement or expiring claim window.
+func mission_milestones(seat: int) -> Dictionary:
+	if not _seat_ok(seat):return {"completed":0,"claimed":{}}
+	var record:Dictionary=_data.seats[seat]
+	return {"completed":record.missions.size(),"claimed":record.mission_milestones.duplicate(true)}
+
+func claim_mission_milestone(seat:int, goal:int) -> bool:
+	if read_only or not _seat_ok(seat) or goal not in MILESTONE_REWARDS:return false
+	var record:Dictionary=_data.seats[seat]
+	var reward:int=MILESTONE_REWARDS[goal]
+	if record.missions.size()<goal or record.mission_milestones.has(goal) or record.credits+reward>MAX_CREDITS:return false
+	var next:=_data.duplicate(true)
+	next.seats[seat].credits+=reward
+	next.seats[seat].mission_milestones[goal]=true
 	return _commit(next)
 
 func buy(seat: int, key: String) -> bool:

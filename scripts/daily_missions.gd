@@ -104,8 +104,42 @@ func draw():
 	line("Abandoned flights, fixed-score formats and practice do not count. Co-op uses shared flight score and your crystals.",Vector2(56,528),16,g.MUTED,"eligible")
 	g.button("Back to Ship Cards",Vector2(56,568),300,leave,true).set_meta("daily_action","back")
 	g.button("Refresh mission",Vector2(373,568),260,draw).set_meta("daily_action","refresh")
+	g.button("Lifetime milestones",Vector2(650,568),320,show_milestones).set_meta("daily_action","milestones")
 	g.setup_spatial_menu()
 	g.cancel_confirmation=leave
+
+func show_milestones():
+	draw_milestones()
+
+func draw_milestones(note: String=""):
+	var g=game
+	var progress: Dictionary=g.ship_cards.mission_milestones(seat)
+	var balance: int=g.ship_cards.snapshot(seat).credits
+	g.state="daily_missions"
+	g.draw_menu_background(.95)
+	line("Lifetime mission milestones",Vector2(56,55),39,g.WHITE,"title")
+	line("PILOT %02d   /   %d mission days completed   /   %d credits"%[seat+1,progress.completed,balance],Vector2(56,114),20,g.ICE,"milestone_total")
+	line("Earn bonus credits at your own pace. No streaks or expiry.",Vector2(56,147),18,g.MUTED,"milestone_rules")
+	var y:=186
+	for goal in g.ship_cards.MILESTONE_REWARDS:
+		var reward:int=g.ship_cards.MILESTONE_REWARDS[goal]
+		var claimed:bool=progress.claimed.has(goal)
+		var eligible:bool=progress.completed>=goal
+		g.menu_card(Rect2(56,y,1039,70),g.GOLD if claimed else g.ICE)
+		line("%d mission days   /   +%d credits"%[goal,reward],Vector2(78,y+10),21,g.WHITE,"milestone_%d"%goal)
+		line("CLAIMED" if claimed else "%d / %d completed"%[mini(progress.completed,goal),goal],Vector2(78,y+39),16,g.GOLD if claimed else g.MUTED,"milestone_status_%d"%goal)
+		var b:Button=g.button("Claim bonus" if not claimed else "Claimed",Vector2(815,y+12),260,claim_milestone.bind(goal),eligible and not claimed)
+		b.disabled=claimed or not eligible or g.ship_cards.read_only or balance+reward>g.ship_cards.MAX_CREDITS
+		b.set_meta("daily_action","claim_%d"%goal)
+		y+=83
+	line(note,Vector2(56,524),16,g.ICE,"milestone_note")
+	g.button("Back to Daily Missions",Vector2(56,568),335,draw,true).set_meta("daily_action","back_milestones")
+	g.setup_spatial_menu()
+	g.cancel_confirmation=draw
+
+func claim_milestone(goal:int):
+	var ok:bool=game.ship_cards.claim_mission_milestone(seat,goal)
+	draw_milestones("Bonus credited. Spend it on cards or Workshop stamps." if ok else "Could not claim bonus; your balance has not changed.")
 
 func leave():
 	game.cards_ui.draw()

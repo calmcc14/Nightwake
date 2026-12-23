@@ -112,6 +112,28 @@ func run():
 	check(g.ship_cards.buy(1,"Scout"),"Credits buy card from same atomic ledger")
 	click(action("refresh"));await process_frame
 	check(label("balance").text=="Balance: 0 mission credits" and label("status").text=="CLAIMED TODAY","Purchase spends credit without allowing re-claim")
+	# A validated historical fixture represents two completed non-consecutive
+	# mission days. Today's actual reward already exists from the tests above.
+	var ledger:Dictionary=g.ship_cards._data.duplicate(true)
+	ledger.seats[1].missions["2000-01-01"]="historic-1"
+	ledger.seats[1].missions["2000-02-11"]="historic-2"
+	check(g.ship_cards._commit(ledger),"Valid two-day historical fixture")
+	check(g.ship_cards.prepare_trade(1,"milestone-pending","Scout","Anvil","friend",true),"Pending card transfer fixture")
+	var stale:=CardModel.new(g.settings_path)
+	check(g.ship_cards.mission_milestones(1).completed==3 and not g.ship_cards.claim_mission_milestone(0,3),"Lifetime count is seat-specific")
+	click(action("milestones"));await process_frame
+	check(label("milestone_total").text.contains("3 mission days completed") and label("milestone_rules").text.contains("No streaks or expiry"),"Lifetime milestone screen reachable and non-expiring")
+	check(not action("claim_3").disabled and action("claim_7").disabled,"Only qualifying milestone enabled")
+	click(action("claim_3"));await process_frame
+	check(action("claim_3").disabled and label("milestone_status_3").text=="CLAIMED","Claim visibly completes")
+	check(g.ship_cards.snapshot(1).credits==3 and not g.ship_cards.claim_mission_milestone(1,3),"Exactly-once bonus")
+	check(not stale.claim_mission_milestone(1,3),"Stale instance cannot re-claim bonus")
+	var cold:=CardModel.new(g.settings_path)
+	check(cold.mission_milestones(1).claimed.has(3) and cold.snapshot(1).credits==3 and cold.mission_claimed(1,mission.day),"Milestone and daily ledger survive reload")
+	check(cold.trade_state("milestone-pending")=="prepared" and cold.pending_trades(1).size()==1 and cold.snapshot(1).counts.Scout==0,"Pending trade preserved unchanged")
+	check(not cold.claim_mission_milestone(1,7) and not cold.claim_mission_milestone(1,4),"Reject unmet and unknown threshold")
+	click(action("back_milestones"));await process_frame
+	check(label("balance").text=="Balance: 3 mission credits" and label("status").text=="CLAIMED TODAY","Back returns to original daily mission without changing today's receipt")
 	press_pad(JOY_BUTTON_B);await process_frame
 	check(g.state=="ship_cards" and g.cards_ui.seat==1,"Controller Back returns to same collection seat")
 	print("DAILY MISSIONS: %d checks, %d failures"%[cases,failures])
