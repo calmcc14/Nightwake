@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from apple_slices import correct_export, verify_xcode
-from install_identity import verify_android, verify_ios, ios_build_version, MAC_ID
+from install_identity import verify_apple_network_prompt, verify_android, verify_ios, ios_build_version, MAC_ID
 from runtime_identity import verify_identity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +91,7 @@ def verify(target, artifact, version):
         if target == "macos":
             p = next(n for n in names if n.endswith("/Contents/Info.plist"))
             info = plistlib.loads(z.read(p))
+            verify_apple_network_prompt(info,version)
             require(info["CFBundleShortVersionString"] == version and info["CFBundleVersion"] == version, "stale Mac version")
             require(info["CFBundleIdentifier"] == MAC_ID, "unexpected macOS bundle ID")
             with z.open(p.replace("Info.plist", "MacOS/" + info["CFBundleExecutable"])) as f:

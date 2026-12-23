@@ -77,3 +77,25 @@ An unsigned build is not an iPad update or an App Store submission. Native Apple
 Starting in **4.7**, phones and tablets can play in either landscape direction. Android uses userLandscape, respecting the system rotation preference; iPhone and iPad declare both landscape directions, never portrait. The release gate checks the compiled APK manifest (install ID, version code/name, arm64 ABI and orientation) and the exported Xcode project (install ID, version/build, iPhone/iPad targeting and orientations), independently of the game pack. The macOS bundle must also retain its ID and both version fields. These checks verify settings, not a physical rotation test.
 
 From **4.9**, both exporters write the immutable source commit into the isolated game copy before packing. The release gate reads that commit back from all seven runtime payloads and requires it to match the requested source, even if the display version is identical. The editor checkout is not changed. This distinguishes candidate builds; it is not a digital signature. For a matching desktop artifact, pass the same full commit to `tools/smoke_native.py --revision` as an additional check.
+
+
+## Native desktop and mobile cross-play
+
+Windows, Linux, macOS, Android and iOS use the same native ENet protocol; all
+players must use compatible revisions. Android needs its INTERNET permission,
+and Apple devices need permission to access the local network. The 5.0+
+release gate checks the actual APK manifest for INTERNET without a maximum SDK
+cap and the iOS/macOS Info.plist for a nonempty local-network usage description,
+not just the preset. This is a packaging check, not a live device connection
+test.
+
+The standard iPhone/iPad project does not request Apple's restricted multicast
+networking entitlement. Apple's [local network privacy guidance](https://developer.apple.com/documentation/Technotes/tn3179-understanding-local-network-privacy)
+requires it for UDP broadcast/multicast on iOS. Thus Wi-Fi lobby discovery may
+not work in a personal-team build even when Local Network is allowed. Use
+Manual hosting with the host's LAN address, then Join by address or a direct
+invite; both devices must be on a network permitting direct peer traffic.
+Check the iOS/macOS Local Network privacy setting if prompted, and allow the
+host's selected UDP port in its firewall only for the intended network.
+No multicast entitlement, router changes, signing or device installations are
+performed by the packaging tool.
