@@ -1,6 +1,8 @@
 extends RefCounted
 ## Local-only flight school. Results are independent of campaign money, XP and records.
-const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom","hunt":"Beacon Hunt"}
+const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom","hunt":"Beacon Hunt","dodge":"Pulse Dodge"}
+const PULSE_PERIOD := 2.5
+const PULSE_COUNT := 12
 const LIMIT := 30.0
 const GATES := [Vector2(108,-28),Vector2(216,-138),Vector2(5,-202),Vector2(-206,-94),Vector2(-112,102),Vector2(110,160),Vector2(224,8),Vector2(51,-116),Vector2(-176,26),Vector2(-22,140)]
 const BEACONS := [Vector2(-290,-155),Vector2(-165,-210),Vector2(10,-252),Vector2(158,-164),Vector2(290,-84),Vector2(234,110),Vector2(108,235),Vector2(-56,175),Vector2(-250,126),Vector2(-317,-12),Vector2(72,33),Vector2(-91,-42)]
@@ -20,6 +22,12 @@ var contacts := 0
 var penalties := 0.0
 var feedback_left := 0.0
 var feedback := ""
+var pulse_zones: Array[Vector2] = []
+var pulse_clock := 0.0
+var pulse_start_time := 0.0
+var pulse_count := 0
+var pulse_starts: Dictionary = {}
+var pulse_reset: Dictionary = {}
 var gate_starts: Dictionary = {}
 var gate_reset_endpoints: Dictionary = {}
 
@@ -29,8 +37,13 @@ func clear_gate_motion():
 	gate_starts.clear()
 	gate_reset_endpoints.clear()
 
+func clear_pulses():
+	pulse_zones.clear();pulse_starts.clear();pulse_reset.clear()
+	pulse_clock=0.0;pulse_start_time=0.0;pulse_count=0
+
 func fresh():
 	clear_gate_motion()
+	clear_pulses()
 	key="";result={};baseline=[]
 	elapsed=0;next_gate=0;hits=0;contacts=0;penalties=0;feedback="";feedback_left=0
 
@@ -46,6 +59,7 @@ func center() -> Vector2: return g.ARENA_SIZE*.5
 
 func reset_lab():
 	clear_gate_motion()
+	clear_pulses()
 	g.swarm.clear();g.rounds.clear();g.threats.clear();g.ore_deposits.clear()
 	g.missiles.clear();g.rift_mines.clear();g.return_blades.clear();g.weapon_traces.clear()
 	g.salvage.clear();g.dust.clear();g.pilot_pings.clear();g.environment_warnings.clear();g.active_lamps.clear()
@@ -95,16 +109,19 @@ func start(mode: String):
 		for i in GATES.size():
 			objects.append({"objective":"slipgate","p":center()+GATES[i],"r":33.0,"used":false,"order":i+1})
 		g.contract={"kind":"trial_slalom","progress":0,"goal":GATES.size(),"objects":objects}
-	else:
+	elif key=="hunt":
 		var objects: Array=[]
 		for point in BEACONS:
 			objects.append({"objective":"pod","p":center()+point,"r":26.0,"used":false})
 		g.contract={"kind":"trial_hunt","progress":0,"goal":BEACONS.size(),"objects":objects}
+	elif key=="dodge":
+		for pilot in g.pilots: pulse_zones.append(pilot.p)
 	g.resume()
 	match key:
 		"sweep": g.announce("TARGET SWEEP   /   Break as many targets as you can")
 		"slalom": g.announce("GATE SLALOM   /   Fly through numbered gates in order")
 		"hunt": g.announce("BEACON HUNT   /   Collect every beacon in any order")
+		"dodge": g.announce("PULSE DODGE   /   Leave every warning ring before it fires")
 
 func target():
 	var t: Dictionary=g.spawn_enemy("training_dummy")
@@ -121,6 +138,11 @@ func before(dt: float):
 		clear_gate_motion()
 		for i in g.pilots.size():
 			if g.pilots[i].hp>0: gate_starts[i]=g.pilots[i].p
+	if key=="dodge":
+		pulse_start_time=pulse_clock
+		pulse_clock=minf(LIMIT,pulse_clock+dt)
+		pulse_starts.clear()
+		for i in g.pilots.size(): pulse_starts[i]=g.pilots[i].p
 	if key=="sweep":
 		for t in g.swarm:
 			if not t.has("trial_number"): continue
@@ -151,6 +173,9 @@ func fog(pilot: Dictionary):
 			if is_same(g.pilots[i],pilot):
 				gate_reset_endpoints[i]=pilot.p
 				break
+	if key=="dodge":
+		for i in g.pilots.size():
+			if is_same(g.pilots[i],pilot): pulse_reset[i]=true
 	pilot.p=center();pilot.fog_left=0.0;pilot.boost=0.0;pilot.erase("sling")
 	if key!="":
 		penalties+=2.0;elapsed=minf(LIMIT,elapsed+2.0)
@@ -196,13 +221,48 @@ func after():
 					g.cue("gem",-17,.85+.04*next_gate)
 					break
 		clear_gate_motion()
-	if elapsed>=LIMIT-.00001 or (key!="sweep" and next_gate==course_goal()): finish()
+	if key=="dodge": resolve_pulses()
+	if elapsed>=LIMIT-.00001 or (key in ["slalom","hunt"] and next_gate==course_goal()): finish()
+
+func pulse_radius() -> float:
+	return 90.0+float(pulse_count%4)*20.0
+
+func resolve_pulses():
+	while pulse_count<PULSE_COUNT and pulse_clock+0.00001>=(pulse_count+1)*PULSE_PERIOD:
+		var at: float=clampf(((pulse_count+1)*PULSE_PERIOD-pulse_start_time)/maxf(.000001,pulse_clock-pulse_start_time),0.0,1.0)
+		var radius:=pulse_radius()
+		var safe:=0
+		var new_zones: Array[Vector2]=[]
+		for i in g.pilots.size():
+			var pilot: Dictionary=g.pilots[i]
+			var point: Vector2=Vector2(pulse_starts.get(i,pilot.p)).lerp(pilot.p,at)
+			if pulse_reset.has(i): point=pilot.p
+			new_zones.append(point)
+			if pilot.hp>0 and not pulse_reset.has(i) and not pulse_zones.any(func(zone): return point.distance_squared_to(zone)<=radius*radius): safe+=1
+			else: contacts+=1
+		hits+=safe; pulse_count+=1
+		pulse_zones=new_zones
+		# A reset cannot grant a dodge even if a large frame crosses more than one pulse.
+		if pulse_clock<(pulse_count+1)*PULSE_PERIOD: pulse_reset.clear()
+		feedback="%d SAFE / %d CAUGHT"%[safe,g.pilots.size()-safe];feedback_left=1.2
+		g.cue("gem" if safe==g.pilots.size() else "alarm",-18)
+
+func draw_pulses(offset: Vector2):
+	if key!="dodge" or pulse_count>=PULSE_COUNT or not result.is_empty(): return
+	var radius:=pulse_radius()
+	var charge:=clampf((pulse_clock-pulse_count*PULSE_PERIOD)/PULSE_PERIOD,0.0,1.0)
+	for zone in pulse_zones:
+		var p:=zone+offset
+		g.draw_circle(p,radius,Color(g.ROSE,.14))
+		g.ring(p,radius,g.ROSE,2.0)
+		g.draw_arc(p,radius-5,-PI*.5,-PI*.5+TAU*maxf(.01,charge),48,g.GOLD,4.0,true)
+		g.label_at(p+Vector2(-16,5),"EXIT",14,g.WHITE)
 
 func course_goal() -> int:
 	return BEACONS.size() if key=="hunt" else GATES.size()
 
 func score_value() -> int:
-	if key=="sweep": return hits*100
+	if key in ["sweep","dodge"]: return hits*100
 	return next_gate*100+(maxi(0,int(round((LIMIT-elapsed)*10))) if next_gate==course_goal() else 0)
 
 func record_key(mode: String) -> String: return "%s_%dp"%[mode,g.squad]
@@ -235,7 +295,7 @@ func finish():
 	if not allowed() or key=="" or not result.is_empty(): return
 	var points:=score_value()
 	var old:=best(key)
-	result={"completed":key=="sweep" or next_gate==course_goal(),"count":hits if key=="sweep" else next_gate,
+	result={"completed":key=="sweep" or (pulse_count==PULSE_COUNT if key=="dodge" else next_gate==course_goal()),"count":hits if key in ["sweep","dodge"] else next_gate,
 		"time":elapsed,"points":points,"previous":old,"record":false,"save_failed":false,"contacts":contacts,"penalties":penalties}
 	session_last[record_key(key)]=points
 	if points>old:
@@ -253,15 +313,16 @@ func menu():
 		var best_label:=str(saved) if saved>0 else "-"
 		var last_label:=str(last) if last!=null else "-"
 		g.action("%s   /   Best: %s   /   Last: %s"%[COURSES[mode],best_label,last_label],request_start.bind(mode,menu))
-	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,554),16,g.MUTED)
 	g.action("Free practice",leave)
 	g.action("Back to pause",g.show_pause)
+	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,580),16,g.MUTED)
 	g.cancel_confirmation=g.show_pause
 
 func show_result():
 	g.state="trial_result"
 	var detail: String
 	if key=="sweep": detail="%d targets cleared   /   %d damaging hits in %.1f s"%[hits,contacts,elapsed]
+	elif key=="dodge": detail="%d safe / %d caught   /   %d of %d pulses   /   %.1f s"%[hits,contacts,pulse_count,PULSE_COUNT,elapsed]
 	else: detail="%d of %d %s   /   %.1f s including %.0f s in boundary penalties"%[next_gate,course_goal(),"beacons" if key=="hunt" else "gates",elapsed,penalties]
 	g.panel(COURSES[key],detail)
 	var saved:=best(key)
@@ -288,6 +349,7 @@ func draw_hud(view):
 	view.draw_rect(rect,Color(g.HUD_PANEL,.95));view.draw_rect(rect,Color(g.ICE,.7),false)
 	var text:String=("TARGET SWEEP   /   %d targets"%hits) if key=="sweep" else ("GATE SLALOM   /   Gate %d of %d"%[mini(next_gate+1,GATES.size()),GATES.size()])
 	if key=="hunt": text="BEACON HUNT   /   %d of %d"%[next_gate,BEACONS.size()]
+	if key=="dodge": text="PULSE DODGE   /   %d of %d"%[pulse_count,PULSE_COUNT]
 	view.label_at(pos+Vector2(11,18),text,14,g.WHITE)
 	view.label_at(pos+Vector2(11,38),"%04d pts    /    %.1f s left"%[score_value(),maxf(0,LIMIT-elapsed)],14,g.ICE)
 	if feedback_left>0: view.label_at(pos+Vector2(11,59),feedback,12,g.GOLD)

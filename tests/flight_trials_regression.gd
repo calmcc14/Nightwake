@@ -203,6 +203,34 @@ func run():
 	ck(g.state=="trial_result" and g.trials.result.completed and g.trials.result.count==12 and g.trials.result.points>1200 and g.trials.best("hunt")==g.trials.result.points,"Real touchscreen navigation collects all 12 beacons within the limit")
 	ck(g.trials.best("hunt")>1200 and g.trials.session_last.has("hunt_2p") and not g.trials.session_last.has("hunt_1p"),"Crew beacon PB stays separate from solo")
 	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals,"Beacon Hunt leaves campaign checkpoint and totals unchanged")
+	ck(press_button("Choose a trial") and press_button("Pulse Dodge"),"Pulse Dodge begins through real course picker")
+	ck(g.trials.pulse_zones.size()==2 and g.trials.score_value()==0 and g.trials.best("dodge")==0,"Pulse warnings immediately target each crew member")
+	var still: Dictionary=g.pilots[0]
+	var dodger: Dictionary=g.pilots[1]
+	var zone: Vector2=still.p
+	# Hold one pilot still, move the other beyond both warning circles.
+	dodger.p=zone+Vector2(250,0)
+	g.advance(2.5)
+	ck(g.trials.hits==1 and g.trials.contacts==1 and g.trials.pulse_count==1,"Only the pilot outside both zones scores on pulse one")
+	g.trials.start("dodge")
+	# Even a boundary teleport out of the warning zone is not a dodge.
+	g.pilots[0].p=g.ARENA_MIN;g.pilots[0].fog_left=.001
+	g.advance(.016)
+	g.pilots[0].p=g.trials.center()+Vector2(350,0)
+	g.advance(2.484)
+	ck(g.trials.penalties==2 and g.trials.contacts>=1 and g.trials.pulse_count==1,"Boundary reset cannot score a dodge")
+	g.trials.start("dodge");g.touch_joystick_enabled=true
+	for f in 1802:
+		if g.state!="flight": break
+		for i in g.pilots.size():
+			var pilot: Dictionary=g.pilots[i]
+			var axis: Vector2=[Vector2.RIGHT,Vector2.DOWN,Vector2.LEFT,Vector2.UP][g.trials.pulse_count%4]
+			g.touch_sticks[i]={"offset":axis*g.TOUCH_STICK_TRAVEL,"origin":Vector2(100,440),"index":707+i}
+		g.advance(1.0/60.0)
+	ck(g.state=="trial_result" and g.trials.elapsed>=29.99 and g.trials.hits>0 and g.trials.result.points==g.trials.hits*100,"Real touch-driven full timed trial scores actual dodges")
+	ck(g.trials.best("dodge")==g.trials.result.points and g.trials.session_last.has("dodge_2p") and not g.trials.session_last.has("dodge_1p"),"Dodge record is separate by crew and course")
+	ck(press_button("Retry Pulse Dodge") and g.trials.pulse_count==0 and g.trials.hits==0,"Retry restores warnings and score")
+	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals,"Pulse Dodge leaves campaign checkpoint and profile totals untouched")
 	g.trials.leave();g.hangar();g.selected_mode="Standard";g.launch(1)
 	g.trials.start("sweep")
 	ck(g.trials.key=="" and g.run_mode=="Standard","Ordinary campaign cannot start a practice trial")

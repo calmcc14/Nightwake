@@ -3002,6 +3002,10 @@ func start_circuit_boss():
 func reset_training_targets(resume_now := false):
 	if run_mode=="Test Range": trials.leave(resume_now)
 
+func draw_contract_objects(offset: Vector2):
+	super.draw_contract_objects(offset)
+	if run_mode=="Test Range" and trials!=null: trials.draw_pulses(offset)
+
 func draw_contract():
 	if run_mode=="Test Range" and contract.get("kind") in ["trial_slalom","trial_hunt"]: return
 	super.draw_contract()
