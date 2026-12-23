@@ -119,6 +119,7 @@ func run():
 		var pause_text := "1 point remaining  /  Warden still required" if card.clear else "1 point remaining"
 		if key=="relay": pause_text+="  /  Best chain: 4 / 5"
 		if key=="reef": pause_text+="  /  Crystals: 39 / 40"
+		if key=="precision": pause_text+="  /  Hits: 0 / 2"
 		expect(labels().any(func(label): return label.ends_with(pause_text)),"Pause shows the remaining goal before the score threshold")
 		g.score=card.score
 		if key=="relay":
@@ -135,6 +136,7 @@ func run():
 		var threshold_text := "Score goal reached  /  Warden still required" if card.clear else "Score goal reached"
 		if key=="relay": threshold_text+="  /  Chain goal reached"
 		if key=="reef": threshold_text+="  /  Crystal goal reached"
+		if key=="precision": threshold_text+="  /  Hits: 0 / 2"
 		expect(labels().any(func(label): return label.ends_with(threshold_text)),"Pause distinguishes the met score goal from the Warden condition")
 		g.resume()
 		g.finish(false)
@@ -157,10 +159,38 @@ func run():
 				if e.kind=="warden": e.hp=0.0
 			g.advance(.016)
 			expect(g.state=="results" and "CARD COMPLETE" in labels(),"The real Warden clear plus score reaches the selected card objective")
-			expect("Score goal reached  /  Warden cleared" in labels(),"Results confirm both goals after a real Warden clear")
+			expect(("Score goal reached  /  Warden cleared"+("  /  Hits: 0 / 2" if key=="precision" else "")) in labels(),"Results confirm both goals after a real Warden clear")
+		if key=="precision":
+			expect(Cards.complete(key,card.score,true,0,0,2) and not Cards.complete(key,card.score,true,0,0,3),"Precision Patrol permits two hits, not three")
+			control("challenge_retry_result",true).pressed.emit()
+			expect(g.challenge_hits()==0,"Retry clears hit history")
+			var q = g.pilots[0]
+			for hit in range(3):
+				q.shield=0
+				g.damage(q,1.0)
+			expect(g.challenge_hits()==3,"Actual unshielded hits increment the flight's hit count")
+			g.save_flight()
+			var saved: Dictionary=g.FlightSave.read(g.settings_path,false)
+			g.restore_flight(saved)
+			expect(g.challenge_hits()==3,"Hit count persists through checkpoint restore")
+			g.show_pause()
+			expect(labels().any(func(s): return s.ends_with("Hit limit exceeded")),"Pause exposes an irreversibly failed hit limit")
+			g.score=card.score+100
+			g.age=175.99
+			g.next_dock=198.0
+			g.advance(.02)
+			for e in g.swarm:
+				if e.kind=="warden": e.hp=0.0
+			g.advance(.016)
+			expect(g.state=="results" and "CARD NOT COMPLETE" in labels(),"Real clear with three hits fails the precision objective")
+			expect(labels().any(func(s): return s.ends_with("Hit limit exceeded")),"Result explains why a clear failed the objective")
+			control("challenge_retry_result",true).pressed.emit()
+			expect(g.challenge_hits()==0,"Precision retry resets the violation")
+			g.hangar()
+			expect(Cards.best_score(g.settings_path,key)>=card.score+100,"Finished failed objective still stores existing score-only record semantics")
 		g.hangar()
 		g.challenge_screen()
-		expect(("Card best: %d"%(card.score+1)) in labels(),"Library surfaces the record next to the corresponding card")
+		expect(("Card best: %d"%(Cards.best_score(g.settings_path,key) if key=="precision" else card.score+1)) in labels(),"Library surfaces the record next to the corresponding card")
 	for key in Cards.CARDS:
 		DirAccess.remove_absolute(Cards.record_path(g.settings_path,key))
 	g.FlightSave.remove(g.settings_path,false)
