@@ -712,6 +712,24 @@ func draw_warden_hull(r: float, tint: Color, hit: bool):
 		var bearing=spin+i*TAU/3
 		draw_arc(Vector2.ZERO,r+8,bearing,bearing+1.12,16,Color(tint,.67),1.8,true)
 
+# These cues describe the actual attack selected by the same pattern bank as combat.
+func warden_warning_text(e: Dictionary) -> String:
+	if e.has("charge_to"): return "CHARGE ACTIVE"
+	if e.get("shift",0.0)>0: return "PHASE SHIFT"
+	if e.get("warn",0.0)<=0: return ""
+	return ["FAN SHOTS","RING SHOTS","CHARGE LANE","SPLIT SHOTS","NOVA BURST"][warden_attack(e)]
+
+func draw_warden_warning_tag(e: Dictionary,p: Vector2,tint: Color):
+	var warning := warden_warning_text(e)
+	if warning.is_empty(): return
+	var title: String=localized(warning)
+	var font:=ThemeDB.fallback_font
+	var width:=font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+14.0
+	var top:=p+Vector2(-width*.5,-float(e.r)-25.0)
+	draw_rect(Rect2(top,Vector2(width,20)),Color(HUD_PANEL,.96))
+	draw_rect(Rect2(top,Vector2(width,20)),tint,false,1)
+	draw_string(font,top+Vector2(7,14),title,HORIZONTAL_ALIGNMENT_LEFT,-1,13,WHITE)
+
 func draw_warden_warning(e,tint,shake_offset):
 	var p: Vector2=e.p+shake_offset
 	var r: float=e.r
@@ -745,6 +763,7 @@ func draw_warden_warning(e,tint,shake_offset):
 				ring(p,r+14+14*e.warn,tint,2)
 				if attack==WardenAttack.NOVA: ring(p,r+24+14*e.warn,Color(tint,.7),2)
 		draw_arc(p,r+5,-PI/2,-PI/2+TAU*clampf(1-e.warn/WARDEN_WINDUP[attack],0,1),44,WHITE,2,true)
+	draw_warden_warning_tag(e,p,tint)
 
 func ore_art(ore, p: Vector2):
 	draw_world_transform(p)
