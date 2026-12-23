@@ -66,6 +66,11 @@ func _run_checks():
 	check(await wait_for(func():return "Ballast plate" in guest.dock[0].stock and "Ballast plate" not in guest.dock[1].stock),"Guest can gift an eligible offer over the same connection")
 	guest.flight_network.dock_action("buy","Mender",1)
 	check(await wait_for(func():return guest.pilots[1].get("wing_link",false)) and wing.wallet==starting and wing.collection_stats.purchases==counter,"Free re-equip restores link without charging or counting another purchase")
+	wing.wallet=40
+	host.dock[1].stock=["Lens drone"];host.show_shop();host.flight_network.sync_phase()
+	check(await wait_for(func():return "Lens drone" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest gets authorized optical drone offer")
+	guest.flight_network.dock_action("buy","Lens drone",1)
+	check(await wait_for(func():return guest.pilots[1].cargo.get("Lens drone",0)==1) and wing.cargo.get("Lens drone",0)==1 and wing.companions.any(func(b):return b[0]=="Lens drone") and not lead.cargo.has("Lens drone"),"Real online purchase installs companion only on the owning seat")
 	host.flight_network.dock_action("leave","",0);guest.flight_network.dock_action("leave","",1)
 	if not await wait_for(func():return guest.state=="flight" and host.state=="flight"):check(false,"Both pilots leave Exchange");_done();return
 	# Lose a streamed visual flag between reliable phase updates. It must recover on

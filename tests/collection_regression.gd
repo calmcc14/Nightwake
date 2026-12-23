@@ -63,6 +63,42 @@ func run():
 	game.restore_flight(checkpoint)
 	q=game.pilots[0]
 	check(q.companions.size()==5 and q.fittings.size()==6,"Save restores fittings and drone state")
+	# A normal Exchange offer installs an optical support drone and its visible fitting.
+	game.start_exchange()
+	q.wallet=100
+	var found := false
+	for roll in 500:
+		game.restock(0)
+		if "Lens drone" in game.dock[0].stock:
+			found=true
+			break
+	check(found,"Lens drone appears in the ordinary roll")
+	game.dock[0].stock=["Lens drone"]
+	game.show_shop()
+	var lens_button: Button=game.buttons.filter(func(b): return b.get_meta("dock_action",[])==[0,"buy","Lens drone"])[0]
+	check(lens_button.icon!=null,"Lens drone uses optical artwork")
+	var before_wallet:int=q.wallet
+	var price:int=game.price_for("Lens drone",0)
+	var before_reach:float=game.rail_reach(q)
+	lens_button.pressed.emit()
+	check(q.wallet==before_wallet-price and q.cargo.get("Lens drone",0)==1 and q.companions.any(func(b):return b[0]=="Lens drone"),"Buying deploys real optical companion")
+	game.age=float(q.companion_due["Lens drone:0"])
+	game.update_companions(0)
+	check(is_equal_approx(game.rail_reach(q),before_reach+55.0),"Drone boosts rail reach by 55")
+	q.pet_reach_until=game.age+3.4
+	q.companion_due["Lens drone:0"]=game.age
+	game.update_companions(0)
+	check(is_equal_approx(q.pet_reach_until,game.age+3.4),"Drone does not truncate a longer pet boost")
+	game.dock[0].stock=["Lens drone"]
+	game.buy("Lens drone")
+	check(not is_equal_approx(q.companion_due["Lens drone:0"],q.companion_due["Lens drone:1"]),"Paired drones stagger their pulses")
+	check(game.save_flight(),"New drone checkpoint writes")
+	game.restore_flight(game.FlightSave.read(game.settings_path,false))
+	q=game.pilots[0]
+	check(q.cargo.get("Lens drone",0)==2 and q.companions.filter(func(b):return b[0]=="Lens drone").size()==2,"Drone copies survive checkpoint")
+	game.trade_in("Lens drone",0)
+	game.trade_in("Lens drone",0)
+	check(not q.cargo.has("Lens drone") and not q.companion_due.has("Lens drone:0") and not q.companion_due.has("Lens drone:1"),"Trade removes both companions")
 	game.kills=350
 	game.score=3400
 	game.best_chain=25
@@ -165,6 +201,7 @@ func run():
 	check(not game.pilots[0].has("pet") and not game.equipment_available("Relay drone",0),"Daily competition ignores account boosts")
 	game.start_exchange()
 	check(not game.dock[0].stock.any(func(key): return C.PETS.has(key)), "Daily flight stock contains no pets")
+	check(not game.equipment_available("Lens drone",0),"Legacy fixed daily pool unchanged")
 	var reloaded = Scene.instantiate()
 	reloaded.settings_path=game.settings_path
 	root.add_child(reloaded)

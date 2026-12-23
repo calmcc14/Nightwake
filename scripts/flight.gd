@@ -98,7 +98,8 @@ var GOODS = {
 	"Wake battery": [10, "Dash recharges 18% faster."],
 	"Scrap prism": [8, "+25% scrap income per copy. Maximum 2 copies."],
 	"Patch drone": [15, "Deploys a drone that repairs 1 hull every 14s."],
-	"Salvage tether": [7, "+45 crystal pickup range."]
+	"Salvage tether": [7, "+45 crystal pickup range."],
+	"Lens drone": [14, "+55 rail reach for 2.2s every 7s (nonstacking)."]
 }
 const Catalog = preload("res://scripts/item_catalog.gd")
 const PATHS = {
@@ -3238,7 +3239,7 @@ func refresh_fittings(q: Dictionary):
 		var interval: float = config.back()
 		# Identical support drones take alternating turns, even when purchased at separate docks.
 		var due: float=previous.get(key,age+interval)
-		if not buddy[2] and buddy[3]==1 and buddy[1] in ["rate","shield"]:
+		if not buddy[2] and buddy[3]==1 and buddy[1] in ["rate","shield","reach"]:
 			var lead: float=clocks.get("%s:0"%buddy[0],age+interval)
 			if not previous.has(key) or is_equal_approx(due,lead):
 				due=age+fposmod(lead-age+interval*.5,interval)
@@ -3258,7 +3259,7 @@ func update_companions(pilot: int):
 		var point := Collection.orbit_position(q,index,age)
 		if companion_action(q,pilot,buddy,point):
 			q.companion_due[key]=age+interval
-			if not buddy[2] and buddy[1] in ["rate","shield"]:
+			if not buddy[2] and buddy[1] in ["rate","shield","reach"]:
 				# Migrates already-synchronized old saves and keeps paired buffs distinct after a revive.
 				var other: String="%s:%d"%[buddy[0],1-int(buddy[3])]
 				if q.companion_due.has(other): q.companion_due[other]=maxf(q.companion_due[other],age+interval*.5)
@@ -3298,7 +3299,7 @@ func companion_action(q: Dictionary, pilot: int, buddy: Array, point: Vector2) -
 			q.pet_rate_until=age+1.9
 			if linked: q.fire=maxf(0,q.fire-.25)
 		"reach":
-			q.pet_reach_until=age+(3.4 if linked else 2.2)
+			q.pet_reach_until=maxf(q.get("pet_reach_until",0.0),age+(3.4 if linked else 2.2))
 		"speed":
 			q.pet_speed_until=age+1.9
 			if linked: q.shield=maxf(q.shield,.35)
@@ -4483,7 +4484,7 @@ func restock(pilot=0):
 	if run_mode=="Daily Flight" and entry.cost==4 and planned_round() in [2,3,4]:
 		var daily_rng := RandomNumberGenerator.new()
 		daily_rng.seed=run_seed+4501
-		var common := GOODS.keys().filter(func(key):return GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key)))
+		var common := GOODS.keys().filter(func(key):return key!="Lens drone" and (GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key))))
 		var daily_items := FlightModes.sample(daily_rng,common,12)
 		var start := (planned_round()-2)*4
 		for key in daily_items.slice(start,start+4):
@@ -4530,6 +4531,8 @@ func restock(pilot=0):
 				break
 
 func equipment_available(key: String, pilot: int) -> bool:
+	# Preserve the established fixed competition shop pools.
+	if key=="Lens drone": return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
 	if Collection.GOODS.has(key):
 		return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE] and key in pilots[pilot].get("collection_items",[])
 	if GOODS[key].size()<4: return true

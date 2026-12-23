@@ -773,7 +773,7 @@ func run_checks():
 	check_touch_joystick(game)
 	check_local_squad(game)
 	game.launch(2)
-	check(game.GOODS.size()==game.Catalog.SETS.size()*5+8+game.Collection.GOODS.size(), "Each equipment set has five pieces alongside eight standalone items")
+	check(game.GOODS.size()==game.Catalog.SETS.size()*5+9+game.Collection.GOODS.size(), "Each equipment set has five pieces alongside nine standalone items")
 	var equipment_with_drawbacks := []
 	for key in game.GOODS:
 		var extras: Array = game.Catalog.extras(key)

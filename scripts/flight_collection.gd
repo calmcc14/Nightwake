@@ -34,7 +34,8 @@ const DRONES := {
 	"Guardian drone": ["shield",11.0],
 	"Survey drone": ["pull",4.8],
 	"Queen uplink": ["spread",5.0],
-	"Relay drone": ["pierce",4.4]
+	"Relay drone": ["pierce",4.4],
+	"Lens drone": ["reach",7.0]
 }
 const DRONE_NOTES := {
 	"Suture bot":"Deploys a repair bot (1 hull every 17s).",
@@ -46,7 +47,7 @@ const DRONE_NOTES := {
 	"Relay drone":"Deploys a drone that fires a piercing shot."
 }
 const BASE_STATS := {"Ballast plate":"hull","Glass lens":"power","Slip fins":"speed","Static spool":"rate",
-	"Wake battery":"recovery","Scrap prism":"income","Patch drone":"hull","Salvage tether":"pull"}
+	"Wake battery":"recovery","Scrap prism":"income","Patch drone":"hull","Salvage tether":"pull","Lens drone":"reach"}
 # Additional reward items start locked. Older gear remains available.
 const GOODS := {
 	"Sunspike": [14,"+1.25 rail damage",{"power":1.25},"Collection","power"],
