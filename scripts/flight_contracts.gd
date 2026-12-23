@@ -7,23 +7,24 @@ const SCHEDULE := [
 ]
 # Optional replacement contracts; the ordinary campaign order is unchanged.
 const DISPATCH_WAVES := [2, 5, 8, 11, 15, 17, 19]
-const DISPATCH := ["", "circuit", "survey"]
+const DISPATCH := ["", "circuit", "survey", "capacitors"]
 const SCAN_SECONDS := 1.25
 const TITLES := {
-	"circuit":"Slipstream Circuit", "survey":"Deep Survey",
+	"circuit":"Slipstream Circuit", "survey":"Deep Survey", "capacitors":"Capacitor Burst",
 	"tug":"Tug Escort","lock":"Pick the Lock","clean":"Clean Flight",
 	"jettison":"Jettison Job","signal":"Signal Hunt","bounty":"Bounty Mark",
 	"evac":"Evac Window","antenna":"Keep It Intact","last_call":"Last Call","split_relays":"Split Relays"
 }
 const DETAILS := {
 	"circuit":"Fly through the numbered gates in order", "survey":"Hold in each scan field until it fills",
+	"capacitors":"Start a dash inside each capacitor ring",
 	"tug":"Escort the salvage tug","lock":"Hit relay nodes in order","clean":"Finish without hull damage",
 	"jettison":"Deliver the volatile cargo","signal":"Follow the radio tone","bounty":"Finish the mark with %s",
 	"evac":"Recover drifting escape pods","antenna":"Keep the antenna intact",
 	"last_call":"Survive 10 extra seconds","split_relays":"Charge both relays together"
 }
 const GOALS := {
-	"circuit":4, "survey":3,
+	"circuit":4, "survey":3, "capacitors":3,
 	"tug":1,"lock":3,"clean":1,"jettison":1,"signal":1,"bounty":1,
 	"evac":3,"antenna":1,"last_call":1,"split_relays":4.0
 }
@@ -37,7 +38,7 @@ func configure(kind: String, center: Vector2):
 	var objective: Dictionary = game.contract
 	objective.objects=[]
 	match kind:
-		"circuit", "survey":
+		"circuit", "survey", "capacitors":
 			var n := 4 if kind=="circuit" else 3
 			# Anchor the whole constellation inside the arena even with a pilot at its edge.
 			var bounds: Rect2 = game.BATTLEFIELD.grow(-245)
@@ -45,7 +46,7 @@ func configure(kind: String, center: Vector2):
 			var orientation: float = game.rng.randf_range(0.0,TAU)
 			for i in n:
 				var site := nearby(anchor,Vector2.from_angle(orientation+TAU*i/n)*167.0)
-				var marker := object_at("slipgate" if kind=="circuit" else "scanner",site,38 if kind=="circuit" else 58)
+				var marker := object_at("slipgate" if kind=="circuit" else "capacitor" if kind=="capacitors" else "scanner",site,38 if kind=="circuit" else 58)
 				marker.order=i+1
 				marker.charge=0.0
 				objective.objects.append(marker)
@@ -190,6 +191,17 @@ func tick(dt: float):
 					break
 
 
+# Invoked only after the authoritative dash passes its cooldown/liveness gates.
+func on_dash(pilot: Dictionary):
+	var objective: Dictionary = game.contract
+	if game.state!="flight" or objective.get("kind")!="capacitors" or objective.get("failed",false) or objective.progress>=objective.goal: return
+	for site in objective.objects:
+		if not site.used and inside(pilot,site):
+			site.used=true
+			game.update_contract("capacitors",1)
+			game.cue("gem",-17,1.0+.15*objective.progress)
+			break
+
 func inside(pilot: Dictionary, site: Dictionary) -> bool:
 	return pilot.p.distance_squared_to(site.p)<=site.r*site.r
 
@@ -217,14 +229,18 @@ static func draw_dispatch_marker(view, site: Dictionary, offset: Vector2):
 	var p: Vector2 = site.p+offset
 	var r: float = site.r
 	var scan: bool = site.objective=="scanner"
-	var active: bool = scan or site.order==int(view.contract.progress)+1
+	var capacitor: bool = site.objective=="capacitor"
+	var active: bool = scan or capacitor or site.order==int(view.contract.progress)+1
 	var tint: Color = view.ICE if scan else view.GOLD
 	if not active: tint=Color(tint,.43)
 	view.draw_circle(p,r,Color(tint,.11 if active else .04))
 	for i in 4:
 		var a: float = i*PI/2.0+PI*.25
 		view.draw_arc(p,r,a-.38,a+.38,12,tint,3 if active else 1.5,true)
-	if scan:
+	if capacitor:
+		view.draw_polyline(PackedVector2Array([p+Vector2(5,-15),p+Vector2(-8,0),p+Vector2(6,0),p+Vector2(-5,15)]),tint,3,true)
+		view.label_at(p+Vector2(-15,25),"DASH",11,tint)
+	elif scan:
 		view.draw_line(p-Vector2(8,0),p+Vector2(8,0),tint,2)
 		view.draw_line(p-Vector2(0,8),p+Vector2(0,8),tint,2)
 		if site.charge>0:

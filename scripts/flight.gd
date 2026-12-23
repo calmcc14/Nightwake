@@ -387,7 +387,7 @@ func start_contract(number: int, expedition: Dictionary={}):
 		alternate_reward=expedition.reward
 	if dispatch_available(number) and not dock.is_empty() and dock[0].get("dispatch_round",-1)==number:
 		var picked: String = dock[0].get("dispatch","")
-		if picked in ["circuit","survey"]:
+		if picked in FlightContracts.DISPATCH and not picked.is_empty():
 			kind=picked
 			alternate_reward="reroll"
 	if kind=="double":
@@ -2657,6 +2657,7 @@ func dash(i):
 	q.dodge_armed=q.shield<=0
 	q.shield=maxf(q.shield,.38+q.get("dash_shield",0.0))
 	q.cool=dash_interval(q)
+	contract_director.on_dash(q)
 	collection_count(q,"dashes")
 	if q.get("pet","")=="Streakfox":
 		var pet_position := Collection.orbit_position(q,0,age)
@@ -4726,7 +4727,7 @@ func draw_dock():
 			choice.disabled=inactive
 			choice.add_theme_font_size_override("font_size",14)
 			choice.tooltip_text="Toggle the next flight contract. The tug pays scrap and the pods earn a module reroll." if planned_round()==13 else "Agree to 10 more seconds next wave to earn a rare Exchange offer."
-			if dispatch_available(next_round): choice.tooltip_text="Cycle the next contract: standard scrap, numbered flight gates, or scanner fields. Extra routes award a module reroll to each pilot."
+			if dispatch_available(next_round): choice.tooltip_text="Cycle the next contract: standard scrap, numbered gates, scan fields, or dash capacitors. Extra routes award a module reroll to each pilot."
 		if route_action:
 			var route_label := localized("Change route")+"  ["+("A" if queued_route==0 else "B")+"]"
 			var change_route := dock_button(route_label,Vector2(x+width-214,163),198,"route",i)

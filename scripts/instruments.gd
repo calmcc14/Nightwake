@@ -1308,7 +1308,7 @@ func navigation_targets() -> Array[Dictionary]:
 			if objective.objective in ["node","slipgate"] and objective.order!=int(contract.progress)+1: continue
 			if objective.objective=="cargo" and contract.carrier>=0: continue
 			if objective.objective=="drop" and contract.carrier<0: continue
-			var marker := str(objective.order) if objective.objective in ["node","slipgate"] else "S" if objective.objective=="scanner" else "+"
+			var marker := str(objective.order) if objective.objective in ["node","slipgate"] else "S" if objective.objective=="scanner" else "D" if objective.objective=="capacitor" else "+"
 			targets.append({"p":objective.p,"tint":ICE,"marker":marker})
 		for enemy in swarm:
 			if enemy.get("bounty",false): targets.append({"p":enemy.p,"tint":GOLD,"marker":"!"})
@@ -1593,7 +1593,7 @@ func draw_contract_objects(offset: Vector2):
 		var dim := Color(ICE,.30)
 		if objective.used: continue
 		match objective.objective:
-			"slipgate", "scanner":
+			"slipgate", "scanner", "capacitor":
 				FlightContracts.draw_dispatch_marker(self,objective,offset)
 			"tug":
 				draw_dashed_line(p,objective.destination+offset,dim,2,15)
