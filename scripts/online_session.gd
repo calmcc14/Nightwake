@@ -6,6 +6,7 @@ const Directory = preload("res://scripts/lobby_directory.gd")
 const LanDiscovery = preload("res://scripts/lan_discovery.gd")
 
 signal changed
+signal card_trade_received(peer_id: int, kind: String, token: String, give: String, receive: String)
 signal partner_lost
 signal phase_received(revision: int, data: Dictionary)
 signal frame_received(revision: int, data: Array)
@@ -18,7 +19,7 @@ enum { OFFLINE, HOST, GUEST }
 const PORT = 30741
 const MAX_PILOTS = 4
 # Team bests and owner-only action counts for live achievement estimates.
-const PROTOCOL = "NW21"
+const PROTOCOL = "NW22"
 const INPUT_TIMEOUT_MS := 350
 const ACTION_COUNTS := ["crystals","dashes","hits","purchases","revives"]
 const Collection := preload("res://scripts/flight_collection.gd")
@@ -916,6 +917,22 @@ func sanitize_preferences(preferences: Dictionary) -> Dictionary:
 			if value is String and value.length()<48 and value not in sanitized[field]: sanitized[field].append(value)
 	return sanitized
 
+
+# No inventory or private Card collection is exchanged in the lobby. Only
+# these authenticated, one-for-one proposal messages cross the wire.
+func send_card_trade(id: int, kind: String, token: String, give: String, receive: String) -> bool:
+	if running or not is_friend(id) or not _valid_card_trade(kind,token,give,receive):return false
+	_card_trade.rpc_id(id,kind,token,give,receive)
+	return true
+
+func _valid_card_trade(kind: String, token: String, give: String, receive: String) -> bool:
+	return kind in ["offer","prepared","commit","done","abort","decline"] and _is_key(token) and give in ["Scout","Anvil","Needle","Moth"] and receive in ["Scout","Anvil","Needle","Moth"] and give!=receive
+
+@rpc("any_peer","call_remote","reliable")
+func _card_trade(kind: String, token: String, give: String, receive: String):
+	var sender := multiplayer.get_remote_sender_id()
+	if running or not is_friend(sender) or not _valid_card_trade(kind,token,give,receive):return
+	card_trade_received.emit(sender,kind,token,give,receive)
 
 func request_friend(id := 0):
 	if id == 0: id = partner_id

@@ -1,4 +1,7 @@
 extends RefCounted
+const CardTrade=preload("res://scripts/card_trade.gd")
+var trade
+var trade_open:=false
 
 var game
 var session
@@ -21,6 +24,8 @@ var _refresh_pending := false
 func _init(flight, online):
 	game = flight
 	session = online
+	trade=CardTrade.new(game,session)
+	trade.changed.connect(_trade_changed,CONNECT_DEFERRED)
 	display_name = session.pilot_name
 	host_address = session.address
 	host_port = str(session.port)
@@ -37,9 +42,29 @@ func _locker_session_changed():
 func show():
 	_refresh_pending = false
 	if session.mode == session.HOST or session.has_partner():
-		_show_lobby()
+		if trade_open and not session.running and trade.valid_peer(trade.selected_peer):trade.draw(trade.selected_peer,_trade_back)
+		else:
+			trade_open=false
+			_show_lobby()
 	else:
+		trade_open=false
 		_show_connect()
+
+func _trade_changed():
+	if game.state=="online_lobby" and not session.running:refresh()
+
+func open_card_trade():
+	if session.running or not session.has_partner():return
+	var id:int=selected_pilot if trade.valid_peer(selected_pilot) else session.partner_id
+	if not trade.valid_peer(id):return
+	trade_open=true
+	trade.selected_peer=id
+	trade.sync_lobby(true)
+	trade.draw(id,_trade_back)
+
+func _trade_back():
+	trade_open=false
+	show()
 
 func refresh():
 	if game.controller_keyboard != null:
@@ -237,6 +262,10 @@ func _show_lobby():
 	if game.locker.allowed(0):
 		var locker_button: Button = game.button(game.locker.msg("Loadout Locker"), Vector2(355,580), 280, _open_locker)
 		locker_button.set_meta("online_locker",true)
+	if trade.valid_peer(selected_pilot):
+		var has_offer:bool=not trade.offer_for(selected_pilot).is_empty()
+		var card_button:Button=game.button("Ship Cards / OFFER" if has_offer else "Ship Cards trade",Vector2(663,580),430,open_card_trade,has_offer)
+		card_button.set_meta("card_trade",true)
 	game.setup_spatial_menu()
 	_status()
 
@@ -324,7 +353,11 @@ func _background(title: String, subtitle: String):
 	game.caption(subtitle, Vector2(56, 110), 18, game.MUTED)
 
 func _status():
-	_single_line(session.note, Vector2(56, 548), 1040, 17, game.GOLD)
+	var message:String=session.note
+	if trade.model()!=null and not trade.model().pending_trades(0).is_empty():
+		if not message.is_empty():message+=" / "
+		message+="Cards reserved: reconnect to your friend to finish the trade."
+	_single_line(message, Vector2(56, 548), 1040, 17, game.GOLD)
 
 func _single_line(value: String, position: Vector2, width: int, font_size: int, tint: Color, translate := true):
 	var label = game.caption(value, position, font_size, tint, translate)
@@ -353,6 +386,9 @@ func _field(label: String, value: String, position: Vector2, width: int, limit: 
 	return input
 
 func back():
+	if trade_open:
+		_trade_back()
+		return
 	if session.mode == session.OFFLINE and not session.is_searching():
 		_save_draft()
 		game.hangar()

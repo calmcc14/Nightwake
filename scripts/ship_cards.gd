@@ -1,0 +1,275 @@
+extends RefCounted
+## Local-only earned cards. No payment, marketplace, or network authority lives here.
+## Each complete transaction writes one verified replacement of the profile sidecar.
+const KEYS := ["Scout","Anvil","Needle","Moth"]
+const CATALOG := {
+	"Scout":{"description":"+20 rail reach","stat":"reach","amount":20},
+	"Anvil":{"description":"+1 hull","stat":"hull","amount":1},
+	"Needle":{"description":"+10 movement speed","stat":"speed","amount":10},
+	"Moth":{"description":"+20 crystal pickup range","stat":"pull","amount":20}
+}
+const BADGE := {"name":"Founder's Badge","description":"+10 crystal pickup range","stat":"pull","amount":10}
+const CARD_PRICE := 3
+const MISSION_REWARD := 3
+const MAX_CREDITS := 999999
+const MAX_COUNT := 9999
+const MAX_RECORDS := 50000
+const MAX_FILE_BYTES := 32*1024*1024
+const VERSION := 1
+var path: String
+var read_only := false
+var _data: Dictionary
+
+func _init(settings_path: String):
+	path=settings_path+".shipcards"
+	_data=_empty()
+	if FileAccess.file_exists(path):
+		var saved=_read_one(path)
+		if saved==null:
+			read_only=true
+		else:
+			_data=saved
+
+static func _new_seat() -> Dictionary:
+	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0},"equipped":[],"badge":false,"awards":{},"credits":0,"missions":{}}
+
+static func _empty() -> Dictionary:
+	return {"version":VERSION,"seats":[_new_seat(),_new_seat(),_new_seat(),_new_seat()],"trades":{}}
+
+static func _seat_ok(seat: int) -> bool:
+	return seat>=0 and seat<4
+
+static func _token_ok(token) -> bool:
+	if not token is String or token.is_empty() or token.length()>128 or token.strip_edges()!=token:return false
+	for i in token.length():
+		if token.unicode_at(i)<32:return false
+	return true
+
+static func _valid(value) -> bool:
+	if not value is Dictionary or value.get("version",-1)!=VERSION: return false
+	if not value.get("seats") is Array or value.seats.size()!=4 or not value.get("trades") is Dictionary or value.trades.size()>MAX_RECORDS: return false
+	for seat in value.seats:
+		if not seat is Dictionary or not seat.get("credits") is int or seat.credits<0 or seat.credits>MAX_CREDITS or not seat.get("missions") is Dictionary or seat.missions.size()>MAX_RECORDS or not seat.get("counts") is Dictionary or seat.counts.size()!=4 or not seat.get("equipped") is Array or seat.equipped.size()>3 or not seat.get("badge") is bool or not seat.get("awards") is Dictionary or seat.awards.size()>MAX_RECORDS: return false
+		for key in KEYS:
+			var count=seat.counts.get(key)
+			if not count is int or count<0 or count>MAX_COUNT: return false
+		var seen: Array=[]
+		for key in seat.equipped:
+			if not key is String or key not in KEYS or key in seen or seat.counts[key]<=0:return false
+			seen.append(key)
+		var mission_runs: Dictionary={}
+		for day in seat.missions:
+			if not _day_ok(day) or not _token_ok(seat.missions[day]) or seat.missions[day] in mission_runs:return false
+			mission_runs[seat.missions[day]]=true
+		for token in seat.awards:
+			if not _token_ok(token) or seat.awards[token] not in KEYS:return false
+	for token in value.trades:
+		var t=value.trades[token]
+		if not _token_ok(token) or not t is Dictionary or t.get("token")!=token or not t.get("seat") is int or not _seat_ok(t.seat):return false
+		if t.get("give") not in KEYS or t.get("receive") not in KEYS or t.give==t.receive or t.get("state") not in ["prepared","committed","aborted"]: return false
+		if not t.get("peer_profile") is String or (not t.peer_profile.is_empty() and not _token_ok(t.peer_profile)) or not t.get("proposer") is bool:return false
+	# Reserve capacity on both possible exits from a prepared exchange.
+	var reserved: Array=[{}, {}, {}, {}]
+	for t in value.trades.values():
+		if t.state!="prepared":continue
+		for key in [t.give,t.receive]:
+			reserved[t.seat][key]=int(reserved[t.seat].get(key,0))+1
+	for seat in 4:
+		for key in KEYS:
+			if value.seats[seat].counts[key]+int(reserved[seat].get(key,0))>MAX_COUNT:return false
+	return true
+
+static func _digest(bytes: PackedByteArray) -> PackedByteArray:
+	var h:=HashingContext.new()
+	h.start(HashingContext.HASH_SHA256)
+	h.update(bytes)
+	return h.finish()
+
+static func _read_one(file_path: String):
+	var f:=FileAccess.open(file_path,FileAccess.READ)
+	if f==null:return null
+	var n:=f.get_length()
+	if n<=32 or n>MAX_FILE_BYTES:return null
+	var payload:=f.get_buffer(n-32)
+	var digest:=f.get_buffer(32)
+	if payload.size()!=n-32 or digest.size()!=32 or digest!=_digest(payload):return null
+	# No object decoding from untrusted disk. Reject the entire invalid ledger.
+	var value=bytes_to_var(payload)
+	return value if _valid(value) else null
+
+func _commit(next: Dictionary) -> bool:
+	if read_only or not _valid(next):return false
+	# Refuse stale independent in-memory instances rather than overwrite changes.
+	if FileAccess.file_exists(path):
+		var disk=_read_one(path)
+		if disk==null:
+			read_only=true
+			return false
+		if disk!=_data:return false
+	elif _data!=_empty():
+		read_only=true
+		return false
+	if next==_data:return true
+	var pending:=path+".pending"
+	# An incomplete pending replacement is never interpreted as a commit.
+	var payload:=var_to_bytes(next)
+	if payload.size()+32>MAX_FILE_BYTES:return false
+	var file:=FileAccess.open(pending,FileAccess.WRITE)
+	if file==null:return false
+	file.store_buffer(payload)
+	file.store_buffer(_digest(payload))
+	file.flush()
+	var ok:=file.get_error()==OK
+	file.close()
+	if not ok or _read_one(pending)!=next:return false
+	# Same-directory rename is the commit point. No stale backup recovery that
+	# could roll back a committed exchange and duplicate cards after a crash.
+	if DirAccess.rename_absolute(pending,path)!=OK:return false
+	_data=next
+	return true
+
+func snapshot(seat: int) -> Dictionary:
+	if not _seat_ok(seat):return {"counts":_new_seat().counts,"equipped":[],"badge":false,"credits":0}
+	var record: Dictionary=_data.seats[seat]
+	return {"counts":record.counts.duplicate(true),"equipped":record.equipped.duplicate(true),"badge":record.badge,"credits":record.credits}
+
+func award(seat: int, run_id: String, key: String) -> bool:
+	if read_only or not _seat_ok(seat) or not _token_ok(run_id) or key not in KEYS:return false
+	var current: Dictionary=_data.seats[seat]
+	if current.awards.has(run_id) or current.awards.size()>=MAX_RECORDS or current.counts[key]>=MAX_COUNT:return false
+	var next:=_data.duplicate(true)
+	next.seats[seat].counts[key]+=1
+	next.seats[seat].awards[run_id]=key
+	return _commit(next)
+
+func equip(seat: int, keys: Array) -> bool:
+	if read_only or not _seat_ok(seat) or keys.size()>3:return false
+	var current: Dictionary=_data.seats[seat]
+	var seen: Array=[]
+	for key in keys:
+		if not key is String or key not in KEYS or key in seen or current.counts[key]<=0:return false
+		seen.append(key)
+	var next:=_data.duplicate(true)
+	next.seats[seat].equipped=seen
+	return _commit(next)
+
+func redeem(seat: int) -> bool:
+	if read_only or not _seat_ok(seat):return false
+	var current: Dictionary=_data.seats[seat]
+	if current.badge:return false
+	for key in KEYS:
+		if current.counts[key]<=0:return false
+	var next:=_data.duplicate(true)
+	var record: Dictionary=next.seats[seat]
+	for key in KEYS:
+		record.counts[key]-=1
+		if record.counts[key]==0:record.equipped.erase(key)
+	record.badge=true
+	return _commit(next)
+
+static func _day_ok(value) -> bool:
+	if not value is String or value.length()!=10:return false
+	var parts: PackedStringArray=value.split("-")
+	if parts.size()!=3 or parts[0].length()!=4 or parts[1].length()!=2 or parts[2].length()!=2:return false
+	for part in parts:
+		for i in part.length():
+			if part.unicode_at(i)<48 or part.unicode_at(i)>57:return false
+	var year:=int(parts[0])
+	var month:=int(parts[1])
+	var day:=int(parts[2])
+	if year<1970 or year>9999 or month<1 or month>12 or day<1:return false
+	var days: Array=[31,28,31,30,31,30,31,31,30,31,30,31]
+	if year%4==0 and (year%100!=0 or year%400==0):days[1]=29
+	return day<=days[month-1]
+
+static func mission(day: String="") -> Dictionary:
+	if day.is_empty():day=Time.get_date_string_from_system(true)
+	if not _day_ok(day):return {}
+	var rotation:=posmod(int(Time.get_unix_time_from_datetime_string(day+"T00:00:00")/86400.0),3)
+	var templates: Array=[
+		{"description":"Flight Score: finish with 600 points","score_goal":600,"crystals_goal":0,"require_win":false},
+		{"description":"Crystal Sweep: collect 20 crystals in a flight","score_goal":0,"crystals_goal":20,"require_win":false},
+		{"description":"Victory Run: win with 500 points","score_goal":500,"crystals_goal":0,"require_win":true}
+	]
+	var out: Dictionary=templates[rotation].duplicate(true)
+	out.day=day
+	out.reward=MISSION_REWARD
+	return out
+
+func mission_claimed(seat: int, day: String="") -> bool:
+	if not _seat_ok(seat):return false
+	if day.is_empty():day=Time.get_date_string_from_system(true)
+	return _data.seats[seat].missions.has(day)
+
+func complete_mission(seat: int, run_id: String, day: String, score: int, crystals: int, won: bool) -> bool:
+	if read_only or not _seat_ok(seat) or not _token_ok(run_id) or day!=Time.get_date_string_from_system(true) or score<0 or crystals<0:return false
+	var objective:=mission(day)
+	var record: Dictionary=_data.seats[seat]
+	if objective.is_empty() or score<objective.score_goal or crystals<objective.crystals_goal or (objective.require_win and not won):return false
+	if record.missions.has(day) or run_id in record.missions.values() or record.missions.size()>=MAX_RECORDS or record.credits+MISSION_REWARD>MAX_CREDITS:return false
+	var next:=_data.duplicate(true)
+	next.seats[seat].credits+=MISSION_REWARD
+	next.seats[seat].missions[day]=run_id
+	return _commit(next)
+
+func buy(seat: int, key: String) -> bool:
+	if read_only or not _seat_ok(seat) or key not in KEYS:return false
+	var record: Dictionary=_data.seats[seat]
+	if record.credits<CARD_PRICE or record.counts[key]>=MAX_COUNT:return false
+	var next:=_data.duplicate(true)
+	next.seats[seat].credits-=CARD_PRICE
+	next.seats[seat].counts[key]+=1
+	return _commit(next)
+
+func trade_state(token: String) -> String:
+	return _data.trades.get(token,{}).get("state","")
+
+func trade_record(token: String) -> Dictionary:
+	return _data.trades.get(token,{}).duplicate(true)
+
+func pending_trades(seat: int=0) -> Array:
+	var out: Array=[]
+	for t in _data.trades.values():
+		if t.seat==seat and t.state=="prepared":out.append(t.duplicate(true))
+	return out
+
+func records_for_peer(seat: int, peer_profile: String) -> Array:
+	var out: Array=[]
+	for t in _data.trades.values():
+		if t.seat==seat and t.peer_profile==peer_profile:out.append(t.duplicate(true))
+	return out
+
+func prepare_trade(seat: int, token: String, give: String, receive: String, peer_profile: String="", proposer: bool=false) -> bool:
+	if read_only or not _seat_ok(seat) or not _token_ok(token) or give not in KEYS or receive not in KEYS or give==receive or (not peer_profile.is_empty() and not _token_ok(peer_profile)):return false
+	var old:=trade_record(token)
+	if not old.is_empty():
+		return old.seat==seat and old.give==give and old.receive==receive and old.peer_profile==peer_profile and old.proposer==proposer and old.state in ["prepared","committed"]
+	if _data.trades.size()>=MAX_RECORDS or _data.seats[seat].counts[give]<=0:return false
+	var next:=_data.duplicate(true)
+	var record: Dictionary=next.seats[seat]
+	record.counts[give]-=1
+	if record.counts[give]==0:record.equipped.erase(give)
+	next.trades[token]={"token":token,"seat":seat,"give":give,"receive":receive,"peer_profile":peer_profile,"proposer":proposer,"state":"prepared"}
+	return _commit(next)
+
+func commit_trade(token: String) -> bool:
+	if read_only:return false
+	var t:=trade_record(token)
+	if t.is_empty():return false
+	if t.state=="committed":return true
+	if t.state!="prepared":return false
+	var next:=_data.duplicate(true)
+	next.seats[t.seat].counts[t.receive]+=1
+	next.trades[token].state="committed"
+	return _commit(next)
+
+func abort_trade(token: String) -> bool:
+	if read_only:return false
+	var t:=trade_record(token)
+	if t.is_empty():return false
+	if t.state=="aborted":return true
+	if t.state!="prepared":return false
+	var next:=_data.duplicate(true)
+	next.seats[t.seat].counts[t.give]+=1
+	next.trades[token].state="aborted"
+	return _commit(next)

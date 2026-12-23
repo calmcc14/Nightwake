@@ -8,7 +8,7 @@ const EXPANSION_FIELDS = {
 	"wave_delay":0,"contract_pick":"","last_call":false,"pilot_pings":[],"crew_stash":0,
 	"run_mode":"Standard","endless_started":false,"circuit_step":0,"run_bounty":0,
 	"run_circuit":0,"circuit_splits":[],"circuit_fight_start":-1.0,
-	"run_seed":0,"run_challenge":"","launch_loadouts":[],"queued_route":0,"run_route_pool":[],"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
+	"run_seed":0,"run_challenge":"","run_card_token":"","run_mission_day":"","launch_loadouts":[],"queued_route":0,"run_route_pool":[],"boss_started_at":-1.0,"boss_clear_seconds":-1.0,
 	"run_transmissions":[],"couriers_caught":0,"clean_contracts":0,"radio_line":"","radio_left":0.0
 }
 const FIELDS = [
@@ -113,6 +113,9 @@ static func _read_one(path: String, online: bool) -> Dictionary:
 	if not data.run_danger is int or data.run_danger < 0 or data.run_danger > 6: return {}
 	if not data.get("run_mode","Standard") in preload("res://scripts/flight_modes.gd").FORMATS: return {}
 	if not ChallengeCards.valid_checkpoint(data,online): return {}
+	var card_token=data.get("run_card_token","")
+	if not card_token is String or not data.get("run_mission_day","") is String: return {}
+	if not card_token.is_empty() and (online or card_token.length()!=32 or not card_token.is_valid_hex_number(false) or data.get("run_mode","Standard") not in ["Standard","Quick Flight","Endless Wake","Draft Flight","Route Map","Blackout Run"]): return {}
 	# No Warden course or split times were stored before v4.7. An unknown legacy split (-1)
 	# may be displayed, but NaN, infinity or malformed values must never become a record.
 	var course = data.get("run_circuit",0)

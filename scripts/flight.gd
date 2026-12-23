@@ -165,6 +165,8 @@ const LoadoutLocker=preload("res://scripts/loadout_locker.gd")
 var locker
 const ShipWorkshop=preload("res://scripts/ship_workshop.gd")
 var workshop
+const CardCollectionUI=preload("res://scripts/card_collection_ui.gd")
+var cards_ui
 var wing_rig = "Scout"
 var extra_rigs: Array[String] = ["Scout","Scout"]
 var pressure_at = 48
@@ -246,6 +248,13 @@ var run_seed := 0
 var draft_seed := 0
 var draft_pool: Array = []
 const ChallengeCards=preload("res://scripts/challenge_cards.gd")
+const ShipCards=preload("res://scripts/ship_cards.gd")
+var ship_cards
+var run_card_token := ""
+const DailyMissions=preload("res://scripts/daily_missions.gd")
+var daily_missions
+var run_mission_day := ""
+const SHIP_CARD_MODES := ["Standard","Quick Flight","Endless Wake","Draft Flight","Route Map","Blackout Run"]
 var seed_source: Dictionary = {}
 var selected_challenge := ""
 var run_challenge := ""
@@ -505,6 +514,7 @@ func _ready():
 	icons = Icons.build(GOODS, MODULES, Catalog)
 	rng.randomize()
 	workshop=ShipWorkshop.new(self)
+	cards_ui=CardCollectionUI.new(self)
 	trials=FlightTrials.new(self)
 	encounter_director=Encounters.new(self)
 	contract_director=FlightContracts.new(self)
@@ -516,6 +526,7 @@ func _ready():
 		register_nes_pad(device)
 	load_sky()
 	settings.load(settings_path)
+	ship_cards=ShipCards.new(settings_path)
 	var saved_names = settings.get_value("flight","pilot_names",[])
 	if saved_names is Array:
 		for i in mini(saved_names.size(),local_pilot_names.size()):
@@ -523,6 +534,7 @@ func _ready():
 				local_pilot_names[i]=clean_local_pilot_name(saved_names[i])
 	load_progress()
 	archive=PilotArchive.new(self)
+	daily_missions=DailyMissions.new(self)
 	if selected_map not in available_maps(): selected_map=MAPS[0]
 	best = int(settings.get_value("flight","best",0))
 	rig = settings.get_value("flight","rig","Scout")
@@ -745,6 +757,7 @@ func hangar():
 	hangar_entry("guide","Flight controls",Vector2(56,y+129),430,guide)
 	hangar_entry("workshop","Ship Workshop",Vector2(56,y+172),430,workshop.open)
 	hangar_entry("settings","Settings",Vector2(56,y+215),430,options)
+	hangar_entry("ship_cards","Card Collection",Vector2(56,y+258),430,cards_ui.open)
 	if not web_build: button("Quit Game",Vector2(56,602),170,quit_game)
 	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
@@ -1658,6 +1671,8 @@ func launch(count,preserve_pads=false):
 	run_map=destination.map
 	run_remix=selected_remix
 	run_mode=selected_mode
+	run_card_token=Crypto.new().generate_random_bytes(16).hex_encode() if ship_card_run_allowed() else ""
+	run_mission_day=Time.get_date_string_from_system(true) if not run_card_token.is_empty() else ""
 	run_challenge=selected_challenge if run_mode==ChallengeCards.MODE else ""
 	trials.fresh()
 	run_bounty=selected_bounty
@@ -1775,6 +1790,7 @@ func launch(count,preserve_pads=false):
 		refresh_fittings(q)
 		archive.assign_appearance(q,archive.appearance(i) if remote.is_empty() else preferences.get("appearance",{}))
 		fit_module(q,PATHS[build][0])
+		apply_ship_cards(q,i)
 		q.hardpoint=weapon
 		q.modules[q.hardpoint]=1
 		q.secondary_clock=1.0+i*.3
@@ -1790,6 +1806,40 @@ func launch(count,preserve_pads=false):
 	cue("select")
 	save_flight()
 	flight_network.sync_phase()
+
+func ship_card_run_allowed() -> bool:
+	return run_mode in SHIP_CARD_MODES and run_crew.is_empty() and not online.running and online.mode==online.OFFLINE
+
+func apply_ship_cards(pilot: Dictionary, seat: int):
+	# The launch snapshot is persisted with the pilot stats. Resuming must not
+	# recalculate perks from the current binder or apply them a second time.
+	if not ship_card_run_allowed() or ship_cards==null: return
+	var binder: Dictionary=ship_cards.snapshot(seat)
+	var equipped: Array=binder.get("equipped",[])
+	var applied: Array=[]
+	for card in equipped:
+		if not ShipCards.CATALOG.has(card) or card in applied or applied.size()>=3: continue
+		match card:
+			"Scout": pilot.reach+=20
+			"Anvil": pilot.maxhp+=1;pilot.hp+=1
+			"Needle": pilot.speed+=10
+			"Moth": pilot.pull+=20
+		applied.append(card)
+	pilot.ship_cards_equipped=applied
+	pilot.ship_card_badge=binder.get("badge",false)
+	if pilot.ship_card_badge: pilot.pull+=10
+
+func award_flight_ship_cards(won: bool) -> Array:
+	var earned: Array=[]
+	if not won or not ship_card_run_allowed() or ship_cards==null or run_card_token.is_empty(): return earned
+	if not boss_arrived or swarm.any(func(enemy): return enemy.kind in ["warden","black_box"] and enemy.hp>0): return earned
+	# A completed ordinary flight is a shared victory. Every participating
+	# local seat earns the card matching its flown default hull, even if downed.
+	for seat in pilots.size():
+		var hull: String=pilots[seat].rig
+		if ShipCards.CATALOG.has(hull) and ship_cards.award(seat,run_card_token,hull):
+			earned.append("P%d: %s"%[seat+1,hull])
+	return earned
 
 func assign_flight_names():
 	if online.running:
@@ -2163,6 +2213,8 @@ func menu_back(device := -1):
 		"challenge_cards": leave_challenge_cards()
 		"replay": archive.close_replay()
 		"ship_workshop": workshop.exit()
+		"ship_cards": cards_ui.exit()
+		"ship_cards_confirm": cards_ui.draw()
 		"loadout_locker": locker.leave()
 		"locker_confirm": locker.draw()
 		"reward_receipt": archive.close_receipt()
@@ -5178,6 +5230,15 @@ func switch_manifest():
 func finish(won,pilot_index=0):
 	if result_recorded: return
 	result_recorded=true
+	var earned_ship_cards := award_flight_ship_cards(won)
+	var mission_rewards: Array=[]
+	if ship_card_run_allowed() and daily_missions!=null and not run_card_token.is_empty() and not run_mission_day.is_empty():
+		var cleared: bool=won and boss_arrived and not swarm.any(func(e): return e.kind in ["warden","black_box"] and e.hp>0)
+		var genuine_defeat: bool=not won and not pilots.is_empty() and not pilots.any(func(q): return q.hp>0)
+		if cleared or genuine_defeat:
+			for seat in pilots.size():
+				var collection: Dictionary=pilots[seat].get("collection_stats",{})
+				if daily_missions.complete_mission(seat,{"score":score,"kills":kills,"crystals":int(collection.get("crystals",0)),"won":cleared},run_card_token): mission_rewards.append("P%d"%(seat+1))
 	if online.mode!=online.GUEST and run_mode!="Test Range":
 		FlightSave.remove(settings_path,not run_crew.is_empty())
 	var unlocked_before=unlocked_danger
@@ -5196,7 +5257,7 @@ func finish(won,pilot_index=0):
 		save_settings()
 	archive.result(won,pilot_index)
 	result_view={"won":won,"unlocked_before":unlocked_before,"nightmare_before":nightmare_before,
-		"new_rig":new_rig,"new_best":new_best}
+		"new_rig":new_rig,"new_best":new_best,"earned_ship_cards":earned_ship_cards,"mission_rewards":mission_rewards}
 	if run_mode==ChallengeCards.MODE and squad==1 and online.mode!=online.GUEST and run_crew.is_empty():
 		result_view["new_card_best"]=ChallengeCards.try_record(settings_path,run_challenge,score)
 	show_results()
@@ -5275,6 +5336,13 @@ func show_results():
 		var progress := challenge_goal_status(won)
 		caption(localized("CARD COMPLETE") if met else localized("CARD NOT COMPLETE"),Vector2(538,425),17,ICE if met else GOLD,false)
 		caption(progress,Vector2(538,456),15,MUTED,false)
+	var earned_cards: Array=result_view.get("earned_ship_cards",[])
+	if not earned_cards.is_empty():
+		caption("SHIP CARDS EARNED",Vector2(538,425),17,ICE)
+		caption("  /  ".join(earned_cards.slice(0,2)),Vector2(538,456),15,GOLD,false)
+		if earned_cards.size()>2: caption("  /  ".join(earned_cards.slice(2)),Vector2(538,480),15,GOLD,false)
+	var mission_rewards: Array=result_view.get("mission_rewards",[])
+	if not mission_rewards.is_empty(): caption("Daily mission credits earned: "+" / ".join(mission_rewards),Vector2(538,504),15,ICE,false)
 	if unlocked_danger>result_view.get("unlocked_before",unlocked_danger): caption(localized("DANGER %d UNLOCKED")%unlocked_danger,Vector2(56,432),17,GOLD)
 	elif not result_view.get("nightmare_before",true) and danger_unlocked(6): caption("NIGHTMARE UNLOCKED",Vector2(56,432),17,GOLD)
 	elif run_danger==5: caption(localized("NIGHTMARE PROGRESS: %d / 10 UNIQUE CLEARS")%mini(10,nightmare_progress()),Vector2(56,432),17,GOLD)
