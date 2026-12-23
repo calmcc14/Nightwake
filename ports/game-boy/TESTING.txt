@@ -118,3 +118,10 @@ Keep bank-switch callers/copy helpers and interrupt paths in fixed ROM
 before adding new live banked menus; the present migration establishes
 startup-only banking, not general interrupt-safe banking mid-flight.
 Advance does not link the GB banked source.
+
+Ship Cards: run python3 test_collect_cards.py against the GB ROM, again
+with NW_GB_ROM=Nightwake-GameBoyColor.gbc, and --gba with the Advance
+mGBA harness. Each test kills the last enemy in all three waves by normal
+A input for each hull, verifies menu toggles, perks in campaign, their
+absence in other modes, badge redemption, actual battery power cycles,
+journal fallback and unchanged legacy progress/loadout presets.

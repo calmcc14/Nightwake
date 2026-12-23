@@ -161,3 +161,18 @@ SOURCE
 Use GBDK-2020 4.5.0 for .gb/.gbc and ARM GNU Toolchain for the .gba.
 Run make family GBDK_HOME=/path/to/gbdk ARM_PREFIX=/path/to/arm-none-eabi-
 The included tests use PyBoy, SameBoy, and mGBA; see TESTING.txt.
+
+SHIP CARDS (campaign collection)
+Down from the campaign title opens Ship Cards, separate from Up for the two
+Pilot Card loadout presets. Clear an ordinary campaign stage with Rail,
+Swift or Bulwark to earn that hull's unique card. A toggles each owned
+card; up to three can be equipped together. Rail reduces the normal shot
+interval by one frame, Swift reduces dash recharge by eight frames (base
+limits still apply), and Bulwark adds one starting hull. With all three
+cards owned, Select exchanges the set for a permanent Founder Badge
+(+5 starting campaign scrap); consumed cards are unequipped and can be
+earned again. The badge and equipped ownership are visible on this menu.
+The collection and badge persist in a separate battery journal. There is
+no duplicate inventory, cable trading or daily-credit shop on this native
+edition yet. Perks and awards apply to campaign only, never the fixed
+Boss Circuit, Score Trial/Sprint or Link Versus.

@@ -34,6 +34,7 @@ void load_cart_art(void) BANKED;
 #define TRIAL_RESULT 13
 #define CARD_MENU 14
 #define CARD_CONFIRM 15
+#define COLLECT_MENU 16
 #define NFOE 5
 #define NSHOT 9
 #define NBOLT 5
@@ -51,6 +52,7 @@ u8 tab, family, cursor, stockitem, dockmsg, claimed, step, gem_step, code_choice
 u16 scrap, score, record;
 u8 wing_mask, wing_clock, dash_queue, clean_flight;
 u16 clean_medals;
+u8 collect_owned,collect_equipped,collect_badge,collect_seq,collect_bank,collect_cursor;
 u8 card_value[2],card_gen[2],card_bank[2],card_selected,card_note;
 /* A disconnected score attack. No peer, no campaign save, no cable I/O. */
 u8 score_trial,trial_record,trial_restart_confirm;
@@ -197,7 +199,20 @@ static void draw(void){
   text(13,2,route==2?"A: CHANGE MODE":"A: MODE   B: SHIP");
   if(route!=2)text(14,2,route?"SELECT: CIRCUIT":"SELECT: CONTINUE");
   if(route!=2)text(15,2,"UP: PILOT CARDS");
+  if(!route)text(17,1,"DOWN: SHIP CARDS");
   pos=1;str("BEST ");num(record,4);pos=12;str("ACES ");num(ace_count(),2);row(16);
+ }else if(state==COLLECT_MENU){
+  text(1,4,"SHIP CARDS");
+  text(3,1,"CLEAR STAGE TO EARN");
+  for(x=0;x<3;++x){
+   pos=1;str(collect_cursor==x?">":" ");str(ships[x]);pos=11;
+   str(collect_equipped&(1<<x)?"ON":collect_owned&(1<<x)?"OWNED":"MISSING");row(5+x*2);
+   text(6+x*2,3,x==0?"FASTER FIRE":x==1?"FASTER DASH":"+1 START HULL");
+  }
+  text(12,1,collect_badge?"FOUNDER BADGE ON":"BADGE: +5 SCRAP");
+  text(13,1,collect_badge?"BADGE COLLECTED":collect_owned==7?"SELECT: EXCHANGE ALL":"COLLECT ALL 3 FIRST");
+  text(15,1,"UP/DOWN: PICK CARD");
+  text(16,1,"A: TOGGLE   B: BACK");
  }else if(state==CARD_MENU||state==CARD_CONFIRM){
   u8 val=card_value[card_selected];
   pos=2;str("PILOT CARD ");num(card_selected+1,1);str("/2");row(1);
@@ -332,6 +347,7 @@ static void scene(u8 next){if(next==LOST||next==TITLE)parcel=0;state=next;dirty=
 #define SAVE_BASE 0xa000
 #endif
 #include "pilot_cards.h"
+#include "collect_cards.h"
 static void save(void){
  volatile u8 * s=(volatile u8*)SAVE_BASE;
  ENABLE_RAM;
@@ -369,6 +385,12 @@ static void start_stage(void){
 static void new_run(u8 chapter){
  winglink=0;parcel=0;freight_paid=0;stage=chapter;maxhull=hull=hp_ship[ship];scrap=chapter*11;score=0;kills=0;
  memset(owned,0,sizeof(owned));memset(ranks,0,sizeof(ranks));memset(stats,0,sizeof(stats));memset(complete,0,sizeof(complete));
+ if(!route){
+  if(collect_equipped&1)stats[EF_RATE]=1;
+  if(collect_equipped&2)stats[EF_RECOVERY]=2;
+  if(collect_equipped&4){++maxhull;++hull;}
+  if(collect_badge)scrap+=5;
+ }
  wing_mask=0;wing_clock=0;weapon=0;gem_step=0;step=0;heal=0;vent=0;drift=0;shield=0;start_stage();
 }
 static u8 aim(u8 x,u8 y,u8 tx,u8 ty){
@@ -453,6 +475,7 @@ static void end_wave(void){
  if(clean_flight&&!(clean_medals&((u16)1<<stage))){
   clean_medals|=((u16)1<<stage);save();
  }
+ collect_earn();
  if(stage==9){finish_score();scene(WON);return;}
  freight_paid=parcel;parcel=0;
  earn(18+stage+(clean_flight?5:0)+(freight_paid?8:0));
@@ -715,7 +738,7 @@ void main(void){
  load_cart_art();
 #endif
  NR52_REG=0x80;NR50_REG=0x55;NR51_REG=0x33;
- restore();card_read(0);card_read(1);
+ restore();card_read(0);card_read(1);collect_read();
 #ifndef __GBA__
  add_SIO(serial_done);set_interrupts(VBL_IFLAG|SIO_IFLAG);
 #endif
@@ -727,8 +750,10 @@ void main(void){
   if(score_trial){trial_step(frame_clock());}
   else if(link_role){vs_service(frame_clock());}
   else if(state==CARD_MENU||state==CARD_CONFIRM)card_step();
+  else if(state==COLLECT_MENU)collect_step();
   else if(state==TITLE){
-   if((press&J_UP)&&route!=2){card_selected=0;card_note=0;scene(CARD_MENU);}
+   if((press&J_DOWN)&&!route){collect_cursor=0;scene(COLLECT_MENU);}
+   else if((press&J_UP)&&route!=2){card_selected=0;card_note=0;scene(CARD_MENU);}
    else if(press&J_A){route=route==2?0:route+1;dirty=1;}
    if((press&J_B)&&route!=2){ship=ship==2?0:ship+1;dirty=1;}
    if(state!=TITLE){}
