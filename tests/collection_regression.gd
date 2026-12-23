@@ -141,6 +141,49 @@ func run():
 	game.trade_in("Anchor plating",0)
 	game.trade_in("Anchor plating",0)
 	check(not q.cargo.has("Anchor plating") and is_equal_approx(q.speed,base_speed) and is_equal_approx(q.get("dash_shield",0.0),base_shield),"Trade-in reverses both benefits and penalty")
+	# Siphon coil makes a harvesting build earn more in exchange for slower rail fire.
+	var siphon_found := false
+	for roll in 500:
+		game.restock(0)
+		if "Siphon coil" in game.dock[0].stock:
+			siphon_found=true
+			break
+	check(siphon_found,"Siphon coil rolls in ordinary shops")
+	q.wallet=100
+	game.dock[0].stock=["Siphon coil"]
+	game.show_shop()
+	var siphon_button: Button=game.buttons.filter(func(b):return b.get_meta("dock_action",[])==[0,"buy","Siphon coil"])[0]
+	check(siphon_button.icon!=null and C.category("Siphon coil",game.GOODS)=="income","Siphon has income art and fitting")
+	var base_rate: float=q.rate
+	var base_income: int=q.income
+	var siphon_price: int=game.price_for("Siphon coil",0)
+	siphon_button.pressed.emit()
+	check(q.wallet==100-siphon_price and q.cargo.get("Siphon coil",0)==1 and is_equal_approx(q.rate,base_rate*1.15) and q.income==base_income+2,"Purchase changes both income and fire interval")
+	game.dock[0].stock=["Siphon coil"]
+	game.buy("Siphon coil")
+	game.dock[0].stock=["Siphon coil"]
+	game.buy("Siphon coil")
+	check(q.cargo.get("Siphon coil",0)==2 and is_equal_approx(q.rate,base_rate*1.15*1.15) and q.income==base_income+4,"Two copies stack and a third is rejected")
+	check(game.save_flight(),"Siphon checkpoint writes")
+	var siphon_cold=Scene.instantiate()
+	siphon_cold.settings_path=game.settings_path
+	root.add_child(siphon_cold)
+	siphon_cold.set_process(false)
+	siphon_cold.set_physics_process(false)
+	siphon_cold.restore_flight(siphon_cold.FlightSave.read(siphon_cold.settings_path,false))
+	var restored_siphon: Dictionary=siphon_cold.pilots[0]
+	check(restored_siphon.cargo.get("Siphon coil",0)==2 and is_equal_approx(restored_siphon.rate,base_rate*1.15*1.15) and restored_siphon.income==base_income+4,"Fresh scene restores both Siphon effects")
+	siphon_cold.queue_free()
+	game.leave_exchange(0)
+	q.fraction=0
+	var earned_before: int=q.wallet
+	game.salvage=[{"p":q.p,"used":false},{"p":q.p,"used":false},{"p":q.p,"used":false},{"p":q.p,"used":false}]
+	game.collect(0.016)
+	check(game.state=="flight" and q.wallet==earned_before+4 and q.fraction==0,"Four collected crystals pay four scrap at the existing income cap")
+	game.start_exchange()
+	game.trade_in("Siphon coil",0)
+	game.trade_in("Siphon coil",0)
+	check(not q.cargo.has("Siphon coil") and is_equal_approx(q.rate,base_rate) and q.income==base_income,"Selling both copies restores income and rail interval")
 	game.kills=350
 	game.score=3400
 	game.best_chain=25
@@ -243,7 +286,7 @@ func run():
 	check(not game.pilots[0].has("pet") and not game.equipment_available("Relay drone",0),"Daily competition ignores account boosts")
 	game.start_exchange()
 	check(not game.dock[0].stock.any(func(key): return C.PETS.has(key)), "Daily flight stock contains no pets")
-	check(not game.equipment_available("Lens drone",0) and not game.equipment_available("Anchor plating",0),"Legacy fixed daily pool unchanged")
+	check(not game.equipment_available("Lens drone",0) and not game.equipment_available("Anchor plating",0) and not game.equipment_available("Siphon coil",0),"Legacy fixed daily pool unchanged")
 	var reloaded = Scene.instantiate()
 	reloaded.settings_path=game.settings_path
 	root.add_child(reloaded)
