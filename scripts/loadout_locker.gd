@@ -128,6 +128,18 @@ func pad_allowed(device:int)->bool:
 	if assigned>=0:return assigned==device
 	return not game.pilot_pads.has(device)
 func outfit(d:Dictionary)->String:return "  /  ".join([game.localized(d.hull),game.localized(d.path),game.localized(d.secondary)])
+func comparison_text(field:String, equipped:Dictionary, favorite:Dictionary)->String:
+	var field_title:String={"hull":"Hull","path":"Path","secondary":"Secondary"}.get(field,field)
+	var labels:Dictionary={"Hull":"Kadłub","Path":"Ścieżka","Secondary":"Broń","same":"bez zmian","change":"zmiana"}
+	var status:="same" if equipped[field]==favorite[field] else "change"
+	if game.polish_nightmare:
+		field_title=labels[field_title];status=labels[status]
+	return "%s: %s (%s)"%[field_title,game.localized(favorite[field]),status]
+func comparison_font_size(font:Font,line:String)->int:
+	var size:=14
+	while size>10 and font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>302:
+		size-=1
+	return size
 func draw():
 	var g=game;var slot:=owner_slot
 	g.state="loadout_locker";g.draw_menu_background(.95)
@@ -137,6 +149,7 @@ func draw():
 	g.caption(msg("Current outfit"),Vector2(73,153),15,g.ICE,false)
 	g.caption(outfit(current(slot)),Vector2(73,179),23,g.WHITE,false)
 	name_field=LineEdit.new();name_field.position=Vector2(677,165);name_field.size=Vector2(395,47);name_field.max_length=24;name_field.placeholder_text=msg("Optional name for this outfit");name_field.set_meta("locker_name",true);g.ui.add_child(name_field)
+	var equipped:=current(slot)
 	for i in 3:
 		var x:=56+i*352
 		var row:Dictionary=entries(slot)[i]
@@ -145,7 +158,14 @@ func draw():
 		g.caption(msg("FAVORITE %d")%(i+1),Vector2(x+16,280),14,g.GOLD,false)
 		var label:Label=g.wrapped_caption(row.label if not row.is_empty() else msg("Outfit unavailable" if used else "Empty slot"),Vector2(x+16,305),302,20,g.WHITE)
 		label.max_lines_visible=1;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-		if not row.is_empty():g.wrapped_caption(outfit(row),Vector2(x+16,344),302,16,g.MUTED)
+		if not row.is_empty():
+			var line:=0
+			for field in ["hull","path","secondary"]:
+				var changed:bool=equipped[field]!=row[field]
+				var comparison:Label=g.caption(comparison_text(field,equipped,row),Vector2(x+16,339+line*22),14,g.ICE if changed else g.MUTED,false)
+				comparison.add_theme_font_size_override("font_size",comparison_font_size(comparison.get_theme_font("font"),comparison.text))
+				comparison.set_meta("locker_compare_slot",i);comparison.set_meta("locker_compare_field",field)
+				line+=1
 		var equip:Button=g.button(msg("Equip"),Vector2(x+14,414),135,do_apply.bind(i));equip.disabled=row.is_empty() or not allowed(slot);equip.set_meta("equip_favorite",i)
 		var save:Button=g.button(msg("Replace" if used else "Save here"),Vector2(x+162,414),156,request_store.bind(i));save.disabled=not allowed(slot);save.set_meta("store_favorite",i)
 	if not note.is_empty():g.caption(note,Vector2(58,505),17,g.GOLD,false)

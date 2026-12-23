@@ -12,6 +12,16 @@ func find(key:String,value)->Button:
 	for b in g.buttons:
 		if b.has_meta(key) and b.get_meta(key)==value:return b
 	return null
+func compare_label(index:int,field:String)->Label:
+	for n in g.ui.get_children():
+		if n is Label and n.get_meta("locker_compare_slot",-1)==index and n.get_meta("locker_compare_field","")==field:return n
+	return null
+func check_compare(index:int,field:String,expected:String):
+	var label:=compare_label(index,field)
+	check(label!=null and label.text==expected,"Compare %s has exact value and status: %s"%[field,expected])
+	if label!=null:
+		var width:=label.get_theme_font("font").get_string_size(label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,label.get_theme_font_size("font_size")).x
+		check(width<=302 and label.position.y+label.get_minimum_size().y<=414,"Comparison fits favorite card")
 func pad(device:int,id:int):
 	var e:=InputEventJoypadButton.new();e.device=device;e.button_index=id;e.pressed=true;view.push_input(e,true)
 	e=e.duplicate();e.pressed=false;view.push_input(e,true)
@@ -46,10 +56,22 @@ func run():
 	pad(32,JOY_BUTTON_A)
 	check(g.locker.entries(1)[0].label=="Moon Moth" and g.locker.entries(1)[0].secondary=="Scrap Cannon","Owning pad stores named setup")
 	check(g.locker.entries(0)[0].is_empty(),"Other seat is untouched")
+	check_compare(0,"hull","Hull: Moth (same)")
+	check_compare(0,"path","Path: Skirmisher (same)")
+	check_compare(0,"secondary","Secondary: Scrap Cannon (same)")
+	check(compare_label(1,"hull")==null,"Empty favorite exposes no comparison")
 	await shot("favorites")
 	pad(32,JOY_BUTTON_B)
 	check(g.state=="crew" and g.pilot_pads==[31,32],"Cancel returns to original two-seat crew")
 	g.hardpoints[1]="Cold Snap";g.locker.remember(1);g.open_crew_locker(1,2)
+	check_compare(0,"hull","Hull: Moth (same)")
+	check_compare(0,"path","Path: Skirmisher (same)")
+	check_compare(0,"secondary","Secondary: Scrap Cannon (change)")
+	g.set_local_hull(1,"Scout");g.tracks[1]="Railgunner";g.locker.draw()
+	check_compare(0,"hull","Hull: Moth (change)")
+	check_compare(0,"path","Path: Skirmisher (change)")
+	check_compare(0,"secondary","Secondary: Scrap Cannon (change)")
+	g.set_local_hull(1,"Moth");g.tracks[1]="Skirmisher";g.locker.draw()
 	g.locker.name_field.text="Frost Moth";click(find("store_favorite",0))
 	check(g.state=="locker_confirm" and g.locker.entries(1)[0].secondary=="Scrap Cannon","Replace waits and leaves old data on disk")
 	await shot("replace")
@@ -69,5 +91,24 @@ func run():
 		var b:=find("crew_locker",i)
 		check(b!=null and b in g.pilot_menu_buttons[i],"Every couch seat can open its own locker")
 	click(find("crew_locker",3));check(g.state=="loadout_locker" and g.locker.owner_slot==3,"P4 far-side touch transform opens correct seat")
+	check(g.locker.store(3,0,"Polish test"),"Store a P4 favorite for localized comparison")
 	g.polish_nightmare=true;g.locker.draw();check(g.ui.get_children().any(func(n):return n is Label and n.text.contains("SZAFKA")),"Polish locker title")
+	check_compare(0,"hull","Kadłub: %s (bez zmian)"%g.localized(g.locker.current(3).hull))
+	check_compare(0,"path","Ścieżka: %s (bez zmian)"%g.localized(g.locker.current(3).path))
+	check_compare(0,"secondary","Broń: %s (bez zmian)"%g.localized(g.locker.current(3).secondary))
+	var sample:=compare_label(0,"hull")
+	var options:Dictionary={"hull":g.CREW.keys(),"path":g.PATHS.keys(),"secondary":g.HARDPOINTS.keys()}
+	if sample!=null:
+		for polish in [false,true]:
+			g.polish_nightmare=polish
+			for field in options:
+				for value in options[field]:
+					var saved:Dictionary=g.locker.current(3);saved[field]=value
+					var equipped:Dictionary=saved.duplicate();equipped[field]="test: different"
+					for source in [equipped,saved]:
+						var line:String=g.locker.comparison_text(field,source,saved)
+						var font:=sample.get_theme_font("font")
+						var size:int=g.locker.comparison_font_size(font,line)
+						var width:=font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
+						check(size>=10 and width<=302,"All localized gear choices fit: "+line)
 	print("LOADOUT LOCKER UI: %d checks, %d failures"%[cases,errors]);disp.queue_free();await process_frame;quit(1 if errors else 0)
