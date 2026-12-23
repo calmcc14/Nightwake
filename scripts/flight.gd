@@ -1140,15 +1140,15 @@ func challenge_screen():
 	var row := 0
 	for key in ChallengeCards.CARDS:
 		var card: Dictionary=ChallengeCards.CARDS[key]
-		var y := 143+86*row
-		menu_card(Rect2(56,y,1040,83),ICE)
+		var y := 143+72*row
+		menu_card(Rect2(56,y,1040,69),ICE)
 		var choose: Button=button(card.title,Vector2(76,y+3),324,pick_challenge.bind(key),selected_challenge==key)
 		choose.set_meta("challenge_card",key)
-		caption(localized("%s  /  %s")%[localized(card.map), "  /  ".join(card.loadout)],Vector2(77,y+55),16,MUTED,false)
+		caption(localized("%s  /  %s")%[localized(card.map), "  /  ".join(card.loadout)],Vector2(77,y+43),16,MUTED,false)
 		var goal := challenge_goal_label(card)
-		caption(goal,Vector2(665,y+23),21,GOLD,false)
+		caption(goal,Vector2(665,y+8),18,GOLD,false)
 		var card_best := ChallengeCards.best_score(settings_path,key)
-		caption(localized("Card best: %d")%card_best if card_best>=0 else localized("No card record yet"),Vector2(665,y+62),16,MUTED,false)
+		caption(localized("Card best: %d")%card_best if card_best>=0 else localized("No card record yet"),Vector2(665,y+39),16,MUTED,false)
 		row+=1
 	button("Back",Vector2(56,580),270,leave_challenge_cards)
 	setup_spatial_menu()
@@ -5200,7 +5200,13 @@ func challenge_goal_label(card: Dictionary) -> String:
 	var goal := localized("%d points")%card.score
 	if card.clear: goal+=localized(" + Warden clear")
 	if card.has("chain"): goal+="  /  "+localized("%d-kill chain")%int(card.chain)
+	if card.has("crystals"): goal+="  /  "+localized("%d crystals")%int(card.crystals)
 	return goal
+
+func challenge_crystals() -> int:
+	if pilots.is_empty(): return 0
+	var stats = pilots[0].get("collection_stats",{})
+	return maxi(0,int(stats.get("crystals",0))) if stats is Dictionary else 0
 
 func challenge_goal_status(warden_cleared: bool) -> String:
 	var card: Dictionary=ChallengeCards.CARDS[run_challenge]
@@ -5210,6 +5216,8 @@ func challenge_goal_status(warden_cleared: bool) -> String:
 		status+="  /  "+localized("Warden cleared" if warden_cleared else "Warden still required")
 	if card.has("chain"):
 		status+="  /  "+(localized("Chain goal reached") if best_chain>=int(card.chain) else localized("Best chain: %d / %d")%[best_chain,int(card.chain)])
+	if card.has("crystals"):
+		status+="  /  "+(localized("Crystal goal reached") if challenge_crystals()>=int(card.crystals) else localized("Crystals: %d / %d")%[challenge_crystals(),int(card.crystals)])
 	return status
 
 func show_results():
@@ -5255,7 +5263,7 @@ func show_results():
 			if not comparison.is_empty():
 				caption(comparison,position+Vector2(0,55),13,GOLD if comparison.begins_with("+") else ICE,false)
 	if run_mode==ChallengeCards.MODE:
-		var met := ChallengeCards.complete(run_challenge,score,won,best_chain)
+		var met := ChallengeCards.complete(run_challenge,score,won,best_chain,challenge_crystals())
 		var progress := challenge_goal_status(won)
 		caption(localized("CARD COMPLETE") if met else localized("CARD NOT COMPLETE"),Vector2(538,425),17,ICE if met else GOLD,false)
 		caption(progress,Vector2(538,456),15,MUTED,false)

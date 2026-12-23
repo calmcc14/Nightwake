@@ -13,7 +13,9 @@ const CARDS := {
 	"furnace": {"title":"Furnace Stand","seed":710304,"map":"Ember Reach","remix":1,
 		"loadout":["Anvil","Guardian","Rift mine"],"score":2600,"clear":true},
 	"relay": {"title":"Relay Rush","seed":710305,"map":"Darkside Array","remix":0,
-		"loadout":["Scout","Skirmisher","Magnet Launcher"],"score":600,"clear":false,"chain":5}
+		"loadout":["Scout","Skirmisher","Magnet Launcher"],"score":600,"clear":false,"chain":5},
+	"reef": {"title":"Reef Harvest","seed":710306,"map":"Glass Reef","remix":0,
+		"loadout":["Moth","Skirmisher","Magnet Launcher"],"score":550,"clear":false,"crystals":40}
 }
 
 static func config(key: String) -> Dictionary:
@@ -21,10 +23,10 @@ static func config(key: String) -> Dictionary:
 	var card: Dictionary=CARDS[key]
 	return {"seed":card.seed,"map":card.map,"danger":0,"remix":card.remix,"loadouts":[card.loadout.duplicate()]}
 
-static func complete(key: String, score: int, won: bool, best_chain: int = 0) -> bool:
+static func complete(key: String, score: int, won: bool, best_chain: int = 0, crystals: int = 0) -> bool:
 	if not CARDS.has(key): return false
 	var card: Dictionary=CARDS[key]
-	return score>=card.score and (won or not card.clear) and best_chain>=int(card.get("chain",0))
+	return score>=card.score and (won or not card.clear) and best_chain>=int(card.get("chain",0)) and crystals>=int(card.get("crystals",0))
 
 static func valid_checkpoint(data: Dictionary, online: bool) -> bool:
 	var key = data.get("run_challenge","")

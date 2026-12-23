@@ -50,6 +50,9 @@ func run():
 	for i in range(challenge_buttons.size()-1):
 		expect(challenge_buttons[i].get_rect().end.y<challenge_buttons[i+1].position.y,"Adjacent card buttons do not overlap")
 	expect(challenge_buttons.back().get_rect().end.y<580,"The last card fits above Back")
+	for node in g.ui.get_children():
+		if node is Label and node.position.y>=143 and node.position.y<580:
+			expect(node.position.x+node.get_minimum_size().x<=1096 and node.position.y+node.get_minimum_size().y<=575,"Card text fits within the library: "+node.text)
 	for key in Cards.CARDS:
 		var card: Dictionary=Cards.CARDS[key]
 		expect(control("challenge_card",key)!=null,"Card present: "+key)
@@ -100,18 +103,38 @@ func run():
 			expect(g.FlightSave.read(g.settings_path,false).get("score",-1)==0,"Confirmed retry writes the fresh checkpoint")
 		g.score=card.score-1
 		if key=="relay": g.best_chain=4
+		if key=="reef":
+			expect(g.challenge_crystals()==0,"Fresh Reef Harvest has zero crystals")
+			var q = g.pilots[0]
+			for i in range(39): g.salvage.append({"p":q.p,"used":false})
+			g.salvage.append({"p":q.p,"used":false,"scrap":true})
+			g.collect(.016)
+			expect(g.challenge_crystals()==39,"Actual pickups count crystals, not ore")
+			g.save_flight()
+			var saved: Dictionary=g.FlightSave.read(g.settings_path,false)
+			g.restore_flight(saved)
+			expect(g.challenge_crystals()==39,"Crystal count persists across checkpoint restore")
+			g.score=card.score-1
 		g.show_pause()
 		var pause_text := "1 point remaining  /  Warden still required" if card.clear else "1 point remaining"
 		if key=="relay": pause_text+="  /  Best chain: 4 / 5"
+		if key=="reef": pause_text+="  /  Crystals: 39 / 40"
 		expect(labels().any(func(label): return label.ends_with(pause_text)),"Pause shows the remaining goal before the score threshold")
 		g.score=card.score
 		if key=="relay":
 			expect(not Cards.complete(key,card.score,true,4),"Relay requires a five-kill chain, even after a clear")
 			expect(not Cards.complete(key,card.score-1,false,5),"A chain alone does not complete Relay")
 			g.best_chain=5
+		if key=="reef":
+			expect(not Cards.complete(key,card.score,true,0,39) and not Cards.complete(key,card.score-1,true,0,40),"Both Reef goals are required")
+			g.salvage.append({"p":g.pilots[0].p,"used":false})
+			g.collect(.016)
+			expect(g.challenge_crystals()==40,"Actual final crystal reaches goal")
+			g.score=card.score
 		g.show_pause()
 		var threshold_text := "Score goal reached  /  Warden still required" if card.clear else "Score goal reached"
 		if key=="relay": threshold_text+="  /  Chain goal reached"
+		if key=="reef": threshold_text+="  /  Crystal goal reached"
 		expect(labels().any(func(label): return label.ends_with(threshold_text)),"Pause distinguishes the met score goal from the Warden condition")
 		g.resume()
 		g.finish(false)
@@ -123,6 +146,7 @@ func run():
 		expect(Cards.best_score(g.settings_path+"-other",key)==-1,"Different settings profile does not share the record")
 		control("challenge_retry_result",true).pressed.emit()
 		expect(g.run_challenge==key and g.run_seed==preset.seed and g.launch_loadouts==preset.loadouts,"Retry uses the same card and fixed seed")
+		if key=="reef": expect(g.challenge_crystals()==0,"Retry starts an empty crystal count")
 		if card.clear:
 			g.score=card.score-1500
 			g.age=175.99
