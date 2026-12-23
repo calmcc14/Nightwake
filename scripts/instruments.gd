@@ -1420,11 +1420,9 @@ func draw_relay(p: Vector2, progress: float):
 	var label=localized("RELAY")
 	draw_string(ThemeDB.fallback_font,p+Vector2(-44,22),label,HORIZONTAL_ALIGNMENT_CENTER,88,11,ICE)
 
-func draw_contract():
-	var complete=contract.progress>=contract.goal
-	var failed: bool = contract.get("failed",false)
-	var tint=ROSE if failed else ICE if complete else GOLD
-	var title: String=localized("CONTRACT FAILED") if failed else localized("CONTRACT COMPLETE") if complete else localized(FlightContracts.TITLES.get(contract.kind,"FLIGHT CONTRACT"))
+func contract_guidance() -> String:
+	if contract.get("failed",false): return localized("No contract bonus this dock")
+	if contract.progress>=contract.goal: return localized("Bonus secured at next dock")
 	var detail: String
 	match contract.kind:
 		"ore": detail=localized("Recover both gold ore pickups")
@@ -1432,12 +1430,38 @@ func draw_contract():
 		"relay": detail=localized("Hold inside the relay for %ds")%int(contract.goal)
 		"crystals": detail=localized("Collect %d crystals")%int(contract.goal)
 		"bounty": detail=localized(FlightContracts.DETAILS.bounty)%localized(contract.weapon)
-		"signal": detail=localized("Find the radio cache") if complete else signal_strength()
+		"signal": detail=signal_strength()
+		"tug":
+			if contract.get("objects",[]).is_empty(): return localized(FlightContracts.DETAILS.tug)
+			var tug: Dictionary = contract.objects[0]
+			detail=localized("Tug HP %d/8 | ETA %ds")%[ceili(tug.hp),ceili(Vector2(tug.p).distance_to(tug.destination)/31.0)]
+		"antenna":
+			if contract.get("objects",[]).is_empty(): return localized(FlightContracts.DETAILS.antenna)
+			detail=localized("Protect antenna | HP %d/9")%ceili(contract.objects[0].hp)
+		"jettison":
+			var carrier: int = contract.get("carrier",-1)
+			if carrier<0 or carrier>=pilots.size() or pilots[carrier].hp<=0:
+				detail=localized("Pick up cargo, then reach DROP")
+			else:
+				detail=localized("P%d carries cargo: reach DROP")%(carrier+1)
 		_: detail=localized(FlightContracts.DETAILS.get(contract.kind,""))
-	var reward := localized("+%d SCRAP EACH AT DOCK")%CONTRACT_SCRAP
+	return detail
+
+func contract_reward_text() -> String:
+	if contract.get("failed",false): return localized("NO BONUS")
+	var reward := localized("+%d SCRAP EACH AT DOCK")%int(contract.get("reward_scrap",CONTRACT_SCRAP))
 	if contract.get("reward")=="reroll": reward=localized("MODULE REROLL EACH")
 	elif contract.kind=="clean": reward=localized("SCRAP + DISCOUNT")
 	elif contract.kind=="last_call": reward=localized("SCRAP + RARE OFFER")
+	return reward
+
+func draw_contract():
+	var complete=contract.progress>=contract.goal
+	var failed: bool = contract.get("failed",false)
+	var tint=ROSE if failed else ICE if complete else GOLD
+	var title: String=localized("CONTRACT FAILED") if failed else localized("CONTRACT COMPLETE") if complete else localized(FlightContracts.TITLES.get(contract.kind,"FLIGHT CONTRACT"))
+	var detail := contract_guidance()
+	var reward := contract_reward_text()
 	draw_rect(Rect2(784,576,352,56),Color(HUD_PANEL,.96))
 	draw_rect(Rect2(784,576,2,56),tint)
 	label_at(Vector2(796,593),title,11,tint)

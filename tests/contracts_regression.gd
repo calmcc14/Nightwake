@@ -87,6 +87,33 @@ func run_checks():
 	game.resolve_hits()
 	check(game.contract.kind == "chain" and game.contract.progress == 5, "The chain contract uses the live squad kill streak")
 
+	game.start_contract(5,{"contract":"tug","reward":"scrap","reward_scrap":7})
+	var tug = game.contract.objects[0]
+	tug.destination = tug.p + Vector2(62,0)
+	check(game.contract_guidance()=="Tug HP 8/8 | ETA 2s" and game.contract_reward_text()=="+7 SCRAP EACH AT DOCK", "Escort shows ETA, health and actual route payout")
+	game.contract_director.hit(tug,3)
+	check(game.contract_guidance()=="Tug HP 5/8 | ETA 2s", "Escort guidance reacts to damage")
+	game.contract_director.tick(1)
+	check(game.contract_guidance()=="Tug HP 5/8 | ETA 1s", "Escort ETA follows moving tug")
+	game.contract_director.hit(tug,5)
+	check(game.contract_reward_text()=="NO BONUS", "Destroyed tug does not advertise a bonus")
+	game.start_contract(8)
+	game.pilots[1].hp=game.pilots[1].maxhp
+	check(game.contract_guidance()=="Pick up cargo, then reach DROP", "Cargo pickup phase is explicit")
+	game.pilots[1].p=game.contract.objects[0].p
+	game.pilots[0].p=game.contract.objects[0].p+Vector2(100,0)
+	game.contract_director.tick(0)
+	check(game.contract.carrier==1 and game.contract_guidance()=="P2 carries cargo: reach DROP", "Guidance identifies the carrying pilot")
+	game.pilots[1].p=game.contract.objects[1].p
+	game.contract_director.tick(0)
+	check(game.contract_guidance()=="Bonus secured at next dock", "Delivery guidance stops when completed")
+	game.start_contract(12)
+	check(game.contract_guidance()=="Protect antenna | HP 9/9", "Antenna health shown")
+	game.contract_director.hit(game.contract.objects[0],4)
+	check(game.contract_guidance()=="Protect antenna | HP 5/9", "Antenna health updated")
+	game.start_contract(4)
+	game.update_contract("chain",5)
+
 	var guest = Deck.instantiate()
 	root.add_child(guest)
 	guest.set_physics_process(false)
