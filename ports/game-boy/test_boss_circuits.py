@@ -17,12 +17,22 @@ def run(get,put,word,block,tap,frame,row,picture):
   for leg,boss in enumerate(order):
    assert get('state')==1 and get('stage')==leg,(idx,leg,get('stage'))
    assert f'BOSS {leg+1:02}/16' in row(17),(idx,leg,row(17))
+   assert 'BHP --' in row(17),(idx,leg,row(17))
    # Wait for the actual release ROM's spawn, not a host reconstruction or direct memory insert.
    for wait in range(120):
     if block('foe',25)[2]:break
     frame(1)
    spawned=block('foe',25)
    assert spawned[2]==hp[boss] and spawned[3]==4,(tag,leg,spawned[:5])
+   frame(4);assert f'BHP {hp[boss]:02}' in row(17),(tag,leg,row(17))
+   if leg==0:
+    # Reposition the live full-health boss; a real nonlethal rail shot must refresh the HUD.
+    spawned[:5]=[80,84,spawned[2],4,40];block('foe',25,spawned)
+    for key,val in [('px',80),('py',105),('facing',0),('gun',0),('invuln',120)]:put(key,val)
+    tap('a');frame(8)
+    live=block('foe',25)[2]
+    assert 0<live<hp[boss] and f'BHP {live:02}' in row(17),(tag,live,row(17))
+    spawned=block('foe',25)
    if leg==5:
     # Actual collision -> signal lost -> retry. Same circuit, same boss, same ordinal.
     for k,v in [('px',80),('py',85),('invuln',0),('shield',0),('dash',0),('hull',1)]:put(k,v)
@@ -48,6 +58,20 @@ def run(get,put,word,block,tap,frame,row,picture):
  tap('select');assert get('circuit')==0 and 'CLASSIC CIRCUIT' in row(6)
  tap('a');assert get('route')==2;tap('select');assert get('state')==0
  tap('a');assert get('route')==0;tap('select');assert get('state')==6,'campaign still owns the checkpoint selector'
+ # Start the campaign, pass two ordinary waves, then verify its live boss HUD.
+ tap('a');assert get('state')==1 and get('route')==0
+ for wave_no in range(2):
+  assert get('wave')==wave_no and f'WAVE {wave_no+1}' in row(17)
+  tap('start');block('foe',25,[80,84,1,2,40]+[0]*20)
+  block('bolts',40,[0]*40);block('rail',72,[0]*72)
+  for key,val in [('px',80),('py',105),('facing',0),('gun',0),('invuln',120),('intro',0),('remaining',0)]:put(key,val)
+  tap('start');tap('a');frame(5)
+ assert get('wave')==2 and 'STAGE 01/10' in row(17) and 'BHP --' in row(17)
+ for wait in range(120):
+  if block('foe',25)[2]:break
+  frame(1)
+ frame(4);assert block('foe',25)[2]==24 and 'BHP 24' in row(17),row(17)
+ picture('campaign-boss-hud')
  print('PASS: 48 emulated native ROM boss spawns with correct HP and pause names, three preview pairs and route glyphs, all 48 leg numbers, real rail kills, death/retry on every route, three victories/rematches, campaign unlock and medal isolation. Link and campaign Select unaffected.')
 if '--gba' in sys.argv:
  sys.argv.remove('--gba');import advance_test_api as a

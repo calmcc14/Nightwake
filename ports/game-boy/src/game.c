@@ -134,7 +134,7 @@ static void hp_line(u8 live){
  pos=9;line[pos++]=cooldown?31:30;if(parcel&&!route)line[10]=28;if(!route&&clean_flight)line[11]=29;pos=12;str(live==1?"LOW S":"SCR  ");num(scrap,3);row(0);
 }
 static void stage_line(void){
- str(route?"BOSS ":"STAGE ");num(stage+1,2);str(route?"/16":"/10");pos=13;str("WAVE ");num(wave+1,1);row(17);
+ str(route?"BOSS ":"STAGE ");num(stage+1,2);str(route?"/16":"/10");pos=13;if(route||wave==2){str("BHP ");if(remaining)str("--");else num(foe[0].hp,2);}else{str("WAVE ");num(wave+1,1);}row(17);
 }
 static void draw(void){
  u8 x,y,n,i;
@@ -370,7 +370,7 @@ static u8 close_enemy(u8 x,u8 y,u8 radius,u8 mask){
 static void damage(u8 i,u8 n){
  u8 j;
  if(!foe[i].hp)return;
- if(n<foe[i].hp){foe[i].hp-=n;return;}
+ if(n<foe[i].hp){foe[i].hp-=n;if(foe[i].kind==4&&!dirty)dirty=1;return;}
  foe[i].hp=0;++kills;
  score+=foe[i].kind==4?160:10+foe[i].kind*5;
  if(score>9999)score=9999;
@@ -413,7 +413,7 @@ static void spawn(void){
  if(i==NFOE)return;
  --remaining;n=rng();s=sec();
  if(route||wave==2){
-  foe[i].x=80;foe[i].y=32;foe[i].kind=4;foe[i].hp=bossHP[s];foe[i].t=0;
+  foe[i].x=80;foe[i].y=32;foe[i].kind=4;foe[i].hp=bossHP[s];foe[i].t=0;if(!dirty)dirty=1;
  }else{
   edge=n&3;
   foe[i].x=edge==0?8:edge==1?151:18+(n&63)*2;
