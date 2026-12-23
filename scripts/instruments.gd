@@ -295,6 +295,22 @@ func gravity_wells() -> Array[Vector2]:
 func draw_world_transform(position := Vector2.ZERO, angle := 0.0, scale_factor := 1.0):
 	draw_set_transform(world_to_screen(position), angle, Vector2.ONE * camera_zoom * scale_factor)
 
+# Distance is relative to the pilot viewing the arena, not the camera's
+# clamped center. Shared views have no single observer and retain the ID.
+func pilot_navigation_marker(slot: int) -> String:
+	var pilot: Dictionary = pilots[slot]
+	var marker := ("SOS P%d" if pilot.hp<=0 else "P%d") % (slot+1)
+	var observer := coop_view_slot if coop_view_slot>=0 else int(online_pilot)
+	if observer>=0 and observer<pilots.size() and observer!=slot:
+		var distance := roundi(Vector2(pilots[observer].p).distance_to(pilot.p))
+		marker += " %du" % distance
+	return marker
+
+func offscreen_badge_rect(base: Vector2, direction: Vector2, width: float, screen: Rect2) -> Rect2:
+	var badge := Rect2(base-direction*13-Vector2(width*.5,9),Vector2(width,18))
+	badge.position=badge.position.clamp(screen.position+Vector2.ONE*4,screen.end-badge.size-Vector2.ONE*4)
+	return badge
+
 func draw_offscreen_marker(point: Vector2, tint: Color, marker := ""):
 	var projected := world_to_screen(point)
 	var screen := combat_screen()
@@ -314,7 +330,7 @@ func draw_offscreen_marker(point: Vector2, tint: Color, marker := ""):
 	if marker.is_empty(): return
 	var font := ThemeDB.fallback_font
 	var width := maxf(20,font.get_string_size(marker,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x+10)
-	var badge := Rect2(base-direction*13-Vector2(width*.5,9),Vector2(width,18))
+	var badge := offscreen_badge_rect(base,direction,width,screen)
 	draw_rect(badge,Color(HUD_PANEL,.94))
 	draw_string(font,badge.position+Vector2(0,13),marker,HORIZONTAL_ALIGNMENT_CENTER,width,12,tint)
 
@@ -1016,7 +1032,7 @@ func draw_flight_navigation():
 		draw_navigation(targets)
 		for i in pilots.size():
 			var pilot: Dictionary = pilots[i]
-			draw_offscreen_marker(pilot.p,ROSE if pilot.hp<=0 else pilot.color,("SOS P%d" if pilot.hp<=0 else "P%d") % (i+1))
+			draw_offscreen_marker(pilot.p,ROSE if pilot.hp<=0 else pilot.color,pilot_navigation_marker(i))
 			if pilot.get("beacon_left",0.0)>0:
 				draw_offscreen_marker(pilot.beacon,RIFT_TINT,"R")
 		for target in targets: draw_offscreen_marker(target.p,target.tint,target.marker)

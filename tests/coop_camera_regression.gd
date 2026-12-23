@@ -110,6 +110,18 @@ func run() -> void:
 		check(pane.renderer.combat_screen().has_point(own),"A camera contains its own pilot")
 		check(not pane.renderer.combat_screen().has_point(rival),"Far wingmate does not enter the wrong view")
 		check(pane.display.visible and is_same(game.swarm,pane.renderer.swarm),"Independent clipping, shared enemies")
+		var distance := roundi(Vector2(game.pilots[slot].p).distance_to(game.pilots[1-slot].p))
+		check(pane.renderer.pilot_navigation_marker(1-slot)=="P%d %du"%[2-slot,distance],"Each split pane reports world distance from its own pilot")
+		var bounds: Rect2 = pane.renderer.combat_screen()
+		for corner in [bounds.position,bounds.end]:
+			var badge: Rect2 = pane.renderer.offscreen_badge_rect(corner,Vector2.RIGHT,100.0,bounds)
+			check(bounds.encloses(badge),"Long marker labels stay inside the pane")
+	var saved_hp: float = game.pilots[1].hp
+	game.pilots[1].hp=0
+	var separation := roundi(Vector2(game.pilots[0].p).distance_to(game.pilots[1].p))
+	check(first.renderer.pilot_navigation_marker(1)=="SOS P2 %du"%separation,"Offscreen downed wingmate reports SOS and distance")
+	game.pilots[1].hp=saved_hp
+	check(game.pilot_navigation_marker(1)=="P2","Shared camera retains a plain pilot ID")
 	check(first.renderer.camera_origin.x<second.renderer.camera_origin.x,"Player 1 and 2 are independently framed")
 	check(first.display.position.x+first.display.size.x<second.display.position.x,"A gutter separates real viewports")
 	# The overlap band retains the previous topology rather than flickering.

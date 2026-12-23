@@ -174,6 +174,8 @@ func _run_checks():
 		check(peer.combat_screen().size.x==peer.SIZE.x and peer.camera_zoom==1.0, "Network co-op keeps one full-width view")
 		check(peer.combat_screen().has_point(peer.world_to_screen(peer.pilots[peer.online_pilot].p)), "Each peer frames its own ship")
 		check(not peer.combat_screen().has_point(peer.world_to_screen(peer.pilots[1-peer.online_pilot].p)), "The remote ship can fly off-screen independently")
+		var distance := roundi(Vector2(peer.pilots[peer.online_pilot].p).distance_to(peer.pilots[1-peer.online_pilot].p))
+		check(peer.pilot_navigation_marker(1-peer.online_pilot)=="P%d %du"%[2-peer.online_pilot,distance],"Each real network peer reports distance to the other pilot")
 	host.pilots[1].p = home
 	check(await wait_for(func(): return guest.pilots[1].p.distance_to(home)<10), "Both peers agree after regrouping")
 	guest.pilot_pads = [-1, 9]
