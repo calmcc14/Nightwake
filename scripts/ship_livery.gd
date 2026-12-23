@@ -87,3 +87,30 @@ static func paint_texture(pixels: Dictionary) -> ImageTexture:
 		if i is int and i>=0 and i<SIZE*SIZE and pixels[i] is Color:
 			im.set_pixel(i%SIZE,int(float(i)/SIZE),pixels[i])
 	return ImageTexture.create_from_image(im)
+
+# Versioned, portable RGB8 artwork only. No inventory, mount or unlock metadata.
+# Strict parsing rejects malformed, wrong-hull, duplicate and off-hull cells.
+static func paint_code(model: String, design: Dictionary) -> String:
+	if not MODELS.has(model): return ""
+	var pixels: Dictionary=clean(design,model).pixels
+	var indices:=pixels.keys()
+	indices.sort()
+	var code:="NWP1:"+model+":"
+	for i in indices:
+		code+="%03x"%i+pixels[i].to_html(false)
+	return code
+
+static func decode_paint(code: String, model: String) -> Dictionary:
+	if not MODELS.has(model) or code.length()>9250: return {}
+	var prefix:="NWP1:"+model+":"
+	if not code.begins_with(prefix): return {}
+	var body:=code.trim_prefix(prefix)
+	if body.length()%9!=0: return {}
+	var pixels: Dictionary={}
+	for offset in range(0,body.length(),9):
+		var part:=body.substr(offset,9)
+		if not part.is_valid_hex_number(false): return {}
+		var i:=part.substr(0,3).hex_to_int()
+		if i>=SIZE*SIZE or pixels.has(i) or not on_hull(Vector2i(i%SIZE,int(float(i)/SIZE)),model): return {}
+		pixels[i]=Color.html(part.substr(3))
+	return {"pixels":pixels}

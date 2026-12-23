@@ -69,6 +69,9 @@ var copy_source_btn: Button
 var copy_draft_btn: Button
 var copy_sources: Array[int]=[]
 var copy_source_index:=0
+var transfer_open:=false
+var transfer_field: LineEdit
+var transfer_status: Label
 
 func _init(deck): g=deck
 
@@ -133,6 +136,9 @@ func equip_ship():
 	update_view("%s equipped for Pilot %02d. Save design separately to keep any paint changes."%[model,seat+1])
 
 func exit() -> void:
+	if transfer_open:
+		close_transfer()
+		return
 	finish_pointer(false)
 	shape_anchor=Vector2i(-1,-1)
 	if pad_mode:
@@ -145,11 +151,13 @@ func exit() -> void:
 	g.hangar()
 
 func draw():
+	transfer_open=false
 	g.state="ship_workshop"
 	g.clear_ui()
 	g.caption("SHIP WORKSHOP",Vector2(47,38),38,g.WHITE,false)
 	g.caption("PAINT BAY   /   Pixels and hardpoints only. Flight stats stay the same.",Vector2(49,86),16,g.MUTED,false)
 	color_readout=g.caption("",Vector2(734,86),16,g.WHITE,false)
+	g.button("Share / import paint",Vector2(456,38),264,open_transfer).tooltip_text="Copy a hull-specific paint code to another modern Nightwake device."
 	copy_sources.clear()
 	copy_source_index=0
 	for pilot in range(4):
@@ -307,6 +315,60 @@ func draw():
 	var focus_extras: Array[Control]=[search,gear_list]
 	g.setup_spatial_menu(focus_extras)
 	update_view("Paint and stamps stay inside the hull.")
+
+func open_transfer():
+	finish_pointer(false)
+	pad_mode=false
+	transfer_open=true
+	g.clear_ui()
+	g.caption("PORTABLE PAINT",Vector2(49,38),38,g.WHITE,false)
+	g.caption("Share "+model+" artwork with another modern Nightwake device.",Vector2(49,95),23,g.WHITE,false)
+	g.caption("Copy this code into a message, file or another device. Only RGB8 paint is included.",Vector2(49,151),18,g.MUTED,false)
+	g.caption("No ship, card, currency, achievement or gear unlocks are transferred.",Vector2(49,183),18,g.MUTED,false)
+	var code:=LineEdit.new()
+	transfer_field=code
+	code.position=Vector2(49,239)
+	code.size=Vector2(1045,48)
+	code.max_length=9250
+	code.text=Livery.paint_code(model,draft)
+	g.menu_parent.add_child(code)
+	g.button("Copy paint code",Vector2(49,311),250,copy_transfer_code)
+	g.button("Paste paint code",Vector2(311,311),250,paste_transfer_code)
+	g.button("Import into draft",Vector2(573,311),250,import_transfer_code)
+	g.button("Back to workshop",Vector2(836,311),258,close_transfer)
+	g.caption("Import replaces only this hull's draft paint. Save explicitly; undo restores the original.",Vector2(49,388),18,g.MUTED,false)
+	transfer_status=g.caption("",Vector2(49,431),18,g.ICE,false)
+	var extras: Array[Control]=[code]
+	g.setup_spatial_menu(extras)
+	code.grab_focus()
+	code.select_all()
+
+func copy_transfer_code():
+	DisplayServer.clipboard_set(Livery.paint_code(model,draft))
+	transfer_status.text="Code copied. Keep it somewhere safe for the other device."
+
+func paste_transfer_code():
+	var pasted:=DisplayServer.clipboard_get()
+	if pasted.length()>9250:
+		transfer_status.text="Code is too long. Nothing changed."
+		return
+	transfer_field.text=pasted
+	transfer_status.text="Inspect the code, then choose Import into draft."
+
+func close_transfer():
+	transfer_open=false
+	draw()
+
+func import_transfer_code():
+	var decoded:=Livery.decode_paint(transfer_field.text.strip_edges(),model)
+	if decoded.is_empty():
+		transfer_status.text="Invalid code or different hull. Nothing changed."
+		return
+	var before:=draft.duplicate(true)
+	draft.pixels=decoded.pixels
+	close_transfer()
+	record(before)
+	update_view("Imported paint into draft. Undo or save; gear mounts unchanged.")
 
 func refresh_copy_buttons():
 	copy_source_btn.disabled=copy_sources.size()<2
@@ -525,6 +587,7 @@ func toggle_cursor():
 	update_view("Move with arrows or D-pad. Space / A applies the tool." if pad_mode else "Cursor released.")
 
 func handle_editor_input(event: InputEvent) -> bool:
+	if transfer_open: return false
 	if dragging and tool=="Mount" and not quick_eraser and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
 		finish_pointer(false)
 		return true

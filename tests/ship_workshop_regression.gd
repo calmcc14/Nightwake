@@ -95,6 +95,33 @@ func run():
 	check(Livery.read(g.settings_path,1,"Scout").pixels.is_empty(),"Other pilot unaffected")
 	check(Livery.read(g.settings_path,0,"Moth").pixels.is_empty(),"Other hull unaffected")
 	var livery: Dictionary=w.draft.duplicate(true)
+	press("Share / import paint")
+	check(w.transfer_open,"Portable paint opened from actual workshop")
+	var code: String=w.transfer_field.text
+	check(code.begins_with("NWP1:Scout:") and Livery.decode_paint(code,"Scout").pixels==livery.pixels,"Deterministic RGB8 art roundtrip")
+	check(Livery.decode_paint(code,"Anvil").is_empty(),"Wrong hull rejected")
+	check(Livery.decode_paint("NWP1:Scout:000ffffff","Scout").is_empty(),"Out of hull paint rejected")
+	check(Livery.decode_paint(code+"xxx","Scout").is_empty(),"Malformed code rejected")
+	var duplicate := "NWP1:Scout:"+code.substr("NWP1:Scout:".length(),9).repeat(2)
+	check(Livery.decode_paint(duplicate,"Scout").is_empty(),"Duplicate index rejected")
+	var old_cards: Dictionary=g.ship_cards.snapshot(0)
+	w.transfer_field.text="bad"
+	press("Import into draft")
+	check(w.transfer_open and w.draft==livery,"Invalid code is atomic")
+	w.transfer_field.text="NWP1:Scout:"
+	press("Import into draft")
+	check(not w.transfer_open and w.draft.pixels.is_empty() and w.draft.mounts==livery.mounts,"Import replaces only draft paint")
+	check(Livery.read(g.settings_path,0,"Scout")==livery and g.ship_cards.snapshot(0)==old_cards,"Import does not change saved design or economy")
+	w.undo()
+	check(w.draft==livery,"Import is one undo")
+	press("Share / import paint")
+	w.transfer_field.text="NWP1:Scout:"
+	press("Back to workshop")
+	check(w.draft==livery,"Back does not import")
+	press("Share / import paint")
+	w.transfer_field.text=code
+	press("Import into draft")
+	check(w.draft==livery,"Same-design code import is no-op")
 	w.clear_paint();w.save()
 	w.undo();w.save()
 	check(Livery.read(g.settings_path,0,"Scout")==livery,"Atomic overwrite preserves the chosen design")
