@@ -347,21 +347,21 @@ func show_shelf(key: String):
 	update_view("Choose a stamp and a paint color." if key=="stamps" else "Choose which item to move.")
 
 func stamp_unlocked(name: String) -> bool:
-	if name==Stamps.MISSION_STAMP:return g.ship_cards.snapshot(seat).mission_stamp
+	if Cards.MISSION_STAMP_PRICES.has(name):return g.ship_cards.snapshot(seat).mission_stamps.has(name)
 	return Stamps.unlocked(name,g.archive.profile.achievements)
 
 func buy_mission_stamp():
-	if shelf!="stamps" or selected_stamp!=Stamps.MISSION_STAMP or stamp_unlocked(selected_stamp):return
-	if g.ship_cards.buy_mission_stamp(seat):
+	if shelf!="stamps" or not Cards.MISSION_STAMP_PRICES.has(selected_stamp) or stamp_unlocked(selected_stamp):return
+	if g.ship_cards.buy_mission_stamp(seat,selected_stamp):
 		populate_gear(shelf_search.text)
 		gear_list.grab_focus()
-		update_view("Aurora Crest unlocked for Pilot %02d. Place it on the hull."%(seat+1))
+		update_view("%s unlocked for Pilot %02d. Place it on the hull."%[selected_stamp,seat+1])
 	else:
 		update_view("Could not buy the stamp. Your credits are unchanged.")
 
 func refresh_mission_stamp():
 	if shelf!="stamps" or not is_instance_valid(mission_stamp_btn) or not is_instance_valid(stamps_caption):return
-	var locked:=selected_stamp==Stamps.MISSION_STAMP and not stamp_unlocked(selected_stamp)
+	var locked:=Cards.MISSION_STAMP_PRICES.has(selected_stamp) and not stamp_unlocked(selected_stamp)
 	var previous_visible:=mission_stamp_btn.visible
 	var previous_disabled:=mission_stamp_btn.disabled
 	mission_stamp_btn.visible=locked
@@ -369,8 +369,9 @@ func refresh_mission_stamp():
 	var earned: Array=Stamps.names().filter(func(stamp): return stamp_unlocked(stamp))
 	stamps_caption.text="%d / %d collected  ·  R rotates  /  X changes size."%[earned.size(),Stamps.names().size()]
 	var balance: int=g.ship_cards.snapshot(seat).credits
-	mission_stamp_btn.text="Buy Aurora Crest: %d credits (%d available)"%[Cards.MISSION_STAMP_PRICE,balance]
-	mission_stamp_btn.disabled=balance<Cards.MISSION_STAMP_PRICE or g.ship_cards.read_only
+	var price:int=Cards.MISSION_STAMP_PRICES.get(selected_stamp,0)
+	mission_stamp_btn.text="Buy %s: %d credits (%d available)"%[selected_stamp,price,balance]
+	mission_stamp_btn.disabled=balance<price or g.ship_cards.read_only
 	if previous_visible!=locked or previous_disabled!=mission_stamp_btn.disabled:
 		var extras: Array[Control]=[shelf_search,gear_list]
 		g.setup_spatial_menu(extras)
@@ -386,8 +387,8 @@ func select_stamp(index: int):
 	selected_stamp=name
 	tool="Stamp"
 	if not stamp_unlocked(name):
-		if name==Stamps.MISSION_STAMP:
-			update_view("Aurora Crest is a permanent cosmetic. Complete a Daily Mission to earn credits.")
+		if Cards.MISSION_STAMP_PRICES.has(name):
+			update_view(name+" is a permanent cosmetic. Complete a Daily Mission to earn credits.")
 			return
 		var row: Array=g.archive.achievement_row(need)
 		update_view("Locked: "+need+(" · "+row[3] if not row.is_empty() else ""))
@@ -413,7 +414,7 @@ func populate_gear(filter: String):
 			var n := gear_list.add_item(name if earned else name+"  ·  LOCKED",Stamps.icon(name,earned))
 			gear_list.set_item_metadata(n,name)
 			gear_list.set_item_custom_fg_color(n,g.WHITE if earned else g.MUTED)
-			gear_list.set_item_tooltip(n,"Ready to place." if earned else ("%d mission credits to unlock."%Cards.MISSION_STAMP_PRICE if name==Stamps.MISSION_STAMP else "Unlock: "+need))
+			gear_list.set_item_tooltip(n,"Ready to place." if earned else ("%d mission credits to unlock."%Cards.MISSION_STAMP_PRICES[name] if Cards.MISSION_STAMP_PRICES.has(name) else "Unlock: "+need))
 			if name==selected_stamp: gear_list.select(n)
 		return
 	for key in available_gear:

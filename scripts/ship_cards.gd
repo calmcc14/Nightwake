@@ -18,6 +18,7 @@ const VETERAN_BADGE := {"name":"Veteran's Badge","description":"+0.5 rail damage
 const CARD_PRICE := 3
 const MISSION_STAMP := "Aurora Crest"
 const MISSION_STAMP_PRICE := 3
+const MISSION_STAMP_PRICES := {"Aurora Crest":3,"Constellation":3}
 const MISSION_REWARD := 3
 const MAX_CREDITS := 999999
 const MAX_COUNT := 9999
@@ -39,7 +40,7 @@ func _init(settings_path: String):
 			_data=saved
 
 static func _new_seat() -> Dictionary:
-	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0,"Interceptor":0,"Firefly":0,"Bastion":0},"equipped":[],"badge":false,"veteran_badge":false,"awards":{},"credits":0,"missions":{},"mission_stamp":false}
+	return {"counts":{"Scout":0,"Anvil":0,"Needle":0,"Moth":0,"Interceptor":0,"Firefly":0,"Bastion":0},"equipped":[],"badge":false,"veteran_badge":false,"awards":{},"credits":0,"missions":{},"mission_stamp":false,"mission_stamps":{}}
 
 static func _empty() -> Dictionary:
 	return {"version":VERSION,"seats":[_new_seat(),_new_seat(),_new_seat(),_new_seat()],"trades":{}}
@@ -60,8 +61,13 @@ static func _valid(value, version: int=VERSION) -> bool:
 	for seat in value.seats:
 		if not seat is Dictionary or not seat.get("credits") is int or seat.credits<0 or seat.credits>MAX_CREDITS or not seat.get("missions") is Dictionary or seat.missions.size()>MAX_RECORDS or not seat.get("counts") is Dictionary or seat.counts.size()!=valid_keys.size() or not seat.get("equipped") is Array or seat.equipped.size()>3 or not seat.get("badge") is bool or not seat.get("awards") is Dictionary or seat.awards.size()>MAX_RECORDS: return false
 		if version==VERSION and not seat.get("veteran_badge") is bool:return false
-		if version==1 and (seat.has("veteran_badge") or seat.has("mission_stamp")):return false
+		if version==1 and (seat.has("veteran_badge") or seat.has("mission_stamp") or seat.has("mission_stamps")):return false
 		if seat.has("mission_stamp") and not seat.mission_stamp is bool:return false
+		if seat.has("mission_stamps"):
+			if not seat.mission_stamps is Dictionary or seat.mission_stamps.size()>MISSION_STAMP_PRICES.size():return false
+			for stamp in seat.mission_stamps:
+				if stamp not in MISSION_STAMP_PRICES or not seat.mission_stamps[stamp] is bool or not seat.mission_stamps[stamp]:return false
+			if seat.mission_stamps.has(MISSION_STAMP)!=seat.get("mission_stamp",false):return false
 		for key in valid_keys:
 			var count=seat.counts.get(key)
 			if not count is int or count<0 or count>MAX_COUNT: return false
@@ -112,6 +118,7 @@ static func _read_one(file_path: String):
 		# existing ownership and normalize only in memory until a real commit.
 		for seat in value.seats:
 			if not seat.has("mission_stamp"):seat.mission_stamp=false
+			if not seat.has("mission_stamps"):seat.mission_stamps={MISSION_STAMP:true} if seat.mission_stamp else {}
 		return value
 	if not _valid(value,1):return null
 	# Validate the exact legacy ownership/journals before migrating. Normalizing
@@ -122,6 +129,7 @@ static func _read_one(file_path: String):
 		for key in VETERAN_KEYS:seat.counts[key]=0
 		seat.veteran_badge=false
 		seat.mission_stamp=false
+		seat.mission_stamps={}
 	return migrated if _valid(migrated) else null
 
 func _commit(next: Dictionary) -> bool:
@@ -156,9 +164,9 @@ func _commit(next: Dictionary) -> bool:
 	return true
 
 func snapshot(seat: int) -> Dictionary:
-	if not _seat_ok(seat):return {"counts":_new_seat().counts,"equipped":[],"badge":false,"veteran_badge":false,"credits":0,"mission_stamp":false}
+	if not _seat_ok(seat):return {"counts":_new_seat().counts,"equipped":[],"badge":false,"veteran_badge":false,"credits":0,"mission_stamp":false,"mission_stamps":{}}
 	var record: Dictionary=_data.seats[seat]
-	return {"counts":record.counts.duplicate(true),"equipped":record.equipped.duplicate(true),"badge":record.badge,"veteran_badge":record.veteran_badge,"credits":record.credits,"mission_stamp":record.mission_stamp}
+	return {"counts":record.counts.duplicate(true),"equipped":record.equipped.duplicate(true),"badge":record.badge,"veteran_badge":record.veteran_badge,"credits":record.credits,"mission_stamp":record.mission_stamp,"mission_stamps":record.mission_stamps.duplicate(true)}
 
 func award(seat: int, run_id: String, key: String) -> bool:
 	if read_only or not _seat_ok(seat) or not _token_ok(run_id) or key not in KEYS:return false
@@ -269,13 +277,15 @@ func buy(seat: int, key: String) -> bool:
 	next.seats[seat].counts[key]+=1
 	return _commit(next)
 
-func buy_mission_stamp(seat: int) -> bool:
-	if read_only or not _seat_ok(seat):return false
+func buy_mission_stamp(seat: int, stamp: String=MISSION_STAMP) -> bool:
+	if read_only or not _seat_ok(seat) or not MISSION_STAMP_PRICES.has(stamp):return false
 	var record: Dictionary=_data.seats[seat]
-	if record.mission_stamp or record.credits<MISSION_STAMP_PRICE:return false
+	var price: int=MISSION_STAMP_PRICES[stamp]
+	if record.mission_stamps.has(stamp) or record.credits<price:return false
 	var next:=_data.duplicate(true)
-	next.seats[seat].credits-=MISSION_STAMP_PRICE
-	next.seats[seat].mission_stamp=true
+	next.seats[seat].credits-=price
+	next.seats[seat].mission_stamps[stamp]=true
+	if stamp==MISSION_STAMP:next.seats[seat].mission_stamp=true
 	return _commit(next)
 
 func trade_state(token: String) -> String:

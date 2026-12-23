@@ -23,10 +23,10 @@ func click_at(where:Vector2):
 func click(b:Button):
 	if b==null:return
 	click_at(b.get_global_transform_with_canvas()*(b.size*.5))
-func select_mission_stamp():
+func select_mission_stamp(name:String=Stamps.MISSION_STAMP):
 	var list:ItemList=g.workshop.gear_list
 	for i in list.item_count:
-		if list.get_item_metadata(i)==Stamps.MISSION_STAMP:
+		if list.get_item_metadata(i)==name:
 			list.select(i);list.item_selected.emit(i);return
 	check(false,"Aurora Crest missing from shelf")
 func write_legacy(path:String,data:Dictionary):
@@ -45,7 +45,7 @@ func run():
 	click(find_button("Ship Workshop"));await process_frame
 	click(find_button("Stamps"));await process_frame
 	var w=g.workshop
-	check(g.state=="ship_workshop" and w.gear_list.item_count==15,"Actual Hangar opens Workshop with new cosmetic")
+	check(g.state=="ship_workshop" and w.gear_list.item_count==16,"Actual Hangar opens Workshop with new cosmetic")
 	select_mission_stamp();await process_frame
 	check(w.mission_stamp_btn.visible and w.mission_stamp_btn.disabled and "3 credits" in w.mission_stamp_btn.text,"Price and insufficient credits visible")
 	var before:Dictionary=w.draft.duplicate(true)
@@ -81,9 +81,25 @@ func run():
 	click(w.mission_stamp_btn);await process_frame
 	check(g.ship_cards.snapshot(1)==blocked_before and "unchanged" in w.status.text,"Real write failure does not lose credits or grant stamp")
 	check(not w.stamp_unlocked(Stamps.MISSION_STAMP),"Failed purchase remains visually locked")
+	select_mission_stamp("Constellation");await process_frame
+	check(w.mission_stamp_btn.visible and "Constellation" in w.mission_stamp_btn.text,"Constellation has independent visible price")
+	var constellation_width:float=w.mission_stamp_btn.get_theme_font("font").get_string_size(w.mission_stamp_btn.text,HORIZONTAL_ALIGNMENT_LEFT,-1,w.mission_stamp_btn.get_theme_font_size("font_size")).x
+	check(constellation_width+16<=w.mission_stamp_btn.size.x and w.mission_stamp_btn.position.y+w.mission_stamp_btn.size.y<=w.equip_btn.position.y,"Constellation price label fits without overlap")
+	click(w.mission_stamp_btn);await process_frame
+	check(g.ship_cards.snapshot(1)==blocked_before and not w.stamp_unlocked("Constellation"),"Second stamp failed write preserves ownership and credits")
+	DirAccess.remove_absolute(g.ship_cards.path+".pending")
+	click(w.mission_stamp_btn);await process_frame
+	check(w.stamp_unlocked("Constellation") and not w.stamp_unlocked(Stamps.MISSION_STAMP) and g.ship_cards.snapshot(1).credits==0,"Actual UI buys independent Constellation")
+	var pixels:=Stamps.points("Constellation",cell,0,1,false,"Scout")
+	check(not pixels.is_empty() and pixels!=points,"Original artwork has distinct clipped geometry")
+	click_at(Vector2(49,137)+(Vector2(cell)+Vector2(.5,.5))*12);w.save()
+	check(Livery.read(g.settings_path,1,"Scout")==w.draft and Cards.new(g.settings_path).snapshot(1).mission_stamps.has("Constellation"),"Constellation paints and saves on the owning seat")
+	for q in pixels:check(w.draft.pixels[Livery.cell_index(q)]==w.brush,"Constellation pixel uses paint color")
 	# Literal pre-cosmetic v2 sidecar: retain exact legacy prepared trade and mission.
 	var legacy:Dictionary=Cards._empty()
-	for seat in legacy.seats:seat.erase("mission_stamp")
+	for seat in legacy.seats:
+		seat.erase("mission_stamp")
+		seat.erase("mission_stamps")
 	legacy.seats[0].counts.Scout=1
 	legacy.seats[0].credits=6
 	legacy.seats[0].equipped=["Scout"]
@@ -98,11 +114,25 @@ func run():
 	check(FileAccess.get_file_as_bytes(legacy_path+".shipcards")==bytes,"Read migration does not rewrite legacy profile")
 	check(model.buy_mission_stamp(0) and model.snapshot(0).credits==3,"Old v2 buys cosmetic atomically")
 	var reopened:=Cards.new(legacy_path)
+	check(reopened.snapshot(0).mission_stamps.has("Aurora Crest") and not reopened.snapshot(0).mission_stamps.has("Constellation"),"Migrated ownership is independent")
+	check(reopened.buy_mission_stamp(0,"Constellation") and reopened.snapshot(0).credits==0,"Second stamp buys independently")
+	check(not reopened.buy_mission_stamp(0,"Constellation") and not reopened.buy_mission_stamp(0,"unknown"),"No repeat or invalid cosmetic charges")
+	check(Cards.new(legacy_path).snapshot(0).mission_stamps.size()==2,"Both cosmetics persist")
 	check(reopened.snapshot(0).mission_stamp and reopened.trade_record("old-trade")==legacy.trades["old-trade"] and reopened.mission_claimed(0,day),"Prepared trade and mission receipt preserved exactly")
 	check(reopened.commit_trade("old-trade") and reopened.snapshot(0).counts.Needle==1,"Prepared trade still commits correctly")
+	# Literal previous-v2 Aurora-owned ledger, no generic field.
+	legacy.seats[0].mission_stamp=true
+	write_legacy(legacy_path+"-aurora.shipcards",legacy)
+	var aurora:=Cards.new(legacy_path+"-aurora")
+	check(aurora.snapshot(0).mission_stamps.has("Aurora Crest") and not aurora.snapshot(0).mission_stamps.has("Constellation"),"Aurora ownership migrates exactly")
+	check(not aurora.buy_mission_stamp(0) and aurora.snapshot(0).credits==6,"Legacy Aurora not double charged")
 	legacy.seats[0].mission_stamp="yes"
 	write_legacy(legacy_path+"-bad.shipcards",legacy)
 	check(Cards.new(legacy_path+"-bad").read_only,"Malformed cosmetic entitlement fails closed")
+	legacy.seats[0].mission_stamp=false
+	legacy.seats[0].mission_stamps={"unknown":true}
+	write_legacy(legacy_path+"-bad-key.shipcards",legacy)
+	check(Cards.new(legacy_path+"-bad-key").read_only,"Unknown generic cosmetic key fails closed")
 	deck.queue_free();await process_frame
 	print("MISSION STAMP: %d checks, %d failures"%[cases,failures])
 	quit(1 if failures else 0)

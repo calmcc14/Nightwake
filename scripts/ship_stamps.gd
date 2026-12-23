@@ -20,12 +20,15 @@ const SHELF := {
 
 const MISSION_STAMP := "Aurora Crest"
 const MISSION_ROWS := ["...#...",".#.#.#.","..###..","###.###",".#####.","..#.#..","...#..."]
+const MISSION_ART := {
+	MISSION_STAMP:MISSION_ROWS,
+	"Constellation":["#.....#",".#...#.","..#.#..","...#...","....#..",".....##",".....#."]}
 
 static func names() -> Array:
-	return SHELF.keys()+[MISSION_STAMP]
+	return SHELF.keys()+MISSION_ART.keys()
 
 static func rows_for(name: String) -> Array:
-	return MISSION_ROWS if name==MISSION_STAMP else SHELF[name][1] if SHELF.has(name) else []
+	return MISSION_ART[name] if MISSION_ART.has(name) else SHELF[name][1] if SHELF.has(name) else []
 
 static func requirement(name: String) -> String:
 	return String(SHELF[name][0]) if SHELF.has(name) else ""
