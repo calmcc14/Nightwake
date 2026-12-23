@@ -61,7 +61,18 @@ def run(get,put,word,block,tap,frame,row,picture):
  # Start the campaign, pass two ordinary waves, then verify its live boss HUD.
  tap('a');assert get('state')==1 and get('route')==0
  for wave_no in range(2):
-  assert get('wave')==wave_no and f'WAVE {wave_no+1}' in row(17)
+  assert get('wave')==wave_no and f'STG01/10 W{wave_no+1} LEFT {4+wave_no*2:02}' in row(17)
+  if wave_no==0:
+   # Let the cartridge spawn normally, then check spawn never changes total targets.
+   for _ in range(120):
+    if block('foe',25)[2]:break
+    frame(1)
+   assert block('foe',25)[2] and 'LEFT 04' in row(17)
+   tap('start');block('foe',25,[80,84,1,2,40]+[0]*20)
+   block('bolts',40,[0]*40);block('rail',72,[0]*72)
+   for key,val in [('px',80),('py',105),('facing',0),('gun',0),('invuln',120),('intro',0),('remaining',3),('spawn_clock',180)]:put(key,val)
+   tap('start');tap('a');frame(6)
+   assert get('wave')==0 and not block('foe',25)[2] and 'LEFT 03' in row(17),row(17)
   tap('start');block('foe',25,[80,84,1,2,40]+[0]*20)
   block('bolts',40,[0]*40);block('rail',72,[0]*72)
   for key,val in [('px',80),('py',105),('facing',0),('gun',0),('invuln',120),('intro',0),('remaining',0)]:put(key,val)
