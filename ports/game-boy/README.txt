@@ -17,6 +17,11 @@ formats: https://mgba.io/downloads.html
 The cartridges contain the 10-stage solo campaign, 16-boss gauntlet,
 148 Exchange items, 27 module entries, and 10 secondary weapons.
 Each stores a solo high score and chapter unlocks; no mid-run save.
+The GB and Color ROMs now use a 64 KiB MBC5 battery cartridge, with the
+same SRAM bank and save layout as the previous 32 KiB builds. Use a
+compatible MBC5 flash cartridge. Advance remains a 64 KiB native ROM.
+Existing Pilot Cards are setup favorites; the main game's collectible
+Ship Cards and badge system are not yet available on these cartridges.
 On Advance and SP, the older cartridges are an alternative to the new
 native Advance cartridge. Do not mix the older and native ROMs in a link match.
 

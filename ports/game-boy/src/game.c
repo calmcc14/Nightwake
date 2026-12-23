@@ -12,7 +12,11 @@ typedef uint16_t u16;
 typedef int8_t s8;
 #include "items.h"
 #include "armory.h"
+#ifdef __GBA__
 #include "art.h"
+#else
+void load_cart_art(void) BANKED;
+#endif
 
 #define TITLE 0
 #define FLIGHT 1
@@ -705,7 +709,11 @@ void main(void){
  BGP_REG=0xe4;OBP0_REG=0xe4;OBP1_REG=0xd0;
  if(_cpu==CGB_TYPE){VBK_REG=1;fill_bkg_rect(0,0,32,32,0);VBK_REG=0;}
 #endif
+#ifdef __GBA__
  set_bkg_data(0,132,bg_art);set_sprite_data(0,55,sprite_art);
+#else
+ load_cart_art();
+#endif
  NR52_REG=0x80;NR50_REG=0x55;NR51_REG=0x33;
  restore();card_read(0);card_read(1);
 #ifndef __GBA__

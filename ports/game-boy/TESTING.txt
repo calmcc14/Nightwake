@@ -101,3 +101,20 @@ Solo Score Trial pause restart:
 Check the pause hint and restart confirmation. Cancel keeps the score,
 clock and pending respawn frozen. Confirm starts a fresh 60-second run
 without changing the session best or campaign.
+
+64 KiB banked GB/Color:
+  python3 test_banked_art.py
+  NW_GB_ROM=Nightwake-GameBoyColor.gbc python3 test_banked_art.py
+
+GBDK 4.5.0 link map: fixed _HOME at 0x0200 (500 bytes), initializer/
+GSINIT below 0x0500, ordinary code at 0x0500 (28,571 bytes, ending
+0x749b exclusive). Bank 2 holds real startup art and loader (3,019
+bytes, 0x24000 through 0x24bca); bank 3 is unused. This is not padding:
+PyBoy verifies all copied BG and sprite tile bytes and the restored
+bank 1 on the actual title and campaign launch. The startup loader
+runs with LCD off before registering the serial ISR; later code keeps
+bank 1 active. No change to MBC5 type 0x1b, SRAM size or save offsets.
+Keep bank-switch callers/copy helpers and interrupt paths in fixed ROM
+before adding new live banked menus; the present migration establishes
+startup-only banking, not general interrupt-safe banking mid-flight.
+Advance does not link the GB banked source.

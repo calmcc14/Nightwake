@@ -6,7 +6,7 @@ import re, tempfile, shutil, os
 BASE=Path(__file__).resolve().parent
 rom=BASE/os.environ.get('NW_GB_ROM','Nightwake-GameBoy.gb')
 b=rom.read_bytes()
-assert len(b)==32768 and b[0x143] in (0,0x80) and b[0x147]==0x1b and b[0x148]==0 and b[0x149] in (2,3)
+assert len(b)==65536 and b[0x143] in (0,0x80) and b[0x147]==0x1b and b[0x148]==1 and b[0x149] in (2,3)
 assert ((-sum(b[0x134:0x14d])-25)&255)==b[0x14d]
 assert (sum(b[:0x14e])+sum(b[0x150:]))&65535==int.from_bytes(b[0x14e:0x150],'big')
 labels={n:int(a,16) for n,a in re.findall(r'^DEF _(\w+) (0x[0-9A-Fa-f]+)$',rom.with_suffix('.noi').read_text(),re.M)}
