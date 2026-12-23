@@ -28,6 +28,11 @@ var pointer_button := 0
 var quick_eraser := false
 var stroke_origin := Vector2i(-1,-1)
 var shape_anchor := Vector2i(-1,-1)
+var selection_rect := Rect2i()
+var clip_pixels: Dictionary={}
+var select_btn: Button
+var copy_pixels_btn: Button
+var paste_pixels_btn: Button
 var show_grid := true
 var brush_radius := 1
 var solid_shapes := false
@@ -76,6 +81,7 @@ func load_selected():
 	undo_stack.clear();redo_stack.clear()
 	tool="Pencil";cursor=Vector2i(-1,-1);pad_mode=false;dragging=false
 	pointer_source=-3;shape_anchor=Vector2i(-1,-1)
+	selection_rect=Rect2i();clip_pixels.clear()
 	draw()
 
 func available_ships() -> Array:
@@ -195,7 +201,16 @@ func draw():
 	wrap.add_child(canvas)
 	wrap.gui_input.connect(board_input)
 	wrap.mouse_exited.connect(leave_board)
-	g.caption("Drag on the hull to draw   /   Right-click erases",Vector2(49,531),14,g.MUTED,false)
+	select_btn=g.button("Select area",Vector2(49,525),124,pick_tool.bind("Select"))
+	copy_pixels_btn=g.button("Copy paint",Vector2(179,525),124,copy_pixels)
+	paste_pixels_btn=g.button("Paste paint",Vector2(309,525),124,pick_tool.bind("Paste"))
+	for control in [select_btn,copy_pixels_btn,paste_pixels_btn]:
+		control.add_theme_font_size_override("font_size",14)
+		control.alignment=HORIZONTAL_ALIGNMENT_CENTER
+		control.size.y=29
+	select_btn.tooltip_text="Drag a rectangle, including blank space, to select painted pixels. Cursor: press A or Space at each corner."
+	copy_pixels_btn.tooltip_text="Copy painted pixels in the selected area. Blank cells and gear mounts are not copied."
+	paste_pixels_btn.tooltip_text="Place copied pixels relative to the selected area's top-left corner. No clipping: all painted pixels must fit the hull."
 	cursor_btn=g.button("Keyboard / controller cursor",Vector2(49,558),384,toggle_cursor)
 	var gear_area := Vector2(734,137)
 	g.button("Gear mounts",gear_area,174,show_shelf.bind("gear"),shelf=="gear")
@@ -392,6 +407,10 @@ func update_view(message := ""):
 		var b: Button=paint_buttons[name]
 		b.add_theme_color_override("font_color",g.GOLD if name==tool else g.WHITE)
 		b.add_theme_stylebox_override("normal",g.box(Color("#254653"),g.GOLD) if name==tool else g.box(g.INK,Color("#405069")))
+	select_btn.add_theme_color_override("font_color",g.GOLD if tool=="Select" else g.WHITE)
+	paste_pixels_btn.add_theme_color_override("font_color",g.GOLD if tool=="Paste" else g.WHITE)
+	copy_pixels_btn.disabled=not selection_rect.has_area()
+	paste_pixels_btn.disabled=clip_pixels.is_empty()
 	grid_btn.text="Grid  /  "+("On" if show_grid else "Off")
 	if tool in ["Rectangle","Ellipse"]:
 		width_btn.text="Shape  /  "+("Solid" if solid_shapes else "Outline")
@@ -409,6 +428,12 @@ func pick_tool(name: String):
 	finish_pointer(false)
 	shape_anchor=Vector2i(-1,-1)
 	tool=name
+	if name=="Select":
+		update_view("Select: drag a rectangle, then Copy paint.")
+		return
+	if name=="Paste":
+		update_view("Paste: click the destination top-left cell. Blank cells stay unchanged.")
+		return
 	if name=="Recolor":
 		update_view("Recolor: click a painted pixel to replace that color across the ship.")
 		return
@@ -498,6 +523,18 @@ func cursor_input(event: InputEvent) -> bool:
 		return true
 	if apply:
 		var before:=draft.duplicate(true)
+		if tool=="Select":
+			if shape_anchor.x<0:
+				shape_anchor=cursor
+				update_view("Choose the opposite corner, then press Space or A.")
+				return true
+			select_rect(shape_anchor,cursor)
+			shape_anchor=Vector2i(-1,-1)
+			update_view()
+			return true
+		if tool=="Paste":
+			paste_pixels(cursor)
+			return true
 		if tool in Paint.SHAPES:
 			if shape_anchor.x<0:
 				if Livery.on_hull(cursor,model):shape_anchor=cursor
@@ -658,11 +695,11 @@ func start_stroke(position: Vector2, erase: bool, source := -1):
 	if dragging:return
 	var cell:=Vector2i((position/12.0).floor())
 	if not inside_board(cell):return
-	if not (tool=="Mount" and not erase) and not Livery.on_hull(cell,model):return
+	if not (tool in ["Mount","Select","Paste"] and not erase) and not Livery.on_hull(cell,model):return
 	action_before=draft.duplicate(true)
 	dragging=true;pointer_source=source;quick_eraser=erase
 	last_cell=cell;cursor=cell;stroke_origin=cell
-	if erase or not tool in Paint.SHAPES:use_at(cell,erase)
+	if erase or not tool in Paint.SHAPES+["Select","Paste"]:use_at(cell,erase)
 	update_view()
 
 func stroke_to(cell: Vector2i, erase: bool):
@@ -684,6 +721,9 @@ func end_stroke():
 func finish_pointer(commit: bool):
 	if not dragging:return
 	if commit and not quick_eraser and tool in Paint.SHAPES:apply_shape(stroke_origin,last_cell)
+	if commit and not quick_eraser and tool=="Select":select_rect(stroke_origin,last_cell)
+	var paste_now:=commit and not quick_eraser and tool=="Paste"
+	var destination:=last_cell
 	dragging=false
 	pointer_source=-3
 	if not commit and tool=="Mount" and not quick_eraser:
@@ -691,8 +731,57 @@ func finish_pointer(commit: bool):
 		action_before={}
 		update_view("Mount move canceled.")
 		return
+	if paste_now:
+		action_before={}
+		paste_pixels(destination)
+		return
 	record(action_before)
 	action_before={}
+
+func rectangle_between(a: Vector2i,b: Vector2i) -> Rect2i:
+	var top:=Vector2i(mini(a.x,b.x),mini(a.y,b.y))
+	return Rect2i(top,Vector2i(absi(a.x-b.x)+1,absi(a.y-b.y)+1))
+
+func select_rect(a: Vector2i,b: Vector2i):
+	if not inside_board(a) or not inside_board(b):return
+	selection_rect=rectangle_between(a,b)
+	update_view("Selected %d x %d cells. Copy paint when ready."%[selection_rect.size.x,selection_rect.size.y])
+
+func selection_outline() -> Rect2i:
+	if tool!="Select":return Rect2i()
+	var anchor:=stroke_origin if dragging and not quick_eraser else shape_anchor
+	if inside_board(anchor) and inside_board(cursor):return rectangle_between(anchor,cursor)
+	return selection_rect
+
+func copy_pixels():
+	finish_pointer(false)
+	if not selection_rect.has_area():return
+	var copy: Dictionary={}
+	for i in draft.pixels:
+		var cell:=Vector2i(i%Livery.SIZE,int(float(i)/Livery.SIZE))
+		if selection_rect.has_point(cell):
+			copy[cell-selection_rect.position]=draft.pixels[i]
+	if copy.is_empty():
+		update_view("No painted pixels in that selection. Previous copy kept.")
+		return
+	clip_pixels=copy
+	pick_tool("Paste")
+	update_view("Copied %d painted pixels. Click the destination top-left cell."%clip_pixels.size())
+
+func can_paste(origin: Vector2i) -> bool:
+	if not inside_board(origin) or clip_pixels.is_empty():return false
+	for offset in clip_pixels:
+		if not Livery.on_hull(origin+offset,model):return false
+	return true
+
+func paste_pixels(origin: Vector2i):
+	if not can_paste(origin):
+		update_view("Paste blocked: every copied pixel must fit the hull.")
+		return
+	var before:=draft.duplicate(true)
+	for offset in clip_pixels:draft.pixels[Livery.cell_index(origin+offset)]=clip_pixels[offset]
+	record(before)
+	update_view("Pasted paint. Gear mounts stay fixed." if before!=draft else "Paint already matches the copied pixels.")
 
 func shape_points() -> Array[Vector2i]:
 	var origin:=stroke_origin if dragging and not quick_eraser else shape_anchor

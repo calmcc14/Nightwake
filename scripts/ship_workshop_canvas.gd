@@ -25,6 +25,17 @@ func _draw():
 		var ink:=Color(workshop.brush,.48)
 		for q in workshop.stamp_points():
 			draw_rect(Rect2(Vector2(q)*GRID,Vector2.ONE*GRID),ink)
+	var selected: Rect2i=workshop.selection_outline()
+	if selected.has_area():
+		draw_rect(Rect2(Vector2(selected.position)*GRID,Vector2(selected.size)*GRID),Color(0.4,0.9,1.0,.16))
+		draw_rect(Rect2(Vector2(selected.position)*GRID,Vector2(selected.size)*GRID),ICE,false,2)
+	if workshop.tool=="Paste" and workshop.inside_board(workshop.cursor):
+		var valid: bool=workshop.can_paste(workshop.cursor)
+		for offset in workshop.clip_pixels:
+			var q: Vector2i=workshop.cursor+offset
+			if workshop.inside_board(q):
+				var ink:=Color(workshop.clip_pixels[offset],.55) if valid else Color("#ff6666")
+				draw_rect(Rect2(Vector2(q)*GRID,Vector2.ONE*GRID),ink,valid,1)
 	if workshop.cursor.x>=0:
 		draw_rect(Rect2(Vector2(workshop.cursor)*GRID,Vector2.ONE*GRID),Color("#fff0ac"),false,2)
 	draw_rect(Rect2(0,0,BOARD,BOARD),ICE,false,1)
