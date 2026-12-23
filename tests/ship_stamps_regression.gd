@@ -48,7 +48,7 @@ func run():
 	await process_frame
 	var w=g.workshop
 	var cell:=Vector2i(18,16)
-	verify(w.gear_list.item_count==14,"Shelf shows all 14 stamps")
+	verify(w.gear_list.item_count==15,"Shelf shows achievement, starter and mission stamps")
 	verify(w.stamp_unlocked("Star") and w.stamp_unlocked("Moon"),"Free designs require no progress")
 	verify(w.stamp_unlocked("Comet"),"Previously earned achievement unlocks its stamp automatically")
 	verify(w.draft.mounts.has("Ballast plate") and w.draft.pixels.size()==1,"Existing mount and paint loaded intact")

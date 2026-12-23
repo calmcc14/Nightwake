@@ -3,6 +3,7 @@ extends RefCounted
 const Livery := preload("res://scripts/ship_livery.gd")
 const Canvas := preload("res://scripts/ship_workshop_canvas.gd")
 const Stamps := preload("res://scripts/ship_stamps.gd")
+const Cards := preload("res://scripts/ship_cards.gd")
 const Paint := preload("res://scripts/ship_paint_tools.gd")
 const PAINT_TOOLS := ["Pencil","Round brush","Chisel pen","Eraser","Fill","Eyedropper","Line","Rectangle","Ellipse","Recolor"]
 const COLORS := ["#eff2fe","#182235","#82f1e6","#5b86ff","#8d69ee","#f786b7","#ff685b","#ffce7a","#c1ee80","#39916a"]
@@ -46,6 +47,9 @@ var selected_stamp := "Star"
 var stamp_rotation := 0
 var stamp_size := 1
 var scale_btn: Button
+var mission_stamp_btn: Button
+var stamps_caption: Label
+var shelf_search: LineEdit
 var canvas: Node2D
 var board: Control
 var status: Label
@@ -216,6 +220,7 @@ func draw():
 	g.button("Gear mounts",gear_area,174,show_shelf.bind("gear"),shelf=="gear")
 	g.button("Stamps",gear_area+Vector2(184,0),176,show_shelf.bind("stamps"),shelf=="stamps")
 	var search := LineEdit.new()
+	shelf_search=search
 	search.position=gear_area+Vector2(0,56);search.size=Vector2(360,35)
 	search.placeholder_text="Find a stamp…" if shelf=="stamps" else "Find an item…";search.max_length=64
 	g.menu_parent.add_child(search)
@@ -232,8 +237,12 @@ func draw():
 		g.button("Rotate 90°",gear_area+Vector2(0,310),171,rotate_stamp).tooltip_text="Rotate stamp clockwise (R)"
 		scale_btn=g.button("Stamp size  /  %dx"%stamp_size,gear_area+Vector2(181,310),179,resize_stamp)
 		scale_btn.tooltip_text="Toggle 1x / 2x stamp size (X)"
-		var earned: Array=Stamps.SHELF.keys().filter(func(stamp): return stamp_unlocked(stamp))
-		g.caption("%d / %d collected  ·  R rotates  /  X changes size."%[earned.size(),Stamps.SHELF.size()],gear_area+Vector2(0,351),14,g.MUTED,false)
+		stamps_caption=g.caption("",gear_area+Vector2(0,351),14,g.MUTED,false)
+		mission_stamp_btn=g.button("Buy Aurora Crest",gear_area+Vector2(0,349),360,buy_mission_stamp)
+		mission_stamp_btn.add_theme_font_size_override("font_size",14)
+		mission_stamp_btn.size.y=27
+		mission_stamp_btn.tooltip_text="Permanently unlock this purely cosmetic stamp for this pilot. Uses earned mission credits only."
+		mission_stamp_btn.hide()
 	else:
 		gear_list.item_selected.connect(select_gear)
 		gear_list.item_activated.connect(select_gear)
@@ -338,7 +347,33 @@ func show_shelf(key: String):
 	update_view("Choose a stamp and a paint color." if key=="stamps" else "Choose which item to move.")
 
 func stamp_unlocked(name: String) -> bool:
+	if name==Stamps.MISSION_STAMP:return g.ship_cards.snapshot(seat).mission_stamp
 	return Stamps.unlocked(name,g.archive.profile.achievements)
+
+func buy_mission_stamp():
+	if shelf!="stamps" or selected_stamp!=Stamps.MISSION_STAMP or stamp_unlocked(selected_stamp):return
+	if g.ship_cards.buy_mission_stamp(seat):
+		populate_gear(shelf_search.text)
+		gear_list.grab_focus()
+		update_view("Aurora Crest unlocked for Pilot %02d. Place it on the hull."%(seat+1))
+	else:
+		update_view("Could not buy the stamp. Your credits are unchanged.")
+
+func refresh_mission_stamp():
+	if shelf!="stamps" or not is_instance_valid(mission_stamp_btn) or not is_instance_valid(stamps_caption):return
+	var locked:=selected_stamp==Stamps.MISSION_STAMP and not stamp_unlocked(selected_stamp)
+	var previous_visible:=mission_stamp_btn.visible
+	var previous_disabled:=mission_stamp_btn.disabled
+	mission_stamp_btn.visible=locked
+	stamps_caption.visible=not locked
+	var earned: Array=Stamps.names().filter(func(stamp): return stamp_unlocked(stamp))
+	stamps_caption.text="%d / %d collected  ·  R rotates  /  X changes size."%[earned.size(),Stamps.names().size()]
+	var balance: int=g.ship_cards.snapshot(seat).credits
+	mission_stamp_btn.text="Buy Aurora Crest: %d credits (%d available)"%[Cards.MISSION_STAMP_PRICE,balance]
+	mission_stamp_btn.disabled=balance<Cards.MISSION_STAMP_PRICE or g.ship_cards.read_only
+	if previous_visible!=locked or previous_disabled!=mission_stamp_btn.disabled:
+		var extras: Array[Control]=[shelf_search,gear_list]
+		g.setup_spatial_menu(extras)
 
 func stamp_points() -> Array[Vector2i]:
 	if tool!="Stamp" or not stamp_unlocked(selected_stamp) or cursor.x<0 or cursor.y<0 or cursor.x>=32 or cursor.y>=32:
@@ -351,6 +386,9 @@ func select_stamp(index: int):
 	selected_stamp=name
 	tool="Stamp"
 	if not stamp_unlocked(name):
+		if name==Stamps.MISSION_STAMP:
+			update_view("Aurora Crest is a permanent cosmetic. Complete a Daily Mission to earn credits.")
+			return
 		var row: Array=g.archive.achievement_row(need)
 		update_view("Locked: "+need+(" · "+row[3] if not row.is_empty() else ""))
 		return
@@ -368,14 +406,14 @@ func resize_stamp():
 func populate_gear(filter: String):
 	gear_list.clear()
 	if shelf=="stamps":
-		for name in Stamps.SHELF:
+		for name in Stamps.names():
 			if not filter.is_empty() and not name.to_lower().contains(filter.to_lower()): continue
 			var earned := stamp_unlocked(name)
 			var need := Stamps.requirement(name)
 			var n := gear_list.add_item(name if earned else name+"  ·  LOCKED",Stamps.icon(name,earned))
 			gear_list.set_item_metadata(n,name)
 			gear_list.set_item_custom_fg_color(n,g.WHITE if earned else g.MUTED)
-			gear_list.set_item_tooltip(n,"Ready to place." if earned else "Unlock: "+need)
+			gear_list.set_item_tooltip(n,"Ready to place." if earned else ("%d mission credits to unlock."%Cards.MISSION_STAMP_PRICE if name==Stamps.MISSION_STAMP else "Unlock: "+need))
 			if name==selected_stamp: gear_list.select(n)
 		return
 	for key in available_gear:
@@ -399,6 +437,7 @@ func update_view(message := ""):
 	if canvas!=null: canvas.queue_redraw()
 	if not is_instance_valid(status): return
 	if not message.is_empty(): status.text=message
+	refresh_mission_stamp()
 	var hex := "#"+brush.to_html(false)
 	var preset := COLORS.find(hex)
 	var color_name: String=COLOR_NAMES[preset] if preset>=0 else "Custom"

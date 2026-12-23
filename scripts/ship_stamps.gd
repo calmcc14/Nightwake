@@ -18,6 +18,15 @@ const SHELF := {
 	"Black Hole":["Beyond the veil",["..###..",".##.##.","##...##","#..#..#","##...##",".##.##.","..###.."]]
 }
 
+const MISSION_STAMP := "Aurora Crest"
+const MISSION_ROWS := ["...#...",".#.#.#.","..###..","###.###",".#####.","..#.#..","...#..."]
+
+static func names() -> Array:
+	return SHELF.keys()+[MISSION_STAMP]
+
+static func rows_for(name: String) -> Array:
+	return MISSION_ROWS if name==MISSION_STAMP else SHELF[name][1] if SHELF.has(name) else []
+
 static func requirement(name: String) -> String:
 	return String(SHELF[name][0]) if SHELF.has(name) else ""
 
@@ -26,8 +35,8 @@ static func unlocked(name: String, achievements: Dictionary) -> bool:
 
 static func points(name: String, center: Vector2i, rotation: int, scale: int, mirror: bool, model: String) -> Array[Vector2i]:
 	var result: Array[Vector2i]=[]
-	if not SHELF.has(name): return result
-	var rows: Array=SHELF[name][1]
+	var rows:=rows_for(name)
+	if rows.is_empty(): return result
 	var origin := Vector2i(floori(rows[0].length()*.5),floori(rows.size()*.5))
 	var used := {}
 	var length := clampi(scale,1,2)
@@ -47,7 +56,7 @@ static func points(name: String, center: Vector2i, rotation: int, scale: int, mi
 	return result
 
 static func icon(name: String, earned: bool) -> ImageTexture:
-	var rows: Array=SHELF[name][1]
+	var rows:=rows_for(name)
 	var image := Image.create_empty(24,24,false,Image.FORMAT_RGBA8)
 	var ink := Color("#87f1e7") if earned else Color("#737e95")
 	for y in rows.size():
