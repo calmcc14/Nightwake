@@ -149,6 +149,19 @@ func draw():
 	copy_draft_btn=g.button("Copy into draft",Vector2(918,38),176,copy_design_to_draft)
 	copy_draft_btn.tooltip_text="Replace only this draft. Undo is available; Save design writes it."
 	refresh_copy_buttons()
+	# Move the whole painted design one pixel without changing hardpoints.
+	for i in range(4):
+		var direction: Vector2i=[Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN][i]
+		var nudge: Button=g.button(["Nudge left","Nudge right","Nudge up","Nudge down"][i],Vector2(49+i*96,110),93,nudge_paint.bind(direction))
+		nudge.add_theme_font_size_override("font_size",13)
+		nudge.alignment=HORIZONTAL_ALIGNMENT_CENTER
+		for state in ["normal","hover","pressed","focus","disabled"]:
+			var style:=nudge.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+			style.content_margin_left=4
+			style.content_margin_right=4
+			nudge.add_theme_stylebox_override(state,style)
+		nudge.size.y=24
+		nudge.tooltip_text="Move all paint and stamps one pixel. If any paint would leave the hull, nothing moves. Undo works."
 	var wrap := Control.new()
 	board=wrap
 	wrap.position=Vector2(49,137);wrap.size=Vector2(384,384);wrap.clip_contents=true
@@ -481,6 +494,25 @@ func reset_mount():
 	draft.mounts.erase(selected_gear)
 	record(before)
 	update_view("Selected item returned to its default position.")
+
+func nudge_paint(direction: Vector2i):
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
+	if direction not in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]: return
+	if draft.pixels.is_empty():
+		update_view("Paint something before nudging the design.")
+		return
+	var shifted := {}
+	for i in draft.pixels:
+		var cell:=Vector2i(i%Livery.SIZE,int(float(i)/Livery.SIZE))+direction
+		if not Livery.on_hull(cell,model):
+			update_view("Nudge blocked: paint would leave the hull. No pixels changed.")
+			return
+		shifted[Livery.cell_index(cell)]=draft.pixels[i]
+	var before:=draft.duplicate(true)
+	draft.pixels=shifted
+	record(before)
+	update_view("Moved the paint one pixel. Gear mounts stay in place.")
 
 func clear_paint():
 	var before := draft.duplicate(true)

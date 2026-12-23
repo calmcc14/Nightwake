@@ -168,6 +168,34 @@ func run():
 	expect(w.draft.pixels.get(Livery.cell_index(b))==recolor_replacement,"Redo restores the recolor")
 	push_mouse(point(a),true);push_mouse(point(a),false)
 	expect(w.undo_stack.size()==recolor_count+1,"Replacing a color with itself does not add history")
+	var nudge_before: Dictionary=w.draft.duplicate(true)
+	var nudge_history:int=w.undo_stack.size()
+	var left:=button("Nudge left")
+	expect(left!=null and left.position.y+left.size.y<=137,"Nudge control sits outside the paint board")
+	for label in ["Nudge left","Nudge right","Nudge up","Nudge down"]:
+		var move_btn:=button(label)
+		var font:=move_btn.get_theme_font("font")
+		var rendered:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,move_btn.get_theme_font_size("font_size"))
+		expect(rendered.x<=move_btn.size.x-move_btn.get_theme_stylebox("normal").get_minimum_size().x,"Nudge label fits its actual button")
+	left.pressed.emit()
+	expect(w.draft.pixels.size()==nudge_before.pixels.size() and w.draft.pixels.get(Livery.cell_index(a+Vector2i.LEFT))==recolor_replacement,"Nudge left translates every painted pixel without clipping")
+	expect(w.draft.mounts==nudge_before.mounts and w.undo_stack.size()==nudge_history+1,"Nudge preserves mounts and records one step")
+	w.undo()
+	expect(w.draft==nudge_before,"Undo restores original paint positions")
+	w.redo()
+	expect(w.draft.pixels.get(Livery.cell_index(b+Vector2i.LEFT))==recolor_replacement,"Redo restores shifted paint")
+	button("Nudge right").pressed.emit()
+	expect(w.draft==nudge_before,"Opposite nudge restores the design")
+	var edge:=Vector2i.ZERO
+	for y in range(Livery.SIZE):
+		for x in range(Livery.SIZE):
+			var cell:=Vector2i(x,y)
+			if Livery.on_hull(cell,w.model) and not Livery.on_hull(cell+Vector2i.LEFT,w.model): edge=cell
+	w.draft.pixels[Livery.cell_index(edge)]=recolor_accent
+	var edge_before: Dictionary=w.draft.duplicate(true)
+	var edge_history:int=w.undo_stack.size()
+	left.pressed.emit()
+	expect(w.draft==edge_before and w.undo_stack.size()==edge_history and "blocked" in w.status.text,"A nudge crossing the hull is refused atomically")
 	w.clear_paint()
 	w.pick_tool("Pencil")
 	var t:=InputEventScreenTouch.new()
