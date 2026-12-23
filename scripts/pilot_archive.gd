@@ -877,6 +877,12 @@ func open_replay(index: int, from_results: bool, start_paused: bool=false, focus
 	replay_seek.scrubbed.connect(seek_fraction)
 	replay_seek.transport.connect(replay_shortcut)
 	replay_seek.pad_allowed=game.menu_pad_allowed
+	var markers:Array=ClipStore.hull_markers(clips[index])
+	replay_seek.set_hull_markers(markers)
+	var loss_count:int=markers.filter(func(m):return m.lost).size()
+	var gain_count:int=markers.filter(func(m):return m.gained).size()
+	var legend:String=("Kadlub (probki): V spadek %d / ^ wzrost %d" if game.polish_nightmare else "Sampled hull: V loss %d / ^ gain %d")%[loss_count,gain_count]
+	game.caption(legend,Vector2(32,502),13,game.MUTED,false)
 	game.ui.add_child(replay_seek)
 	replay_time_label=game.caption("",Vector2(702,518),19,game.WHITE)
 	replay_counter=game.caption("",Vector2(702,543),15,game.MUTED)

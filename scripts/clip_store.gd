@@ -70,3 +70,27 @@ static func write_verified(path: String, clips: Array) -> bool:
 	if DirAccess.rename_absolute(pending,path)==OK:return true
 	if rotated and not FileAccess.file_exists(path):DirAccess.rename_absolute(prior,path)
 	return false
+
+## Net hull changes between captured frames, not inferred hit/repair events.
+## Older clips already recorded hull in ship slot 4. Missing/malformed samples
+## and changing crew sizes are ignored rather than inventing a marker.
+static func hull_markers(clip:Dictionary) -> Array:
+	var markers:Array=[]
+	if float(clip.get("duration",0))<=0.0:return markers
+	var frames:Array=clip.get("frames",[])
+	for i in range(1,frames.size()):
+		var before:Array=frames[i-1].ships
+		var after:Array=frames[i].ships
+		if before.size()!=after.size():continue
+		var lost:=false
+		var gained:=false
+		for seat in after.size():
+			var a=before[seat][4]
+			var b=after[seat][4]
+			if typeof(a) not in [TYPE_INT,TYPE_FLOAT] or typeof(b) not in [TYPE_INT,TYPE_FLOAT]:continue
+			if not is_finite(float(a)) or not is_finite(float(b)):continue
+			lost=lost or float(b)<float(a)-0.00001
+			gained=gained or float(b)>float(a)+0.00001
+		if lost or gained:
+			markers.append({"fraction":clampf((float(frames[i].time)-float(clip.start))/float(clip.duration),0.0,1.0),"lost":lost,"gained":gained})
+	return markers

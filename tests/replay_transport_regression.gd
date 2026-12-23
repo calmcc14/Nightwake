@@ -45,7 +45,12 @@ func run():
 	a=g.archive
 	var gap:=.25
 	for i in 41:
-		g.age=10.+gap*i;g.pilots[0].p=Vector2(500.+i,440);a.capture()
+		g.age=10.+gap*i;g.pilots[0].p=Vector2(500.+i,440)
+		if i==12:g.pilots[0].hp-=1
+		if i==20:g.pilots[0].hp+=1
+		if i==32:
+			g.pilots[0].hp-=1;g.pilots[1].hp+=1
+		a.capture()
 	check(a.recent.size()==33 and is_equal_approx(float(a.recent[0].time),12.),"Rolling capture is exactly eight seconds, with both pilots")
 	input_key(KEY_F8)
 	check(a.clips.size()==1 and a.clips[0].frames.back().ships[0][0]==Vector2(540,440),"F8 saves a deep snapshot of the latest movement")
@@ -75,6 +80,19 @@ func run():
 	input_key(KEY_K);a.update_replay(.75)
 	check(is_equal_approx(a.replay_clock,2.),"Double-speed advances simulated time by exactly 2x")
 	var bar:Control=a.replay_seek
+	var markers:Array=bar.hull_markers
+	check(markers.size()==3 and is_equal_approx(markers[0].fraction,.125) and markers[0].lost and not markers[0].gained,"Legacy sampled hull loss marks the second sample rather than guessing hit time")
+	check(markers.size()==3 and is_equal_approx(markers[1].fraction,.375) and not markers[1].lost and markers[1].gained,"Hull increase marks only sampled gain")
+	check(markers.size()==3 and is_equal_approx(markers[2].fraction,.75) and markers[2].lost and markers[2].gained,"Simultaneous different pilot hull changes preserve both directions")
+	var saved_clips:Array=a.ClipStore.load_clips(a.clip_path())
+	check(a.ClipStore.hull_markers(saved_clips[0])==markers,"Existing clip disk format reconstructs identical markers after reload")
+	var invalid:Dictionary=saved_clips[0].duplicate(true)
+	invalid.frames[4].ships[0][4]="unknown"
+	check(a.ClipStore.hull_markers(invalid).size()==2,"Unknown sample cannot invent a loss marker")
+	var still:Dictionary=saved_clips[0].duplicate(true)
+	for f in still.frames:
+		f.ships[0][4]=3;f.ships[1][4]=3
+	check(a.ClipStore.hull_markers(still).is_empty(),"No hull change produces no markers")
 	var at:Vector2=bar.position+Vector2(12+(bar.size.x-24)*.75,bar.size.y*.5)
 	screen(6,at,true);screen(6,at,false)
 	check(a.replay_paused and is_equal_approx(a.replay_clock,6.) and a.replay_frame_index==24,"Touch seek pauses at the selected timeline position")

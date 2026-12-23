@@ -8,6 +8,7 @@ var fraction:=0.0
 var tint:=Color("#81e6f4")
 var finger:=-1
 var mouse_down:=false
+var hull_markers:Array=[]
 func _ready():
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	focus_mode=Control.FOCUS_NONE
@@ -15,6 +16,9 @@ func _ready():
 func set_fraction(v:float):
 	var n:=clampf(v,0.0,1.0)
 	if not is_equal_approx(fraction,n):fraction=n;queue_redraw()
+func set_hull_markers(markers:Array):
+	hull_markers=markers.duplicate(true)
+	queue_redraw()
 func scrub(point:Vector2):
 	scrubbed.emit(clampf((point.x-12.0)/maxf(1.0,size.x-24.0),0.0,1.0))
 func _input(e):
@@ -58,5 +62,12 @@ func _draw():
 	for i in range(9):
 		var x:=lerpf(start.x,end.x,i/8.0)
 		draw_line(Vector2(x,y+5),Vector2(x,y+10),Color("#94a5b1"),1)
+	# Distinct locations and triangle directions keep changes readable without color.
+	for marker in hull_markers:
+		var x:=lerpf(start.x,end.x,float(marker.fraction))
+		if marker.lost:
+			draw_colored_polygon(PackedVector2Array([Vector2(x-4,y-17),Vector2(x+4,y-17),Vector2(x,y-8)]),Color("#ffad88"))
+		if marker.gained:
+			draw_colored_polygon(PackedVector2Array([Vector2(x-4,y+19),Vector2(x+4,y+19),Vector2(x,y+11)]),Color("#8ef3cf"))
 	draw_circle(elapsed,7,tint)
 	draw_circle(elapsed,3,Color("#101923"))
