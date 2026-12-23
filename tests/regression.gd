@@ -1183,7 +1183,7 @@ func check_dock_offers(game):
 	check(game.pilot_menu_buttons[0][0].disabled and not game.pilot_menu_buttons[0][1].disabled, "An unaffordable offer still has an active Lock button")
 	game.confirm_pilot_row(0)
 	check(lead.locked_items==[item] and wing.locked_items.is_empty() and lead.wallet==wallet, "Locking is free and belongs to the selecting pilot")
-	check(game.pilot_menu_buttons[0][1].text=="Unlock", "A locked offer displays Unlock")
+	check(game.pilot_menu_buttons[0][1].text=="Release", "A reserved offer displays Release")
 	game.confirm_pilot_row(0)
 	check(lead.locked_items.is_empty(), "Unlock releases the offer")
 	game.confirm_pilot_row(0)
