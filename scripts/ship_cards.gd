@@ -205,16 +205,35 @@ static func _day_ok(value) -> bool:
 static func mission(day: String="") -> Dictionary:
 	if day.is_empty():day=Time.get_date_string_from_system(true)
 	if not _day_ok(day):return {}
-	var rotation:=posmod(int(Time.get_unix_time_from_datetime_string(day+"T00:00:00")/86400.0),3)
+	var utc_day:=int(Time.get_unix_time_from_datetime_string(day+"T00:00:00")/86400.0)
 	var templates: Array=[
 		{"description":"Flight Score: finish with 600 points","score_goal":600,"crystals_goal":0,"require_win":false},
 		{"description":"Crystal Sweep: collect 20 crystals in a flight","score_goal":0,"crystals_goal":20,"require_win":false},
 		{"description":"Victory Run: win with 500 points","score_goal":500,"crystals_goal":0,"require_win":true}
 	]
+	var rotation:=posmod(utc_day,templates.size())
+	# Select the expanded schedule by the UTC date itself, never the build or
+	# save's version. Historical receipts and ongoing flights retain exactly
+	# the objective they launched with; host/guest resolve the same day.
+	var expansion_day:=int(Time.get_unix_time_from_datetime_string("2026-12-24T00:00:00")/86400.0)
+	if utc_day>=expansion_day:
+		templates=[
+			{"description":"Salvage Run: finish with 300 points and 10 crystals","score_goal":300,"crystals_goal":10,"require_win":false},
+			templates[0],
+			{"description":"Victory Harvest: win after collecting 12 crystals","score_goal":0,"crystals_goal":12,"require_win":true},
+			templates[1],
+			{"description":"Crystal Runner: finish with 450 points and 15 crystals","score_goal":450,"crystals_goal":15,"require_win":false},
+			templates[2],
+			{"description":"All-Round Ace: win with 600 points and 20 crystals","score_goal":600,"crystals_goal":20,"require_win":true}
+		]
+		rotation=posmod(utc_day-expansion_day,templates.size())
 	var out: Dictionary=templates[rotation].duplicate(true)
 	out.day=day
 	out.reward=MISSION_REWARD
 	return out
+
+static func _mission_met(objective: Dictionary, score: int, crystals: int, won: bool) -> bool:
+	return not objective.is_empty() and score>=objective.score_goal and crystals>=objective.crystals_goal and (not objective.require_win or won)
 
 func mission_claimed(seat: int, day: String="") -> bool:
 	if not _seat_ok(seat):return false
@@ -225,7 +244,7 @@ func complete_mission(seat: int, run_id: String, day: String, score: int, crysta
 	if read_only or not _seat_ok(seat) or not _token_ok(run_id) or day!=Time.get_date_string_from_system(true) or score<0 or crystals<0:return false
 	var objective:=mission(day)
 	var record: Dictionary=_data.seats[seat]
-	if objective.is_empty() or score<objective.score_goal or crystals<objective.crystals_goal or (objective.require_win and not won):return false
+	if not _mission_met(objective,score,crystals,won):return false
 	if record.missions.has(day) or run_id in record.missions.values() or record.missions.size()>=MAX_RECORDS or record.credits+MISSION_REWARD>MAX_CREDITS:return false
 	var next:=_data.duplicate(true)
 	next.seats[seat].credits+=MISSION_REWARD
