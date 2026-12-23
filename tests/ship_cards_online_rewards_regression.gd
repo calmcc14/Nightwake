@@ -75,16 +75,21 @@ func _run_checks():
 	var before_third:=count(third,"Bastion")
 	var before_host:=count(host,"Interceptor")
 	host.score=1500
-	for q in host.pilots:q.collection_stats={"crystals":40}
+	for slot in host.pilots.size():host.pilots[slot].collection_stats={"crystals":40+slot}
 	# Deterministic authoritative completion fixture. Combat tests verify actual Warden.
 	host.boss_arrived=true;host.swarm.clear()
 	host.finish(true)
 	if not await wait_for(func():return guest.state=="results" and third.state=="results"):check(false,"Results shared");_done();return
 	check(count(guest,"Firefly")==before_guest+1 and count(third,"Bastion")==before_third+1 and count(host,"Interceptor")==before_host+1,"All participating pilots earn own flown hull")
+	var day:String=host.run_mission_day
 	for d in players:
 		check(d.ship_cards.snapshot(0).credits==d.ShipCards.MISSION_REWARD,"Real authoritative completed mission grants local credits")
+		var slot:int=0 if d==host else d.online_pilot
+		var latest:Dictionary=d.daily_missions.last_completed(0,day)
+		check(latest.get("score",-1)==1500 and latest.get("crystals",-1)==40+slot and latest.get("won",false),"Latest daily briefing uses shared flight score and this device's personal crystals, not another pilot's")
 		for i in range(1,4):
 			check(d.ship_cards.snapshot(i).credits==0 and d.ship_cards.snapshot(i).counts.values().all(func(n):return n==0),"Remote crew never writes another local seat")
+			check(d.daily_missions.last_completed(i,day).is_empty(),"No daily briefing progress leaked into another local seat")
 	check(packets.size()==2 and packets.guest.binding.profile==guest.online.profile_id and packets.third.binding.profile==third.online.profile_id and not bad_packet,"Only owner receives final run receipt")
 	check(guest.result_view.get("earned_ship_cards",[]).has("P1: Firefly") and third.result_view.get("earned_ship_cards",[]).has("P1: Bastion"),"Guests see their own real card awards")
 	# Force another reliable result revision as a reconnect/retransmit analogue,
@@ -109,5 +114,7 @@ func _run_checks():
 	if not await wait_for(func():return guest.state=="results" and third.state=="results"):check(false,"Abort results");_done();return
 	check(count(guest,"Firefly")==before_guest+1 and count(third,"Bastion")==before_third+1,"Aborted attempt yields no further cards")
 	check(guest.ship_cards.snapshot(0).credits==guest.ShipCards.MISSION_REWARD and third.ship_cards.snapshot(0).credits==third.ShipCards.MISSION_REWARD,"Aborted attempt yields no extra credits")
+	for d in players:
+		check(d.daily_missions.last_completed(0,day).get("score",-1)==1500,"Abandoned flight cannot replace the latest eligible daily briefing")
 	for d in players:d.online.close()
 	_done()

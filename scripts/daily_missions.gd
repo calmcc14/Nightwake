@@ -23,13 +23,41 @@ func last_completed(pilot:int,day:String)->Dictionary:
 	var last:Dictionary=latest.get(pilot,{})
 	return last.duplicate(true) if last.get("day","")==day else {}
 
+static func next_reset_countdown(unix_seconds:float)->String:
+	# Unix time has UTC whole-day boundaries. The game clock is not used.
+	var seconds:=86400-posmod(int(floor(unix_seconds)),86400)
+	return "%02d:%02d:%02d"%[int(seconds/3600.0),int((seconds%3600)/60.0),seconds%60]
+
+func reset_caption()->String:
+	return "Next reset in "+next_reset_countdown(Time.get_unix_time_from_system())+"  /  UTC midnight"
+
+func tick_reset(caption:Label,shown_day:String):
+	if not is_instance_valid(caption) or game.state!="daily_missions":return
+	if shown_day!=game.ship_cards.mission().get("day",""):
+		# Redraw the actual new objective/claim state, not just the countdown.
+		# Keep keyboard/controller focus on the same action through rollover.
+		var focused:Control=game.get_viewport().gui_get_focus_owner()
+		var action:String=focused.get_meta("daily_action","") if is_instance_valid(focused) else ""
+		draw()
+		if not action.is_empty():game.focus_menu_control("daily_action",action)
+		return
+	caption.text=reset_caption()
+
+func numeric_progress(name:String,goal:int,actual:int,has_result:bool)->String:
+	var remaining:=maxi(0,goal-actual)
+	return "%s: %s / %d   |   %s"%[name,str(actual) if has_result else "--",goal,"Met" if remaining==0 else "Need %d more"%remaining]
+
 func objective_lines(mission:Dictionary,last:Dictionary)->Array[String]:
 	var lines:Array[String]=[]
 	var scored:int=mission.get("score_goal",0)
 	var harvested:int=mission.get("crystals_goal",0)
-	if scored>0:lines.append("Score: %s / %d"%["--" if last.is_empty() else str(last.score),scored])
-	if harvested>0:lines.append("Crystals recovered: %s / %d"%["--" if last.is_empty() else str(last.crystals),harvested])
-	if mission.get("require_win",false):lines.append("Campaign victory: %s"%("Not attempted" if last.is_empty() else "Yes" if last.won else "No"))
+	var has_result:=not last.is_empty()
+	# Co-op uses the actual shared flight score; recovered crystals belong to
+	# this pilot. Neither metric is a live reading or accumulating daily total.
+	if scored>0:lines.append(numeric_progress("Flight score",scored,int(last.get("score",0)),has_result))
+	if harvested>0:lines.append(numeric_progress("Your crystals",harvested,int(last.get("crystals",0)),has_result))
+	if mission.get("require_win",false):
+		lines.append("Campaign victory: "+("Yes   |   Met" if last.get("won",false) else "No   |   Win required" if has_result else "--   |   Win required"))
 	return lines
 
 func show(pilot:=0):
@@ -55,6 +83,13 @@ func draw():
 	g.draw_menu_background(.95)
 	line("Daily Missions",Vector2(56,61),43,g.WHITE,"title")
 	line("PILOT %02d   /   %s UTC   /   Resets at 00:00 UTC"%[seat+1,day],Vector2(57,121),17,g.MUTED,"day")
+	var reset:Label=line(reset_caption(),Vector2(57,144),16,g.ICE,"reset")
+	# The timer belongs to the label, so leaving/redrawing this menu frees it.
+	var timer:=Timer.new()
+	timer.wait_time=1.0
+	reset.add_child(timer)
+	timer.timeout.connect(tick_reset.bind(reset,day))
+	timer.start()
 	g.menu_card(Rect2(56,167,1039,321),g.GOLD if claimed else g.ICE)
 	line(mission.get("description","Today's mission"),Vector2(78,184),22,g.WHITE,"description")
 	line("Reward: %d mission credits"%int(mission.get("reward",0)),Vector2(78,224),19,g.GOLD,"reward")
@@ -65,8 +100,8 @@ func draw():
 	for value in objective_lines(mission,last):
 		line(value,Vector2(78,y),19,g.ICE,"objective")
 		y+=29
-	line("Credits are earned automatically once per UTC day per pilot.",Vector2(56,503),17,g.MUTED,"rules")
-	line("Abandoned flights, online play and practice do not earn mission credits.",Vector2(56,528),17,g.MUTED,"eligible")
+	line("Credits are earned once per UTC day per pilot in eligible solo, local and online co-op flights.",Vector2(56,503),16,g.MUTED,"rules")
+	line("Abandoned flights, fixed-score formats and practice do not count. Co-op uses shared flight score and your crystals.",Vector2(56,528),16,g.MUTED,"eligible")
 	g.button("Back to Ship Cards",Vector2(56,568),300,leave,true).set_meta("daily_action","back")
 	g.button("Refresh mission",Vector2(373,568),260,draw).set_meta("daily_action","refresh")
 	g.setup_spatial_menu()
