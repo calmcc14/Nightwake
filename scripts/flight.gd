@@ -103,7 +103,8 @@ var GOODS = {
 	"Anchor plating": [13, "+0.30s dash shield; move 6% slower."],
 	"Siphon coil": [11, "+50% crystal income (cap +100%); rail interval +15%."],
 	"Focusing iris": [12, "+1 rail pierce; -30 rail reach."],
-	"Interdictor drone": [15, "Intercepts up to 2 nearby enemy shots every 7.5s."]
+	"Interdictor drone": [15, "Intercepts up to 2 nearby enemy shots every 7.5s."],
+	"Cryo drone": [13, "Freezes up to 3 nearby enemy shots for 2s every 8s."]
 }
 const Catalog = preload("res://scripts/item_catalog.gd")
 const PATHS = {
@@ -3324,7 +3325,7 @@ func refresh_fittings(q: Dictionary):
 		var interval: float = config.back()
 		# Identical support drones take alternating turns, even when purchased at separate docks.
 		var due: float=previous.get(key,age+interval)
-		if not buddy[2] and buddy[3]==1 and buddy[1] in ["rate","shield","reach","intercept"]:
+		if not buddy[2] and buddy[3]==1 and buddy[1] in ["rate","shield","reach","intercept","cryo"]:
 			var lead: float=clocks.get("%s:0"%buddy[0],age+interval)
 			if not previous.has(key) or is_equal_approx(due,lead):
 				due=age+fposmod(lead-age+interval*.5,interval)
@@ -3344,7 +3345,7 @@ func update_companions(pilot: int):
 		var point := Collection.orbit_position(q,index,age)
 		if companion_action(q,pilot,buddy,point):
 			q.companion_due[key]=age+interval
-			if not buddy[2] and buddy[1] in ["rate","shield","reach","intercept"]:
+			if not buddy[2] and buddy[1] in ["rate","shield","reach","intercept","cryo"]:
 				# Migrates already-synchronized old saves and keeps paired buffs distinct after a revive.
 				var other: String="%s:%d"%[buddy[0],1-int(buddy[3])]
 				if q.companion_due.has(other): q.companion_due[other]=maxf(q.companion_due[other],age+interval*.5)
@@ -3381,6 +3382,13 @@ func companion_action(q: Dictionary, pilot: int, buddy: Array, point: Vector2) -
 			# Keep the charge ready until there is a live enemy shot in the owner's vicinity.
 			if not threats.any(func(b): return b.left>0 and (b.p as Vector2).distance_squared_to(q.p)<=115.0*115.0): return false
 			wing_clear_shots(q.p,115.0,2)
+		"cryo":
+			var nearby: Array=threats.filter(func(b):return b.left>0 and b.get("ice",0.0)<=0 and q.p.distance_squared_to(b.p)<=135.0*135.0)
+			if nearby.is_empty(): return false
+			nearby.sort_custom(func(a,b):return q.p.distance_squared_to(a.p)<q.p.distance_squared_to(b.p))
+			for ix in mini(3,nearby.size()):
+				nearby[ix].ice=2.0
+				weapon_traces.append({"p":nearby[ix].p,"radius":10.0,"life":.25,"color":tint})
 		"shield":
 			q.shield=maxf(q.shield,.8)
 			if linked: wing_clear_shots(q.p,98.0,1)
@@ -4573,7 +4581,7 @@ func restock(pilot=0):
 	if run_mode=="Daily Flight" and entry.cost==4 and planned_round() in [2,3,4]:
 		var daily_rng := RandomNumberGenerator.new()
 		daily_rng.seed=run_seed+4501
-		var common := GOODS.keys().filter(func(key):return key not in ["Lens drone","Anchor plating","Siphon coil","Focusing iris","Interdictor drone"] and (GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key))))
+		var common := GOODS.keys().filter(func(key):return key not in ["Lens drone","Anchor plating","Siphon coil","Focusing iris","Interdictor drone","Cryo drone"] and (GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key))))
 		var daily_items := FlightModes.sample(daily_rng,common,12)
 		var start := (planned_round()-2)*4
 		for key in daily_items.slice(start,start+4):
@@ -4621,7 +4629,7 @@ func restock(pilot=0):
 
 func equipment_available(key: String, pilot: int) -> bool:
 	# Preserve the established fixed competition shop pools.
-	if key in ["Lens drone","Anchor plating","Siphon coil","Focusing iris","Interdictor drone"]: return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
+	if key in ["Lens drone","Anchor plating","Siphon coil","Focusing iris","Interdictor drone","Cryo drone"]: return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
 	if Collection.GOODS.has(key):
 		return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE] and key in pilots[pilot].get("collection_items",[])
 	if GOODS[key].size()<4: return true

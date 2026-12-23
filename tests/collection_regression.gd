@@ -265,6 +265,38 @@ func run():
 	game.trade_in("Interdictor drone",0)
 	game.trade_in("Interdictor drone",0)
 	check(not q.cargo.has("Interdictor drone") and not q.companions.any(func(b):return b[0]=="Interdictor drone") and not q.companion_due.has("Interdictor drone:0"),"Selling removes interceptor and cooldown")
+	# Cryo drone freezes instead of erasing shots; spent and already frozen bullets are ignored.
+	check(ordinary_roll_has("Cryo drone"),"Cryo drone appears in ordinary stock")
+	q.wallet=100
+	game.dock[0].stock=["Cryo drone"]
+	game.show_shop()
+	var cryo: Button=game.buttons.filter(func(b):return b.get_meta("dock_action",[])==[0,"buy","Cryo drone"])[0]
+	check(cryo.icon!=null and C.category("Cryo drone",game.GOODS)=="shield","Cryo drone has icon and Shield fitting")
+	var cryo_price:int=game.price_for("Cryo drone",0)
+	cryo.pressed.emit()
+	check(q.wallet==100-cryo_price and q.cargo.get("Cryo drone",0)==1 and q.companions.any(func(b):return b[0]=="Cryo drone"),"Cryo purchase deploys companion")
+	game.age=float(q.companion_due["Cryo drone:0"])
+	for key in q.companion_due:
+		if key!="Cryo drone:0":q.companion_due[key]=game.age+100
+	game.threats=[{"p":q.p+Vector2(140,0),"left":3.0},{"p":q.p,"left":0.0},{"p":q.p+Vector2(5,0),"left":3.0,"ice":1.0}]
+	game.update_companions(0)
+	check(is_equal_approx(q.companion_due["Cryo drone:0"],game.age),"No eligible threat does not consume charge")
+	for n in [20,40,60,100]:
+		game.threats.append({"p":q.p+Vector2(n,0),"left":3.0})
+	game.update_companions(0)
+	check(game.threats[3].ice==2.0 and game.threats[4].ice==2.0 and game.threats[5].ice==2.0 and not game.threats[6].has("ice"),"Three nearest live shots freeze; fourth remains active")
+	check(game.threats[2].ice==1.0 and game.threats[3].left==3.0 and is_equal_approx(q.companion_due["Cryo drone:0"],game.age+8.0),"Existing ice preserved; shot lifetime unchanged; recharge 8s")
+	game.threats.clear()
+	game.dock[0].stock=["Cryo drone"]
+	game.buy("Cryo drone")
+	check(q.cargo.get("Cryo drone",0)==2 and not is_equal_approx(q.companion_due["Cryo drone:0"],q.companion_due["Cryo drone:1"]),"Cryo drones stagger pulses")
+	game.save_flight()
+	game.restore_flight(game.FlightSave.read(game.settings_path,false))
+	q=game.pilots[0]
+	check(q.cargo.get("Cryo drone",0)==2 and q.companion_due.has("Cryo drone:1"),"Cryo drones and cooldowns survive checkpoint")
+	game.trade_in("Cryo drone",0)
+	game.trade_in("Cryo drone",0)
+	check(not q.cargo.has("Cryo drone") and not q.companion_due.has("Cryo drone:0"),"Selling clears Cryo drone")
 	game.kills=350
 	game.score=3400
 	game.best_chain=25
@@ -372,6 +404,7 @@ func run():
 		game.run_mode=fixed_mode
 		check(not game.equipment_available("Focusing iris",0),"Fixed competition excludes Focusing iris: "+fixed_mode)
 		check(not game.equipment_available("Interdictor drone",0),"Fixed competition excludes Interdictor: "+fixed_mode)
+		check(not game.equipment_available("Cryo drone",0),"Fixed competition excludes Cryo drone: "+fixed_mode)
 	game.run_mode="Daily Flight"
 	var reloaded = Scene.instantiate()
 	reloaded.settings_path=game.settings_path

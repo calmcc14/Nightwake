@@ -569,6 +569,10 @@ func draw_companions(q: Dictionary, offset: Vector2, at: float):
 				draw_line(Vector2(0,-3),Vector2(0,3),INK,1.8,true)
 			"shield":
 				draw_arc(Vector2.ZERO,8.6,-1.25,1.25,10,tint,1.5,true)
+			"cryo":
+				for angle in [0.0,PI/3.0,2.0*PI/3.0]:
+					var arm:=Vector2.RIGHT.rotated(angle)*5.5
+					draw_line(-arm,arm,WHITE,1.6,true)
 			"intercept":
 				draw_line(Vector2(5,-8),Vector2(9,-3),tint,1.8,true)
 				draw_line(Vector2(9,3),Vector2(5,8),tint,1.8,true)
