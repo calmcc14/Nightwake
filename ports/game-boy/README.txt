@@ -33,15 +33,19 @@ Modes (both cable Versus and Score Trial) keep their fair stock Rail ship.
 
 4.9 SOLO SCORE TRIAL
 At the title, press A twice to reach LINK VS / SOLO TRIAL. Press Start to
-open Race Modes. Choose Start for a 60-second solo score trial, or A/B
-to host/join an actual two-system cable race. Hold A for rail, B to dash.
+open Race Modes. Up/Down switches the solo duration between the default
+60-second Score Trial and a 30-second Score Sprint. Start launches the
+selected solo mode; A/B still host/join a 60-second two-system cable race.
+Hold A for rail, B to dash.
 Score 10, 15, 20 or 25 points per enemy. Losing your hull respawns your
 ship after two seconds; points remain. There is no opponent/pressure in
-solo. Start pauses the timer. While paused, Start resumes, A starts a fresh
-60-second attempt immediately, or B leaves without recording that attempt.
+solo. Start pauses the timer. While paused, Start resumes, A offers a
+confirmed restart at the selected duration, or B leaves without recording
+that attempt.
 Restarting resets the score and respawn timer, but retains your session best.
 Beat your own session best; A rematches after time is up, Start returns to
-Race Modes. Best lasts until power-off/reset; no change to campaign saves.
+Race Modes. Each duration has its own session best until power-off/reset;
+no change to campaign saves.
 
 4.8 WING LINK: COMPLEMENTARY FITTINGS
 Your campaign ship has one paid-gear rebate per run. Rail pairs power

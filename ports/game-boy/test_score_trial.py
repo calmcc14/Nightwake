@@ -64,17 +64,34 @@ def run(get,put,word,block,tap,frame,row,picture):
  assert not get('cooldown') and not get('respawn') and row(17)[8:16]=='DASH RDY',(get('cooldown'),get('respawn'),row(17))
  tap('start');tap('b');assert get('state')==7 and not get('score_trial') and not get('link_role') and word('trial_best')==20
  assert 'SOLO BEST 0020' in row(16)
+ # D-pad selects the independently scored 30-second Sprint without changing standard.
+ tap('up');assert get('trial_short')==1 and '30S SPRINT' in row(12) and '30S BEST ----' in row(16)
+ tap('start');assert get('state')==1 and get('seconds')==30 and get('score_trial') and not get('link_role')
+ assert word('trial_best')==20 and word('sprint_best')==0 and 'BEST  0000' in row(0)
+ block('foe',25,[80,84,1,1,0]+[0]*20);put('px',80);put('py',105);put('facing',0);put('gun',0)
+ tap('a');frame(7);assert word('score')==15
+ tap('start');assert 'SOLO SCORE SPRINT' in row(6);sec=get('seconds');frame(180);assert get('seconds')==sec
+ tap('a');tap('a');assert get('state')==1 and get('seconds')==30 and word('score')==0
+ block('foe',25,[80,84,1,1,0]+[0]*20);put('px',80);put('py',105);put('facing',0);put('gun',0)
+ tap('a');frame(7);assert word('score')==15
+ frame(30*60+125);assert get('state')==13 and word('sprint_best')==15 and word('trial_best')==20
+ assert 'SCORE SPRINT' in row(3) and 'NEW SESSION BEST' in row(5)
+ tap('start');assert get('state')==7 and '30S BEST 0015' in row(16)
+ # Host/Join always retain the standard 60 second contest, even with Sprint selected.
+ tap('a');assert get('state')==8 and get('link_role')==1 and get('seconds')==60
+ tap('b');assert get('state')==7
+ tap('down');assert not get('trial_short') and 'SOLO BEST 0020' in row(16)
  tap('a');assert get('state')==8 and get('link_role')==1,'Host is still a real cable handshake'
  tap('b');assert get('state')==7
  tap('b');assert get('state')==8 and get('link_role')==2,'Join still waits for a real peer'
  tap('b');tap('select');tap('a');assert get('state')==0 and get('route')==0
- print('PASS: real-time solo trial: 60 seconds of emulator VBlanks, actual rail points, no rival/serial/pressure, pause freezes countdown and respawn, scored results and session best, pause restart clears score/respawn without touching progress, rematch, clean abort, campaign progress untouched, original Host and Join available.')
+ print('PASS: real-time solo trial: 60 seconds of emulator VBlanks, actual rail points, no rival/serial/pressure, pause freezes countdown and respawn, scored results and session best, pause restart clears score/respawn without touching progress, rematch, clean abort, campaign progress untouched, 30s Sprint separate best, real timer and restart, original Host and Join available.')
 if '--gba' in sys.argv:
  sys.argv.remove('--gba');import advance_test_api as a
  a.boot();a.frame(110)
  def row(y):return ''.join(chr(a.readb(0,0x0600f800+(32*(y+1)+x+5)*2)) for x in range(20))
  run(lambda n:a.r(0,n),lambda n,v:a.w(0,n,v),lambda n,v=None:a.word(0,n,v),lambda n,size,data=None:a.block(0,n,size,data),
-     lambda k:a.tap(0,{'start':a.START,'select':a.SEL,'a':a.A,'b':a.BTN_B}[k]),a.frame,row,a.screenshot)
+     lambda k:a.tap(0,{'start':a.START,'select':a.SEL,'a':a.A,'b':a.BTN_B,'up':a.UP,'down':a.DOWN}[k]),a.frame,row,a.screenshot)
 else:
  import test_gb as g
  with tempfile.TemporaryDirectory() as td:

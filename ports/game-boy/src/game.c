@@ -50,7 +50,9 @@ u16 clean_medals;
 u8 card_value[2],card_gen[2],card_bank[2],card_selected,card_note;
 /* A disconnected score attack. No peer, no campaign save, no cable I/O. */
 u8 score_trial,trial_record,trial_restart_confirm;
-u16 trial_best,trial_paused_at;
+u16 trial_best,trial_paused_at,sprint_best;
+u8 trial_short;
+static u16 trial_high(void){return trial_short?sprint_best:trial_best;}
 /* Volatile and opt-in: never stored in the player's battery save. */
 u8 parcel, freight_paid, circuit, winglink;
 #include "wing_link.h"
@@ -148,7 +150,7 @@ static void draw(void){
  memset(line,32,20);pos=0;
  if(state==FLIGHT){
   if(route==2){
-   str(score_trial?"PTS ":"YOU ");num(score,4);pos=10;str(score_trial?"BEST  ":"RIVAL ");num(score_trial?trial_best:peer_score,4);row(0);
+   str(score_trial?"PTS ":"YOU ");num(score,4);pos=10;str(score_trial?"BEST  ":"RIVAL ");num(score_trial?trial_high():peer_score,4);row(0);
    str("TIME ");num(seconds,2);pos=8;if(score_trial)str(cooldown||respawn?"DASH ---":"DASH RDY");else{str("SURGE ");num(handicap,1);}pos=16;str("HP ");num(hull,1);row(17);
   }else {hp_line(hull);stage_line();}
   if(dirty==2){
@@ -210,13 +212,13 @@ static void draw(void){
    text(13,1,"A: RECALL TO TITLE");text(14,1,"SELECT: SAVE SETUP");text(16,1,"B: BACK");
   }
  }else if(state==TRIAL_RESULT){
-  text(3,4,"SCORE TRIAL");
+  text(3,4,trial_short?"SCORE SPRINT":"SCORE TRIAL");
   text(5,2,trial_record?"NEW SESSION BEST":"TIME IS UP");
   pos=3;str("POINTS   ");num(score,4);row(8);
-  pos=1;str("SESSION BEST ");num(trial_best,4);row(10);
-  if(trial_best&&!trial_record){
-   if(score==trial_best)text(11,1,"MATCHED BEST");
-   else {pos=1;num(trial_best-score,4);str(" BEHIND BEST");row(11);}
+  pos=1;str("SESSION BEST ");num(trial_high(),4);row(10);
+  if(trial_high()&&!trial_record){
+   if(score==trial_high())text(11,1,"MATCHED BEST");
+   else {pos=1;num(trial_high()-score,4);str(" BEHIND BEST");row(11);}
   }
   text(13,1,"A: TRY AGAIN");
   text(15,1,"START: MODE MENU");
@@ -226,9 +228,9 @@ static void draw(void){
    text(5,0,"60 SEC - HIGH SCORE");
    text(7,0,"FALL BEHIND TO GET");
    text(8,0,"MORE TARGETS");
-   text(11,2,"A: HOST  B: JOIN");text(12,1,"START: SOLO TRIAL");
+   text(10,1,"UP/DOWN: SOLO TIME");text(11,2,"A: HOST  B: JOIN");text(12,1,trial_short?"START: 30S SPRINT":"START: SOLO TRIAL");
    text(14,2,"SELECT: TITLE");
-   pos=1;str("SOLO BEST ");if(trial_best)num(trial_best,4);else str("----");row(16);
+   pos=1;str(trial_short?"30S BEST ":"SOLO BEST ");if(trial_high())num(trial_high(),4);else str("----");row(16);
   }else if(state==LINK_WAIT){
    text(5,2,link_role==LINK_HOST?"HOST PILOT":"GUEST PILOT");
    text(8,0,peer_ready?"RIVAL CONNECTED":"WAITING FOR RIVAL");
@@ -293,7 +295,7 @@ static void draw(void){
    text(10,2,"A: RESTART");
    text(12,2,"B/START: CANCEL");
   }else {
-  if(score_trial){text(6,3,"SOLO SCORE TRIAL");pos=3;str("TIME ");num(seconds,2);row(7);}
+  if(score_trial){text(6,3,trial_short?"SOLO SCORE SPRINT":"SOLO SCORE TRIAL");pos=3;str("TIME ");num(seconds,2);row(7);}
   if(route==1){pos=1;line[pos++]=25+circuit;str(" ");str(circuit_label[circuit]);str(" CIRCUIT");row(6);pos=1;str(bosses[sec()]);row(7);}
   if(!route)text(6,1,clean_flight?"ACE BOUNTY: ACTIVE":"ACE BOUNTY: MISSED");if(parcel&&!route)text(7,1,"PARCEL ABOARD");text(8,2,"START: RESUME");text(10,2,score_trial?"A: RESTART TRIAL":"A: FIRE  B: DASH");
   text(12,2,score_trial?"B: LEAVE TRIAL":"B: ABORT TO TITLE");text(14,1,"D-PAD: MOVE");
@@ -724,7 +726,8 @@ void main(void){
     else if(!route){code_choice=unlocked;scene(CODE);}
    }
   }else if(state==LINK_MENU){
-   if(press&J_START)trial_begin(frame_clock());
+   if(press&(J_UP|J_DOWN)){trial_short^=1;dirty=1;}
+   else if(press&J_START)trial_begin(frame_clock());
    else if(press&J_A)vs_enter(LINK_HOST);
    else if(press&J_B)vs_enter(LINK_JOIN);
    else if(press&J_SELECT)scene(TITLE);

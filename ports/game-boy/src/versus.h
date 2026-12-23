@@ -19,8 +19,8 @@ static void vs_start(u16 now){
 }
 static void vs_finish(void){
  if(score_trial){
-  trial_record=score>trial_best;
-  if(trial_record)trial_best=score;
+  trial_record=score>trial_high();
+  if(trial_record){if(trial_short)sprint_best=score;else trial_best=score;}
   scene(TRIAL_RESULT);sound(3);return;
  }
  link_phase=LP_FINAL;
@@ -102,7 +102,7 @@ static void vs_service(u16 now){
 /* Reuse the actual link arena simulation; never open a serial connection or
    synthesize a rival score. Keep trial records in RAM, separate from SRAM. */
 static void trial_begin(u16 now){
- score_trial=1;trial_record=0;trial_restart_confirm=0;peer_score=0;vs_prepare();vs_start(now);link_phase=LP_LOBBY;
+ score_trial=1;trial_record=0;trial_restart_confirm=0;peer_score=0;vs_prepare();vs_start(now);if(trial_short)seconds=30;link_phase=LP_LOBBY;
 }
 static void trial_step(u16 now){
  if(state==TRIAL_RESULT){
