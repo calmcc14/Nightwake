@@ -9,7 +9,7 @@ const STAGES := {
 	"Darkside Array": ["Fly through disabled lamps to restore visibility.", Color("#b4aaf4")],
 	"Glass Reef": ["Fire through crystal prisms to split your rail shots.", Color("#c1b7ff")],
 	"Twin Gates": ["Pilots and enemies can both use paired jump gates.", Color("#94afff")],
-	"Solar Tide": ["Bands of solar wind push ships sideways.", Color("#ffbe77")],
+	"Solar Tide": ["Solar wind pushes ships sideways. Warning bars fill before stronger gusts.", Color("#ffbe77")],
 	"Broken Moon": ["New cracks open paths through the rock each wave.", Color("#d7af9a")],
 	"Aurora Veil": ["Moving ribbons throw off enemy and pilot targeting.", Color("#89e3be")],
 	"Frostline": ["Ice prisms split shots. Crosswind pours between the floes.", Color("#94e8ff")],
@@ -60,7 +60,9 @@ static func layout(stage: String, size: Vector2, wave: int) -> Array:
 				sites.append(site("gate",size*fraction,37.0,sites.size()))
 		"Solar Tide":
 			for row in 3:
-				sites.append(site("tide",Vector2(size.x*.5,size.y*(row+1)/4.0),76.0,row))
+				var band := site("tide",Vector2(size.x*.5,size.y*(row+1)/4.0),76.0,row)
+				band.surges=true
+				sites.append(band)
 		"Broken Moon":
 			var segments := maxi(18,roundi((size.y-130.0)/68.0)+1)
 			for column in 2:
@@ -127,10 +129,25 @@ static func vent_erupting(object: Dictionary, age: float) -> bool:
 static func vent_charge(object: Dictionary, age: float) -> float:
 	return clampf((vent_phase(object,age)-VENT_WARNING)/(VENT_ERUPTION-VENT_WARNING),0.0,1.0)
 
+const GUST_PERIOD := 10.0
+const GUST_WARNING := 6.5
+const GUST_START := 8.0
+
+static func gust_phase(object: Dictionary, age: float) -> float:
+	return fposmod(age+float(object.index)*3.0,GUST_PERIOD)
+
+static func gust_active(object: Dictionary, age: float) -> bool:
+	return object.get("surges",false) and gust_phase(object,age)>=GUST_START
+
+static func gust_charge(object: Dictionary, age: float) -> float:
+	if not object.get("surges",false): return 0.0
+	return clampf((gust_phase(object,age)-GUST_WARNING)/(GUST_START-GUST_WARNING),0.0,1.0)
+
 static func wind(sites: Array, point: Vector2, age: float) -> Vector2:
 	for object in sites:
 		if object.kind=="tide" and absf(point.y-position(object,age).y)<object.r:
-			return Vector2(85.0 if object.index%2==0 else -85.0,0)
+			var speed := 135.0 if gust_active(object,age) else 85.0
+			return Vector2(speed if object.index%2==0 else -speed,0)
 	return Vector2.ZERO
 
 static func in_aurora(sites: Array, point: Vector2, age: float) -> bool:

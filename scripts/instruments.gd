@@ -1162,7 +1162,15 @@ func draw_stage():
 			for x in range(80,int(ARENA_SIZE.x),180):
 				var direction := -1.0 if object.index%2==1 else 1.0
 				var arrow := Vector2(x,p.y)
-				draw_polyline(PackedVector2Array([arrow+Vector2(-8*direction,-7),arrow,arrow+Vector2(-8*direction,7)]),Color(tint,.48),2,true)
+				var gust: bool = object.kind=="tide" and StageLayout.gust_active(object,age)
+				var charge := StageLayout.gust_charge(object,age) if object.kind=="tide" else 0.0
+				draw_polyline(PackedVector2Array([arrow+Vector2(-8*direction,-7),arrow,arrow+Vector2(-8*direction,7)]),Color(tint,.9 if gust else .48),2,true)
+				if gust:
+					var second := arrow+Vector2(15*direction,0)
+					draw_polyline(PackedVector2Array([second+Vector2(-8*direction,-7),second,second+Vector2(-8*direction,7)]),Color(tint,.9),2,true)
+				elif charge>0:
+					draw_rect(Rect2(arrow+Vector2(-15,13),Vector2(30,5)),Color(tint,.62),false)
+					draw_rect(Rect2(arrow+Vector2(-15,13),Vector2(30*charge,5)),Color(tint,.9))
 			continue
 		if not visible.has_point(p): continue
 		match object.kind:
