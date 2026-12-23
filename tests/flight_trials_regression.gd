@@ -231,6 +231,46 @@ func run():
 	ck(g.trials.best("dodge")==g.trials.result.points and g.trials.session_last.has("dodge_2p") and not g.trials.session_last.has("dodge_1p"),"Dodge record is separate by crew and course")
 	ck(press_button("Retry Pulse Dodge") and g.trials.pulse_count==0 and g.trials.hits==0,"Retry restores warnings and score")
 	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals,"Pulse Dodge leaves campaign checkpoint and profile totals untouched")
+	g.pause_run();ck(press_button("Flight Trials") and press_button("Signal Lock") and press_button("Switch to Signal Lock"),"Signal Lock opens from actual course menu with normal confirmation")
+	ck(g.trials.lock_charge.size()==5 and g.trials.lock_done.size()==5 and g.trials.best("relay")==0,"Five fixed signal rings and independent record")
+	var lock:Vector2=g.trials.center()+g.trials.LOCKS[0]
+	for craft in g.pilots: craft.p=lock
+	g.advance(.9)
+	ck(is_equal_approx(g.trials.lock_charge[0],.9),"Two occupants do not double the lock rate")
+	for craft in g.pilots: craft.p=lock+Vector2(100,0)
+	g.advance(.1)
+	ck(g.trials.lock_charge[0]==0,"Leaving before completion resets continuous lock")
+	g.pilots[0].p=lock;g.pilots[0].hp=0
+	g.advance(.9)
+	ck(g.trials.lock_charge[0]==0,"Downed pilot cannot lock a signal")
+	g.trials.start("relay")
+	g.pilots[0].p=lock-Vector2(75,0);g.pilots[0].a=0;g.pilots[0].boost=1.0
+	g.advance(150.0/(g.pilots[0].speed*3.25))
+	ck(g.trials.lock_charge[0]==0,"Fast traversal is not a hold")
+	g.trials.start("relay");g.pilots[0].p=g.ARENA_MIN;g.pilots[0].fog_left=.001
+	g.pilots[1].p=g.trials.center()+Vector2(400,400)
+	g.advance(.016)
+	ck(g.trials.lock_charge[4]==0 and g.trials.penalties==2,"Boundary reset cannot grant lock dwell")
+	g.trials.start("relay");g.touch_joystick_enabled=true
+	for f in 1802:
+		if g.state!="flight": break
+		var pilot:Dictionary=g.pilots[0]
+		var nearest_lock:Vector2=Vector2.ZERO
+		var distance:=INF
+		for i in g.trials.LOCKS.size():
+			if g.trials.lock_done[i]:continue
+			var point:Vector2=g.trials.center()+g.trials.LOCKS[i]
+			if pilot.p.distance_squared_to(point)<distance:
+				distance=pilot.p.distance_squared_to(point);nearest_lock=point
+		var axis:Vector2=Vector2.ZERO if distance<100.0 else Vector2(pilot.p).direction_to(nearest_lock)
+		g.touch_sticks[0]={"offset":axis*g.TOUCH_STICK_TRAVEL,"origin":Vector2(100,440),"index":707}
+		g.advance(1.0/60.0)
+	ck(g.state=="trial_result" and g.trials.result.completed and g.trials.result.count==5 and g.trials.result.points>=500,"Real steering and stationary holds clear the five-signal course")
+	ck(g.trials.best("relay")==g.trials.result.points and g.trials.session_last.has("relay_2p") and not g.trials.session_last.has("relay_1p"),"Signal Lock has separate course and crew best")
+	var disk:=ConfigFile.new()
+	ck(disk.load(g.settings_path)==OK and disk.get_value("flight_trials","relay_2p",0)==g.trials.result.points,"Signal Lock record persists to disk")
+	ck(press_button("Retry Signal Lock") and g.trials.lock_done.all(func(v):return not v) and g.trials.lock_charge.all(func(v):return v==0),"Retry clears every charge and lock")
+	ck(FS.read(g.settings_path,false)==original and g.archive.profile.totals==totals,"Signal Lock leaves campaign and profile unchanged")
 	g.trials.leave();g.hangar();g.selected_mode="Standard";g.launch(1)
 	g.trials.start("sweep")
 	ck(g.trials.key=="" and g.run_mode=="Standard","Ordinary campaign cannot start a practice trial")
