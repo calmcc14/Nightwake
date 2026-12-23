@@ -187,6 +187,7 @@ var sound = true
 var tape_display_enabled := true
 var auto_aim = true
 var touch_joystick_enabled := true
+var touch_short_drag := false
 var mobile_flight_buttons := OS.has_feature("android") or OS.has_feature("ios")
 const TOUCH_FLIGHT_BUTTONS := [
 	["pause","Pause",Rect2(1035,94,98,50)],
@@ -538,6 +539,7 @@ func _ready():
 	apply_tape_display()
 	auto_aim = settings.get_value("flight","auto_aim",true)
 	touch_joystick_enabled = settings.get_value("flight","touch_joystick",true)
+	touch_short_drag = settings.get_value("flight","touch_short_drag",false)==true
 	hazard_shapes=settings.get_value("display","hazard_shapes",false)
 	hud_layout=clampi(settings.get_value("display","hud_layout",0),0,HUD_LAYOUTS.size()-1)
 	radio_enabled=settings.get_value("flight","radio",true)
@@ -577,6 +579,7 @@ func save_settings():
 	settings.set_value("flight","couch_arrow_long",couch_arrow_long)
 	settings.set_value("flight","auto_aim",auto_aim)
 	settings.set_value("flight","touch_joystick",touch_joystick_enabled)
+	settings.set_value("flight","touch_short_drag",touch_short_drag)
 	settings.set_value("display","hazard_shapes",hazard_shapes)
 	settings.set_value("display","hud_layout",hud_layout)
 	settings.set_value("flight","radio",radio_enabled)
@@ -1441,10 +1444,13 @@ func options():
 		button(localized(labels[i])+"     "+localized(values[i]),
 			Vector2(535,161+52*i),524,toggle_secondary_setting.bind(keys[i],buttons.size()))
 	var can_connect_nes := OS.has_feature("web") and JavaScriptBridge.get_interface("NightwakeNES")!=null
-	wrapped_caption("Touch and drag to steer.\nIn local co-op, P1 and P2 use the lower corners. P3 and P4 use the upper corners.",
-		Vector2(538,420),254 if can_connect_nes else 518,15,MUTED)
+	var touch_drag_setting: Button=button(localized("Touch drag")+"     "+localized("Short" if touch_short_drag else "Normal"),
+		Vector2(535,421),264 if can_connect_nes else 524,toggle_secondary_setting.bind("touch_short_drag",buttons.size()))
+	touch_drag_setting.set_meta("touch_short_drag",true)
+	touch_drag_setting.tooltip_text=localized("Short reaches full speed with less thumb travel. Keyboard and controller steering are unchanged.")
+	wrapped_caption("Drag to steer. Local co-op: P1/P2 lower, P3/P4 upper.",Vector2(538,467),518,15,MUTED)
 	if can_connect_nes:
-		var connect_nes: Button = button("Connect NES controller",Vector2(813,441),246,request_web_nes)
+		var connect_nes: Button = button("Connect NES controller",Vector2(813,421),246,request_web_nes)
 		connect_nes.tooltip_text="Pair the NES controller over Bluetooth first, then give the browser access."
 	button(localized("VHS and CRT display")+"     "+localized("On" if tape_display_enabled else "Off"),
 		Vector2(535,497),524,toggle_secondary_setting.bind("tape_display",buttons.size()))
@@ -1524,6 +1530,7 @@ func toggle_secondary_setting(key: String, index: int):
 		"ghost": ghost_enabled=not ghost_enabled
 		"radio": radio_enabled=not radio_enabled
 		"touch_joystick": touch_joystick_enabled=not touch_joystick_enabled
+		"touch_short_drag": touch_short_drag=not touch_short_drag
 		"tape_display":
 			tape_display_enabled = not tape_display_enabled
 			apply_tape_display()
@@ -2283,7 +2290,7 @@ func handle_touch_joystick(event: InputEvent):
 	elif event is InputEventScreenDrag and active_slot>=0:
 		var point: Vector2 = make_input_local(event).position
 		var stick: Dictionary = touch_sticks[active_slot]
-		stick.offset=(point-Vector2(stick.origin)).limit_length(TOUCH_STICK_TRAVEL)
+		stick.offset=(point-Vector2(stick.origin)).limit_length(touch_travel())
 		ui.queue_redraw()
 
 func touch_pilot_at(point: Vector2) -> int:
@@ -2303,11 +2310,16 @@ func clear_touch_sticks():
 	touch_sticks.clear()
 	ui.queue_redraw()
 
+# Short mode still uses a deadzone and analog strength, with less movement
+# needed to reach full thrust. No change to non-touch inputs.
+func touch_travel() -> float:
+	return 28.0 if touch_short_drag else TOUCH_STICK_TRAVEL
+
 func touch_direction(i: int) -> Vector2:
 	if state!="flight" or not touch_joystick_enabled or not touch_sticks.has(i):
 		return Vector2.ZERO
 	var offset: Vector2 = touch_sticks[i].offset
-	var strength := clampf(inverse_lerp(TOUCH_STICK_DEADZONE,TOUCH_STICK_TRAVEL,offset.length()),0.0,1.0)
+	var strength := clampf(inverse_lerp(4.0 if touch_short_drag else TOUCH_STICK_DEADZONE,touch_travel(),offset.length()),0.0,1.0)
 	return offset.normalized()*strength
 
 func mobile_flight_button_rows() -> Array:
@@ -2325,8 +2337,9 @@ func draw_touch_sticks():
 		var tint: Color = ROSE if squad==1 and polish_nightmare else PILOT_COLORS[pilot]
 		var center: Vector2 = stick.origin
 		var knob: Vector2 = center+stick.offset
-		ui.draw_circle(center,62.0,Color(INK,.55))
-		ui.draw_arc(center,62.0,0.0,TAU,48,Color(tint,.78),2.0,true)
+		var radius := touch_travel()+18.0
+		ui.draw_circle(center,radius,Color(INK,.55))
+		ui.draw_arc(center,radius,0.0,TAU,48,Color(tint,.78),2.0,true)
 		ui.draw_line(center,knob,Color(tint,.55),2.0,true)
 		ui.draw_circle(knob,17.0,Color(tint,.55))
 		ui.draw_arc(knob,17.0,0.0,TAU,48,Color(WHITE,.86),2.0,true)

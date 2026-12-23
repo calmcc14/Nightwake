@@ -88,7 +88,34 @@ func run():
 	g.sound=false;g.music=false
 	view=disp.game_viewport
 	g.mobile_flight_buttons=true;g.touch_joystick_enabled=true
+	check(not g.touch_short_drag,"Normal touch travel remains the default")
+	g.options()
+	var short_button: Button
+	for button in g.buttons:
+		if button.has_meta("touch_short_drag"): short_button=button
+	check(short_button!=null,"Touch drag option is available in Settings")
+	if short_button!=null: short_button.pressed.emit()
+	var saved:=ConfigFile.new()
+	check(saved.load(g.settings_path)==OK and saved.get_value("flight","touch_short_drag",false)==true,"Short touch drag saved to profile")
+	check(g.touch_short_drag and g.touch_travel()==28.0,"Option switches to reduced thumb travel")
 	g.launch(2);await process_frame
+	event(1,Vector2(140,415),true);drag(1,Vector2(168,415))
+	event(2,Vector2(770,400),true);drag(2,Vector2(766,400))
+	check(g.touch_direction(0)==Vector2.RIGHT and g.touch_direction(1)==Vector2.ZERO,"Short drag reaches full speed and retains a deadzone per pilot")
+	drag(2,Vector2(754,400))
+	check(is_equal_approx(g.touch_direction(1).x,-0.5),"Short drag preserves proportional analog input")
+	hit("pause",-1)
+	check(g.touch_sticks.is_empty(),"Pause clears short-travel touches")
+	g.options()
+	for button in g.buttons:
+		if button.has_meta("touch_short_drag"):
+			button.pressed.emit()
+			break
+	check(not g.touch_short_drag and g.touch_travel()==44.0,"Toggle resets original travel")
+	g.launch(2);await process_frame
+	event(1,Vector2(140,415),true);drag(1,Vector2(168,415))
+	check(is_equal_approx(g.touch_direction(0).x,22.0/38.0),"Same drag is proportional at the original travel")
+	event(1,Vector2(168,415),false)
 	check(g.mobile_flight_button_rows().size()==5,"Shared Pause and two flight controls per seat")
 	event(1,Vector2(140,415),true);drag(1,Vector2(230,415))
 	event(2,Vector2(770,400),true);drag(2,Vector2(680,400))
