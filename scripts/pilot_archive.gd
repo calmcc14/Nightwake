@@ -6,7 +6,31 @@ const CardArt=preload("res://scripts/ship_card_art.gd")
 const PROFILE_PL={
 	"Profile":"Profil",
 	"PILOT PROFILE / BADGES":"PROFIL PILOTA / ODZNAKI",
-	"Local badge collection. Perks apply in eligible local flights.":"Lokalna kolekcja odznak. Premie dzialaja podczas odpowiednich lotow lokalnych.",
+	"Permanent badges work in eligible solo and co-op flights.":"Odznaki dzialaja w odpowiednich lotach solo i kooperacji.",
+	"PILOT PROFILE / LOADOUT":"PROFIL PILOTA / WYPOSAZENIE",
+	"Card loadout":"Zestaw kart",
+	"Badge gallery":"Galeria odznak",
+	"Edit this pilot's cards":"Edytuj karty pilota",
+	"Equipped cards: %d / 3":"Zalozone karty: %d / 3",
+	"Slot %d / Empty":"Pole %d / puste",
+	"Slot %d / %s":"Pole %d / %s",
+	"Empty perk slot":"Wolne pole premii",
+	"Permanent bonus":"Stala premia",
+	"No bonus (not earned)":"Brak premii (niezdobyta)",
+	"READY":"GOTOWY",
+	"NOT READY":"NIEGOTOWY",
+	"LOCAL LOADOUT":"ZESTAW LOKALNY",
+	"Cards and earned badges affect eligible regular flights, not fixed challenge or practice modes.":"Karty i zdobyte odznaki dzialaja w zwyklych lotach, nie w wyzwaniach ani treningu.",
+	"Eligible: Standard, Quick Flight, Endless Wake, Draft Flight, Route Map, Blackout Run.":"Tryby: Standard, Quick Flight, Endless Wake, Draft Flight, Route Map, Blackout Run.",
+	"Bonuses lock at launch; changes do not alter a resumed flight.":"Premie ustala sie przy starcie; zmiany nie wplywaja na wznowiony lot.",
+	"Save unavailable; shown collection is read-only.":"Zapis niedostepny; kolekcja tylko do odczytu.",
+	"+20 rail reach":"+20 zasiegu dziala",
+	"+1 hull":"+1 kadluba",
+	"+10 movement speed":"+10 predkosci",
+	"+20 crystal pickup range":"+20 zasiegu zbierania krysztalow",
+	"-8% rail firing interval":"-8% czasu miedzy strzalami",
+	"-0.20s dash cooldown":"-0,20 s odnowienia zrywu",
+	"+0.20s dash shield":"+0,20 s oslony zrywu",
 	"Founder's Badge":"Odznaka zalozyciela",
 	"Veteran's Badge":"Odznaka weterana",
 	"+10 crystal pickup range":"+10 zasiegu zbierania krysztalow",
@@ -88,6 +112,7 @@ var session_key := ""
 var resumed := false
 var paint_pilot := 0
 var profile_pilot := 0
+var profile_loadout := false
 var pet_pilot := 0
 var new_rewards: Array[String] = []
 var replay_index := -1
@@ -306,13 +331,25 @@ func switch_profile_pilot(delta:int):
 	profile_pilot=posmod(profile_pilot+delta,4)
 	show("Profile")
 
+func toggle_profile_loadout():
+	profile_loadout=not profile_loadout
+	show("Profile")
+
+func edit_profile_cards():
+	if game.online.running or game.online.mode!=game.online.OFFLINE:return
+	# The collection's normal Hangar entry resets stale lobby/page state.
+	# Select the same local pilot after opening it.
+	game.cards_ui.open()
+	game.cards_ui.seat=profile_pilot
+	game.cards_ui.draw()
+
 func draw_profile():
 	# The archive is local; an online session never opens another local seat
 	# or reads any peer's inventory. It follows Collection's own seat guard.
 	var offline:bool=not game.online.running and game.online.mode==game.online.OFFLINE
 	if not offline: profile_pilot=0
 	var data:Dictionary=game.ship_cards.snapshot(profile_pilot)
-	profile_label("PILOT PROFILE / BADGES",Vector2(78,190),19,game.ICE)
+	profile_label("PILOT PROFILE / LOADOUT" if profile_loadout else "PILOT PROFILE / BADGES",Vector2(78,190),19,game.ICE)
 	var previous:Button=game.button("<",Vector2(724,184),42,switch_profile_pilot.bind(-1))
 	previous.tooltip_text=profile_text("Previous local pilot")
 	previous.disabled=not offline
@@ -324,7 +361,13 @@ func draw_profile():
 	if not pilot_name.is_empty(): label+=" / "+pilot_name
 	var who:=profile_label(label,Vector2(772,193),17,game.WHITE,253)
 	who.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	profile_label("Local badge collection. Perks apply in eligible local flights.",Vector2(78,229),15,game.MUTED,986)
+	game.button(profile_text("Badge gallery" if profile_loadout else "Card loadout"),Vector2(324,560),245,toggle_profile_loadout)
+	var edit:Button=game.button(profile_text("Edit this pilot's cards"),Vector2(583,560),270,edit_profile_cards)
+	edit.disabled=not offline or game.ship_cards.read_only
+	if profile_loadout:
+		draw_profile_loadout(data,offline)
+		return
+	profile_label("Permanent badges work in eligible solo and co-op flights.",Vector2(78,229),15,game.MUTED,986)
 	var sets: Array=[
 		{"keys":game.ship_cards.FOUNDER_KEYS,"definition":game.ship_cards.BADGE,"earned":data.badge},
 		{"keys":game.ship_cards.VETERAN_KEYS,"definition":game.ship_cards.VETERAN_BADGE,"earned":data.veteran_badge},
@@ -349,6 +392,48 @@ func draw_profile():
 		var progress:=profile_text("%d / %d cards redeemed")%[record["keys"].size(),record["keys"].size()] if earned else profile_text("%d / %d distinct cards held")%[owned,record["keys"].size()]
 		profile_label(progress,Vector2(x+188,387),16,game.WHITE,285)
 		game.wrapped_caption(profile_text("Permanent; it stays even after the cards are spent." if earned else "Redeem a complete set in Card Collection."),Vector2(x+188,425),280,15,game.MUTED)
+
+func draw_profile_loadout(data:Dictionary, offline:bool):
+	var equipped:Array=data.equipped
+	profile_label(profile_text("Equipped cards: %d / 3")%equipped.size(),Vector2(78,232),16,game.ICE,310)
+	var readiness:=profile_label("LOCAL LOADOUT" if offline else ("READY" if game.online.local_ready else "NOT READY"),Vector2(724,232),16,game.ICE if offline or game.online.local_ready else game.GOLD,349)
+	readiness.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	for i in 3:
+		var key:String=equipped[i] if i<equipped.size() else ""
+		var x:=78.0+i*334.0
+		game.menu_card(Rect2(x,259,320,114),game.ICE if not key.is_empty() else game.MUTED)
+		var title:=profile_text("Slot %d / Empty")%(i+1) if key.is_empty() else profile_text("Slot %d / %s")%[i+1,key]
+		profile_label(title,Vector2(x+12,270),19,game.WHITE,294)
+		if key.is_empty():
+			profile_label("Empty perk slot",Vector2(x+12,310),16,game.MUTED,294)
+		else:
+			var art:=CardArt.new()
+			art.hull_name=key
+			art.unlocked=true
+			art.position=Vector2(x+12,299)
+			art.size=Vector2(74,65)
+			art.set_meta("profile_equipped_card",key)
+			game.menu_parent.add_child(art)
+			game.wrapped_caption(profile_text(game.ship_cards.CATALOG[key].description),Vector2(x+94,306),212,16,game.ICE)
+	var badges: Array=[{"definition":game.ship_cards.BADGE,"earned":data.badge},{"definition":game.ship_cards.VETERAN_BADGE,"earned":data.veteran_badge}]
+	for i in badges.size():
+		var badge:Dictionary=badges[i]
+		var x:=78.0+i*501.0
+		game.menu_card(Rect2(x,385,487,91),game.GOLD if badge.earned else game.MUTED)
+		var art:=CardArt.new()
+		art.badge=true
+		art.badge_tier=i+1
+		art.unlocked=badge.earned
+		art.position=Vector2(x+10,392)
+		art.size=Vector2(90,77)
+		art.set_meta("profile_badge_tier",i+1)
+		game.menu_parent.add_child(art)
+		profile_label(badge.definition.name,Vector2(x+108,394),19,game.WHITE,365)
+		profile_label("Permanent bonus" if badge.earned else "No bonus (not earned)",Vector2(x+108,420),15,game.GOLD if badge.earned else game.MUTED,365)
+		if badge.earned:profile_label(badge.definition.description,Vector2(x+108,445),16,game.ICE,365)
+	profile_label("Cards and earned badges affect eligible regular flights, not fixed challenge or practice modes.",Vector2(78,482),15,game.MUTED,988)
+	profile_label("Eligible: Standard, Quick Flight, Endless Wake, Draft Flight, Route Map, Blackout Run.",Vector2(78,500),14,game.MUTED,988)
+	profile_label("Save unavailable; shown collection is read-only." if game.ship_cards.read_only else "Bonuses lock at launch; changes do not alter a resumed flight.",Vector2(78,518),14,game.GOLD if game.ship_cards.read_only else game.MUTED,988)
 
 func draw_log(page: int, selected: int):
 	var logs: Array = profile.log
