@@ -31,6 +31,7 @@ var stroke_origin := Vector2i(-1,-1)
 var shape_anchor := Vector2i(-1,-1)
 var selection_rect := Rect2i()
 var clip_pixels: Dictionary={}
+var clip_size := Vector2i.ZERO
 var select_btn: Button
 var copy_pixels_btn: Button
 var paste_pixels_btn: Button
@@ -85,7 +86,7 @@ func load_selected():
 	undo_stack.clear();redo_stack.clear()
 	tool="Pencil";cursor=Vector2i(-1,-1);pad_mode=false;dragging=false
 	pointer_source=-3;shape_anchor=Vector2i(-1,-1)
-	selection_rect=Rect2i();clip_pixels.clear()
+	selection_rect=Rect2i();clip_pixels.clear();clip_size=Vector2i.ZERO
 	draw()
 
 func available_ships() -> Array:
@@ -452,13 +453,17 @@ func update_view(message := ""):
 	copy_pixels_btn.disabled=not selection_rect.has_area()
 	paste_pixels_btn.disabled=clip_pixels.is_empty()
 	grid_btn.text="Grid  /  "+("On" if show_grid else "Off")
-	if tool in ["Rectangle","Ellipse"]:
+	if tool=="Paste":
+		width_btn.text="Rotate copy"
+		width_btn.tooltip_text="Rotate the copied selection clockwise 90 degrees before pasting."
+	elif tool in ["Rectangle","Ellipse"]:
 		width_btn.text="Shape  /  "+("Solid" if solid_shapes else "Outline")
 		width_btn.tooltip_text="Toggle a solid silhouette or an outline for rectangles and ellipses."
 	else:
 		width_btn.text="Size  /  %d px"%(brush_radius*2+1)
 		width_btn.tooltip_text="Change the size of the brush, chisel and eraser."
-	mirror_btn.text="Mirror  /  "+("On" if mirror else "Off")
+	mirror_btn.text="Flip copy" if tool=="Paste" else "Mirror  /  "+("On" if mirror else "Off")
+	mirror_btn.tooltip_text="Flip copied paint left to right before pasting." if tool=="Paste" else "Mirror painted pixels across the hull."
 	undo_btn.disabled=undo_stack.is_empty()
 	redo_btn.disabled=redo_stack.is_empty()
 	save_btn.disabled=draft==saved
@@ -487,6 +492,9 @@ func toggle_grid():
 	else: update_view("Couldn't save the grid setting.")
 
 func cycle_width():
+	if tool=="Paste":
+		transform_clip(true)
+		return
 	if tool in ["Rectangle","Ellipse"]:
 		finish_pointer(false)
 		solid_shapes=not solid_shapes
@@ -503,6 +511,9 @@ func choose_color(color: Color):
 	update_view("Paint color  #"+brush.to_html(false).to_upper())
 
 func toggle_mirror():
+	if tool=="Paste":
+		transform_clip(false)
+		return
 	mirror=not mirror
 	update_view("Paint mirror "+("on." if mirror else "off."))
 
@@ -805,8 +816,22 @@ func copy_pixels():
 		update_view("No painted pixels in that selection. Previous copy kept.")
 		return
 	clip_pixels=copy
+	clip_size=selection_rect.size
 	pick_tool("Paste")
 	update_view("Copied %d painted pixels. Click the destination top-left cell."%clip_pixels.size())
+
+# Transform the entire copied rectangle, including transparent margins.
+# The clipboard is independent of draft history; only pasting changes the hull.
+func transform_clip(rotate: bool):
+	finish_pointer(false)
+	if clip_pixels.is_empty():return
+	var transformed: Dictionary={}
+	for offset: Vector2i in clip_pixels:
+		var destination:=Vector2i(clip_size.y-1-offset.y,offset.x) if rotate else Vector2i(clip_size.x-1-offset.x,offset.y)
+		transformed[destination]=clip_pixels[offset]
+	clip_pixels=transformed
+	if rotate:clip_size=Vector2i(clip_size.y,clip_size.x)
+	update_view("Copied paint %s. Click a destination to paste."%("rotated" if rotate else "flipped"))
 
 func can_paste(origin: Vector2i) -> bool:
 	if not inside_board(origin) or clip_pixels.is_empty():return false
