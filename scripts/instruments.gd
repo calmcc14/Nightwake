@@ -641,11 +641,7 @@ func draw_encounter(e: Dictionary, p: Vector2, tint: Color, offset: Vector2):
 					draw_line(p,end,tint,3,true)
 				else: draw_dashed_line(p,end,Color(tint,.47),2,16)
 		"furnace":
-			var phase := fposmod(age-e.get("birth",0.0),4.0)
-			for vent in e.get("vents",PackedVector2Array()):
-				ring(vent+offset,53.0,Color(tint,.88 if phase>2.25 else .28),2)
-				if phase>=2.9: draw_circle(vent+offset,53.0,Color(tint,.23))
-			if e.get("hot",0.0)<=0: ring(p,e.r+5,Color(MUTED,.72),3)
+			draw_furnace_warning(e,p,tint,offset)
 		"weak_point":
 			draw_circle(Encounters.weak_point(e,age)+offset,6,tint)
 			ring(Encounters.weak_point(e,age)+offset,7.5,WHITE,1.8)
@@ -657,6 +653,40 @@ func draw_encounter(e: Dictionary, p: Vector2, tint: Color, offset: Vector2):
 				ring(p,24,ICE,2)
 				draw_line(p-Vector2(9,0),p+Vector2(9,0),ICE,3,true)
 				draw_line(p-Vector2(0,9),p+Vector2(0,9),ICE,3,true)
+
+# The Furnace's armor is determined by its real hot timer, not the vent cycle.
+func furnace_armor_text(e: Dictionary) -> String:
+	return "ARMOR OPEN" if e.get("hot",0.0)>0 else "ARMOR ON"
+
+# The existing encounter uses the same four-second period and 2.9s damage threshold.
+func furnace_vent_charge(e: Dictionary, at: float) -> float:
+	var phase:=fposmod(at-float(e.get("birth",0.0)),4.0)
+	return clampf((phase-2.25)/.65,0.0,1.0)
+
+func furnace_vent_active(e: Dictionary, at: float) -> bool:
+	return fposmod(at-float(e.get("birth",0.0)),4.0)>=2.9
+
+func draw_furnace_warning(e: Dictionary,p: Vector2,tint: Color,offset: Vector2):
+	var charge:=furnace_vent_charge(e,age)
+	var active:=furnace_vent_active(e,age)
+	for vent in e.get("vents",PackedVector2Array()):
+		var site:Vector2=vent+offset
+		ring(site,53.0,Color(tint,.88 if charge>0 else .28),2)
+		if active:
+			draw_circle(site,53.0,Color(tint,.23))
+			draw_line(site-Vector2(31,31),site+Vector2(31,31),WHITE,3,true)
+			draw_line(site-Vector2(31,-31),site+Vector2(31,-31),WHITE,3,true)
+		elif charge>0:
+			draw_arc(site,47.0,-PI/2,-PI/2+TAU*charge,32,WHITE,3,true)
+	if e.get("hot",0.0)<=0: ring(p,e.r+5,Color(MUTED,.72),3)
+	# Stable outlined text differentiates vulnerability without relying on color.
+	var title:String=localized(furnace_armor_text(e))
+	var font:=ThemeDB.fallback_font
+	var width:=font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+14.0
+	var top:=p+Vector2(-width*.5,float(e.r)+8.0)
+	draw_rect(Rect2(top,Vector2(width,20)),Color(HUD_PANEL,.96))
+	draw_rect(Rect2(top,Vector2(width,20)),tint,false,1)
+	draw_string(font,top+Vector2(7,14),title,HORIZONTAL_ALIGNMENT_LEFT,-1,13,WHITE)
 
 func draw_enemy_hull(kind: String, r: float, tint: Color, hit: bool):
 	var nose=1.0
