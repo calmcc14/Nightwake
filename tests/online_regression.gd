@@ -177,11 +177,31 @@ func _run_checks():
 		var distance := roundi(Vector2(peer.pilots[peer.online_pilot].p).distance_to(peer.pilots[1-peer.online_pilot].p))
 		check(peer.pilot_navigation_marker(1-peer.online_pilot)=="P%d %du"%[2-peer.online_pilot,distance],"Each real network peer reports distance to the other pilot")
 	var saved_hp=host.pilots[1].hp
+	host.pilots[1].hp=1
+	check(await wait_for(func(): return guest.pilots[1].hp==1),"Guest receives critical hull snapshot")
+	for peer in [host,guest]:
+		var marker: String=peer.pilot_navigation_marker(1)
+		check(marker.contains("!ALARM" if peer.polish_nightmare else "!LOW"),"Critical wingmate marker uses replicated health and local language")
+	var previous_contract: Dictionary=host.contract
+	host.contract={"kind":"jettison","goal":1.0,"progress":0.0,"awarded":false}
+	host.contract_director.configure("jettison",host.crew_center())
+	host.contract.objects[0].p=host.pilots[1].p
+	host.contract.objects[1].p=host.pilots[0].p
+	host.contract_director.tick(0.0)
+	check(host.contract.carrier==1,"Actual cargo pickup assigns the distant wingmate")
+	check(await wait_for(func(): return guest.contract.get("carrier",-1)==1 and guest.contract.get("kind","")=="jettison"),"Guest receives cargo ownership")
+	check(guest.pilot_navigation_marker(1).contains("LAD" if guest.polish_nightmare else "CARGO") and host.pilot_navigation_marker(1).contains("CARGO"),"Both peers use real cargo ownership")
+	host.contract=previous_contract
 	host.pilots[1].hp=0
 	check(await wait_for(func(): return guest.pilots[1].hp<=0),"Real guest receives a downed pilot snapshot")
 	for peer in [host,guest]:
 		var required:=floori(Vector2(peer.pilots[0].p).distance_to(peer.pilots[1].p)-peer.REVIVE_RANGE)+1
 		check(peer.revive_assist_hint(1)=="P1 %s %du"%["ZBLIZ SIE" if peer.polish_nightmare else "CLOSE",required],"Peer uses its replicated rescue positions and actual range")
+	host.pilots[1].p=host.pilots[0].p+Vector2(40,0)
+	check(host.toggle_tow(0),"Nearby disabled wingmate is attached by ordinary tow action")
+	check(await wait_for(func(): return guest.pilots[0].get("towing",false)),"Guest receives tow state")
+	check(guest.pilot_navigation_marker(0).contains("HOL P2" if guest.polish_nightmare else "TOW P2"),"Guest identifies actual tow carrier and target")
+	host.toggle_tow(0)
 	host.pilots[1].hp=saved_hp
 	check(await wait_for(func(): return guest.pilots[1].hp>0),"Guest receives restored pilot snapshot")
 	host.pilots[1].p = home

@@ -300,6 +300,16 @@ func draw_world_transform(position := Vector2.ZERO, angle := 0.0, scale_factor :
 func pilot_navigation_marker(slot: int) -> String:
 	var pilot: Dictionary = pilots[slot]
 	var marker := ("SOS P%d" if pilot.hp<=0 else "P%d") % (slot+1)
+	# A wingmate outside the pane still needs visible tactical context.
+	# Do not show stale cargo or tow flags on a disabled ship.
+	if pilots.size()>1 and pilot.hp>0:
+		if hull_is_critical(pilot.hp):
+			marker += " !ALARM" if polish_nightmare else " !LOW"
+		if contract.get("kind")=="jettison" and not contract.get("failed",false) and contract.get("progress",0)<contract.get("goal",0) and contract.get("carrier",-1)==slot:
+			marker += " LAD" if polish_nightmare else " CARGO"
+		var tow_target: int = pilot.get("tow_target",-1)
+		if pilot.get("towing",false) and tow_target>=0 and tow_target<pilots.size() and pilots[tow_target].hp<=0:
+			marker += " HOL P%d"%(tow_target+1) if polish_nightmare else " TOW P%d"%(tow_target+1)
 	var observer := coop_view_slot if coop_view_slot>=0 else int(online_pilot)
 	if observer>=0 and observer<pilots.size() and observer!=slot:
 		var distance := roundi(Vector2(pilots[observer].p).distance_to(pilot.p))

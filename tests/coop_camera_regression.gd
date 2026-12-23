@@ -120,7 +120,17 @@ func run() -> void:
 	game.pilots[1].hp=0
 	var separation := roundi(Vector2(game.pilots[0].p).distance_to(game.pilots[1].p))
 	check(first.renderer.pilot_navigation_marker(1)=="SOS P2 %du"%separation,"Offscreen downed wingmate reports SOS and distance")
+	game.pilots[1].hp=1
+	var prior_contract: Dictionary=game.contract
+	game.contract={"kind":"jettison","carrier":1,"progress":0,"goal":1,"failed":false}
+	game.sync_coop_cameras(true)
+	check(first.renderer.pilot_navigation_marker(1)=="P2 !LOW CARGO %du"%separation,"Split pane identifies critically damaged cargo carrier and range")
+	game.contract.progress=1
+	game.sync_coop_cameras(true)
+	check(first.renderer.pilot_navigation_marker(1)=="P2 !LOW %du"%separation,"Delivered cargo clears its marker immediately")
+	game.contract=prior_contract
 	game.pilots[1].hp=saved_hp
+	game.sync_coop_cameras(true)
 	check(game.pilot_navigation_marker(1)=="P2","Shared camera retains a plain pilot ID")
 	check(first.renderer.camera_origin.x<second.renderer.camera_origin.x,"Player 1 and 2 are independently framed")
 	check(first.display.position.x+first.display.size.x<second.display.position.x,"A gutter separates real viewports")
@@ -171,6 +181,10 @@ func run() -> void:
 	game.pilots[0].towing=true
 	game.pilots[0].tow_target=1
 	check(game.revive_marker_status(1)=="BEING TOWED","Tow takes precedence even inside rescue range")
+	check(game.pilot_navigation_marker(0)=="P1 TOW P2","A visible carrier's navigation marker identifies the disabled towed pilot")
+	game.polish_nightmare=true
+	check(game.pilot_navigation_marker(0)=="P1 HOL P2","Tow annotation uses localized wording")
+	game.polish_nightmare=false
 	check(game.revive_assist_hint(1)=="P1 RELEASE TOW","Tow hint reports the carrier and release action")
 	game.polish_nightmare=true
 	check(game.revive_assist_hint(1)=="P1 ZWOLNIJ HOL","Rescue helper label is localized")
