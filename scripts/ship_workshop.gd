@@ -162,6 +162,17 @@ func draw():
 			nudge.add_theme_stylebox_override(state,style)
 		nudge.size.y=24
 		nudge.tooltip_text="Move all paint and stamps one pixel. If any paint would leave the hull, nothing moves. Undo works."
+	for i in range(2):
+		var flip: Button=g.button(["Flip left/right","Flip up/down"][i],Vector2(464+i*121,110),118,flip_paint.bind(i==0))
+		flip.add_theme_font_size_override("font_size",13)
+		flip.alignment=HORIZONTAL_ALIGNMENT_CENTER
+		for state in ["normal","hover","pressed","focus","disabled"]:
+			var style:=flip.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+			style.content_margin_left=4
+			style.content_margin_right=4
+			flip.add_theme_stylebox_override(state,style)
+		flip.size.y=24
+		flip.tooltip_text="Reflect all painted pixels and stamps. Gear mounts stay fixed. If paint would leave the hull, nothing changes."
 	var wrap := Control.new()
 	board=wrap
 	wrap.position=Vector2(49,137);wrap.size=Vector2(384,384);wrap.clip_contents=true
@@ -513,6 +524,26 @@ func nudge_paint(direction: Vector2i):
 	draft.pixels=shifted
 	record(before)
 	update_view("Moved the paint one pixel. Gear mounts stay in place.")
+
+func flip_paint(horizontal: bool):
+	finish_pointer(false)
+	shape_anchor=Vector2i(-1,-1)
+	if draft.pixels.is_empty():
+		update_view("Paint something before flipping the design.")
+		return
+	var reflected := {}
+	for i in draft.pixels:
+		var cell:=Vector2i(i%Livery.SIZE,int(float(i)/Livery.SIZE))
+		if horizontal: cell.x=Livery.SIZE-1-cell.x
+		else: cell.y=Livery.SIZE-1-cell.y
+		if not Livery.on_hull(cell,model):
+			update_view("Flip blocked: paint would leave the hull. No pixels changed.")
+			return
+		reflected[Livery.cell_index(cell)]=draft.pixels[i]
+	var before:=draft.duplicate(true)
+	draft.pixels=reflected
+	record(before)
+	update_view("Flipped the paint. Gear mounts stay in place." if before!=draft else "The design is already symmetric.")
 
 func clear_paint():
 	var before := draft.duplicate(true)
