@@ -11,6 +11,22 @@ func check(ok: bool, name_key: String):
 		push_error(name_key)
 		failed+=1
 
+# Use the real restock path with a deterministic stream, independent of the
+# random flight seed. Of four offer slots, preferred gear can occupy several.
+func ordinary_roll_has(key: String) -> bool:
+	var saved_seed: int=game.rng.seed
+	var saved_state: int=game.rng.state
+	var offered := false
+	game.rng.seed=20261223
+	for roll in 2048:
+		game.restock(0)
+		if key in game.dock[0].stock:
+			offered=true
+			break
+	game.rng.seed=saved_seed
+	game.rng.state=saved_state
+	return offered
+
 func run():
 	game=Scene.instantiate()
 	game.settings_path="user://collection-qa.cfg"
@@ -66,13 +82,7 @@ func run():
 	# A normal Exchange offer installs an optical support drone and its visible fitting.
 	game.start_exchange()
 	q.wallet=100
-	var found := false
-	for roll in 500:
-		game.restock(0)
-		if "Lens drone" in game.dock[0].stock:
-			found=true
-			break
-	check(found,"Lens drone appears in the ordinary roll")
+	check(ordinary_roll_has("Lens drone"),"Lens drone appears in the ordinary roll")
 	game.dock[0].stock=["Lens drone"]
 	game.show_shop()
 	var lens_button: Button=game.buttons.filter(func(b): return b.get_meta("dock_action",[])==[0,"buy","Lens drone"])[0]
@@ -100,13 +110,7 @@ func run():
 	game.trade_in("Lens drone",0)
 	check(not q.cargo.has("Lens drone") and not q.companion_due.has("Lens drone:0") and not q.companion_due.has("Lens drone:1"),"Trade removes both companions")
 	# A slower but safer dash build changes real movement speed and dash protection.
-	var anchor_found := false
-	for roll in 500:
-		game.restock(0)
-		if "Anchor plating" in game.dock[0].stock:
-			anchor_found=true
-			break
-	check(anchor_found,"Anchor plating rolls normally")
+	check(ordinary_roll_has("Anchor plating"),"Anchor plating rolls normally")
 	q.wallet=100
 	game.dock[0].stock=["Anchor plating"]
 	game.show_shop()
@@ -142,13 +146,7 @@ func run():
 	game.trade_in("Anchor plating",0)
 	check(not q.cargo.has("Anchor plating") and is_equal_approx(q.speed,base_speed) and is_equal_approx(q.get("dash_shield",0.0),base_shield),"Trade-in reverses both benefits and penalty")
 	# Siphon coil makes a harvesting build earn more in exchange for slower rail fire.
-	var siphon_found := false
-	for roll in 500:
-		game.restock(0)
-		if "Siphon coil" in game.dock[0].stock:
-			siphon_found=true
-			break
-	check(siphon_found,"Siphon coil rolls in ordinary shops")
+	check(ordinary_roll_has("Siphon coil"),"Siphon coil rolls in ordinary shops")
 	q.wallet=100
 	game.dock[0].stock=["Siphon coil"]
 	game.show_shop()
