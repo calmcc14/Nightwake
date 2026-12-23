@@ -99,6 +99,48 @@ func run():
 	game.trade_in("Lens drone",0)
 	game.trade_in("Lens drone",0)
 	check(not q.cargo.has("Lens drone") and not q.companion_due.has("Lens drone:0") and not q.companion_due.has("Lens drone:1"),"Trade removes both companions")
+	# A slower but safer dash build changes real movement speed and dash protection.
+	var anchor_found := false
+	for roll in 500:
+		game.restock(0)
+		if "Anchor plating" in game.dock[0].stock:
+			anchor_found=true
+			break
+	check(anchor_found,"Anchor plating rolls normally")
+	q.wallet=100
+	game.dock[0].stock=["Anchor plating"]
+	game.show_shop()
+	var anchor_button: Button=game.buttons.filter(func(b):return b.get_meta("dock_action",[])==[0,"buy","Anchor plating"])[0]
+	check(anchor_button.icon!=null and C.category("Anchor plating",game.GOODS)=="shield","Anchor has shield artwork/fitting")
+	var base_speed: float=q.speed
+	var base_shield: float=q.get("dash_shield",0.0)
+	var anchor_price: int=game.price_for("Anchor plating",0)
+	anchor_button.pressed.emit()
+	check(q.wallet==100-anchor_price and q.cargo.get("Anchor plating",0)==1 and is_equal_approx(q.speed,base_speed*.94) and is_equal_approx(q.get("dash_shield",0.0),base_shield+.30),"Anchor purchase changes both stats and charges once")
+	game.dock[0].stock=["Anchor plating"]
+	game.buy("Anchor plating")
+	game.dock[0].stock=["Anchor plating"]
+	game.buy("Anchor plating")
+	check(q.cargo.get("Anchor plating",0)==2 and is_equal_approx(q.speed,base_speed*.94*.94) and is_equal_approx(q.get("dash_shield",0.0),base_shield+.60),"Two copies stack, third is rejected")
+	check(game.save_flight(),"Anchor checkpoint writes")
+	var cold=Scene.instantiate()
+	cold.settings_path=game.settings_path
+	root.add_child(cold)
+	cold.set_process(false)
+	cold.set_physics_process(false)
+	cold.restore_flight(cold.FlightSave.read(cold.settings_path,false))
+	var restored: Dictionary=cold.pilots[0]
+	check(restored.cargo.get("Anchor plating",0)==2 and is_equal_approx(restored.speed,base_speed*.94*.94) and is_equal_approx(restored.get("dash_shield",0.0),base_shield+.60),"Fresh scene restores exact Anchor tradeoff")
+	cold.queue_free()
+	game.leave_exchange(0)
+	q.cool=0.0
+	q.shield=0.0
+	game.dash(0)
+	check(game.state=="flight" and is_equal_approx(q.shield,.38+base_shield+.60),"Actual flight dash gains extra protection")
+	game.start_exchange()
+	game.trade_in("Anchor plating",0)
+	game.trade_in("Anchor plating",0)
+	check(not q.cargo.has("Anchor plating") and is_equal_approx(q.speed,base_speed) and is_equal_approx(q.get("dash_shield",0.0),base_shield),"Trade-in reverses both benefits and penalty")
 	game.kills=350
 	game.score=3400
 	game.best_chain=25
@@ -201,7 +243,7 @@ func run():
 	check(not game.pilots[0].has("pet") and not game.equipment_available("Relay drone",0),"Daily competition ignores account boosts")
 	game.start_exchange()
 	check(not game.dock[0].stock.any(func(key): return C.PETS.has(key)), "Daily flight stock contains no pets")
-	check(not game.equipment_available("Lens drone",0),"Legacy fixed daily pool unchanged")
+	check(not game.equipment_available("Lens drone",0) and not game.equipment_available("Anchor plating",0),"Legacy fixed daily pool unchanged")
 	var reloaded = Scene.instantiate()
 	reloaded.settings_path=game.settings_path
 	root.add_child(reloaded)

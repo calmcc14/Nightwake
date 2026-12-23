@@ -99,7 +99,8 @@ var GOODS = {
 	"Scrap prism": [8, "+25% scrap income per copy. Maximum 2 copies."],
 	"Patch drone": [15, "Deploys a drone that repairs 1 hull every 14s."],
 	"Salvage tether": [7, "+45 crystal pickup range."],
-	"Lens drone": [14, "+55 rail reach for 2.2s every 7s (nonstacking)."]
+	"Lens drone": [14, "+55 rail reach for 2.2s every 7s (nonstacking)."],
+	"Anchor plating": [13, "+0.30s dash shield; move 6% slower."]
 }
 const Catalog = preload("res://scripts/item_catalog.gd")
 const PATHS = {
@@ -4484,7 +4485,7 @@ func restock(pilot=0):
 	if run_mode=="Daily Flight" and entry.cost==4 and planned_round() in [2,3,4]:
 		var daily_rng := RandomNumberGenerator.new()
 		daily_rng.seed=run_seed+4501
-		var common := GOODS.keys().filter(func(key):return key!="Lens drone" and (GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key))))
+		var common := GOODS.keys().filter(func(key):return key not in ["Lens drone","Anchor plating"] and (GOODS[key].size()<4 or (not Catalog.MASTERY_HULLS.has(GOODS[key][3]) and not Collection.GOODS.has(key))))
 		var daily_items := FlightModes.sample(daily_rng,common,12)
 		var start := (planned_round()-2)*4
 		for key in daily_items.slice(start,start+4):
@@ -4532,7 +4533,7 @@ func restock(pilot=0):
 
 func equipment_available(key: String, pilot: int) -> bool:
 	# Preserve the established fixed competition shop pools.
-	if key=="Lens drone": return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
+	if key in ["Lens drone","Anchor plating"]: return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE]
 	if Collection.GOODS.has(key):
 		return run_mode not in ["Daily Flight","Seeded Flight","Bounty Board",ChallengeCards.MODE] and key in pilots[pilot].get("collection_items",[])
 	if GOODS[key].size()<4: return true
@@ -4964,6 +4965,7 @@ func apply_base_gear(key: String, pilot: int, count: int):
 		"Ballast plate": apply_item_effect({"hull":2},pilot,count)
 		"Glass lens": apply_item_effect({"power":1},pilot,count,"gear/"+key)
 		"Salvage tether": apply_item_effect({"pull":45},pilot,count)
+		"Anchor plating": apply_item_effect({"shield":.30,"speed":.94},pilot,count)
 
 func trade_in(key: String, pilot: int):
 	if state!="shop" or not GOODS.has(key) or not pilots[pilot].cargo.has(key): return

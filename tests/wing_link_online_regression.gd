@@ -71,6 +71,15 @@ func _run_checks():
 	check(await wait_for(func():return "Lens drone" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest gets authorized optical drone offer")
 	guest.flight_network.dock_action("buy","Lens drone",1)
 	check(await wait_for(func():return guest.pilots[1].cargo.get("Lens drone",0)==1) and wing.cargo.get("Lens drone",0)==1 and wing.companions.any(func(b):return b[0]=="Lens drone") and not lead.cargo.has("Lens drone"),"Real online purchase installs companion only on the owning seat")
+	wing.wallet=40
+	var guest_speed: float=wing.speed
+	var guest_shield: float=wing.get("dash_shield",0.0)
+	var lead_speed: float=lead.speed
+	var lead_shield: float=lead.get("dash_shield",0.0)
+	host.dock[1].stock=["Anchor plating"];host.show_shop();host.flight_network.sync_phase()
+	check(await wait_for(func():return "Anchor plating" in guest.dock[1].stock and guest.pilots[1].wallet==40),"Guest receives Anchor offer")
+	guest.flight_network.dock_action("buy","Anchor plating",1)
+	check(await wait_for(func():return guest.pilots[1].cargo.get("Anchor plating",0)==1) and wing.cargo.get("Anchor plating",0)==1 and is_equal_approx(wing.speed,guest_speed*.94) and is_equal_approx(wing.get("dash_shield",0.0),guest_shield+.30) and not lead.cargo.has("Anchor plating") and is_equal_approx(lead.speed,lead_speed) and is_equal_approx(lead.get("dash_shield",0.0),lead_shield),"Real online Anchor tradeoff affects only its owner")
 	host.flight_network.dock_action("leave","",0);guest.flight_network.dock_action("leave","",1)
 	if not await wait_for(func():return guest.state=="flight" and host.state=="flight"):check(false,"Both pilots leave Exchange");_done();return
 	# Lose a streamed visual flag between reliable phase updates. It must recover on
