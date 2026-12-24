@@ -8,6 +8,7 @@ var livery_cache: Array[Dictionary]=[]
 ## The camera projects world coordinates into the design viewport. HUD and menus stay fixed during shake.
 
 const PolishNightmare = preload("res://scripts/polish_nightmare.gd")
+const SeasonalEvents = preload("res://scripts/seasonal_events.gd")
 const StageLayout = preload("res://scripts/stage_layout.gd")
 const Encounters = preload("res://scripts/flight_encounters.gd")
 const FlightContracts = preload("res://scripts/flight_contracts.gd")
@@ -130,6 +131,7 @@ var squad = 1
 var best = 0
 var online_pilot = -1
 var polish_nightmare = PolishNightmare.is_active(Time.get_date_dict_from_system())
+var seasonal_event := SeasonalEvents.selected(Time.get_date_dict_from_system(),OS.get_cmdline_user_args())
 var camera_origin := Vector2.ZERO
 var camera_zoom := 1.0
 var world_offset := Vector2.ZERO
@@ -148,7 +150,7 @@ const DRAW_SNAPSHOT := [
 	"run_mode", "active_round", "next_dock", "wave_delay", "endless_started", "circuit_step",
 	"run_bounty", "radio_line", "radio_left", "radio_enabled", "hazard_shapes", "hud_layout",
 	"ghost_enabled", "ghost_route", "stage_sites", "active_lamps", "environment_warnings",
-	"reduced_motion", "shake", "squad", "polish_nightmare",
+	"reduced_motion", "shake", "squad", "polish_nightmare", "seasonal_event",
 ]
 var coop_split_active := false
 var coop_panes: Array[Dictionary] = []
@@ -852,6 +854,7 @@ func _draw():
 		var tint = Color(.66,.56,.57) if ember else Color.WHITE if in_hangar else Color(.72,.77,.89)
 		if not (in_hangar or outfitting or ember): tint = tint.lerp(stage_tint,.24)
 		draw_texture_rect(sky,Rect2(Vector2.ZERO,SIZE),false,tint)
+	if not polish_nightmare: SeasonalEvents.draw_background(self,seasonal_event,SIZE,0.0 if reduced_motion else clock,in_hangar)
 	if in_hangar:
 		camera_zoom = 1.0
 		world_offset = Vector2.ZERO
@@ -874,6 +877,7 @@ func draw_coop_pane():
 		var stage_tint: Color = StageLayout.STAGES.get(run_map,StageLayout.STAGES["Heliopause"])[1]
 		var tint := Color(.66,.56,.57) if run_map=="Ember Reach" else Color(.72,.77,.89).lerp(stage_tint,.24)
 		draw_texture_rect(sky,target,false,tint)
+	if not polish_nightmare: SeasonalEvents.draw_background(self,seasonal_event,coop_view_size,0.0 if reduced_motion else clock,false)
 	if arena_vignette: draw_texture_rect(arena_vignette,target,false)
 	update_flight_camera()
 	draw_flight_world()
@@ -1312,6 +1316,9 @@ func navigation_targets() -> Array[Dictionary]:
 			if objective.objective in ["node","slipgate"] and objective.order!=int(contract.progress)+1: continue
 			if objective.objective=="cargo" and contract.carrier>=0: continue
 			if objective.objective=="drop" and contract.carrier<0: continue
+			if objective.objective=="egg":
+				targets.append({"p":objective.p,"tint":SeasonalEvents.EGG_COLORS[objective.egg_kind],"marker":str(objective.points)})
+				continue
 			var marker := str(objective.order) if objective.objective in ["node","slipgate"] else "S" if objective.objective=="scanner" else "D" if objective.objective=="capacitor" else "+"
 			targets.append({"p":objective.p,"tint":ICE,"marker":marker})
 		for enemy in swarm:
@@ -1597,6 +1604,10 @@ func draw_contract_objects(offset: Vector2):
 		var dim := Color(ICE,.30)
 		if objective.used: continue
 		match objective.objective:
+			"egg":
+				if not objective.get("used",false):
+					SeasonalEvents.egg(self,p,objective.egg_kind,1.2)
+					label_at(p+Vector2(-12,-24),"+%d"%objective.points,12,WHITE)
 			"slipgate", "scanner", "capacitor":
 				FlightContracts.draw_dispatch_marker(self,objective,offset)
 			"tug":
@@ -1642,7 +1653,7 @@ func draw_hangar_backdrop():
 	var motion=0.0 if reduced_motion else clock
 	var hero=Vector2(846,396+4*sin(motion*.9))
 	var heading=Vector2.from_angle(-.39)
-	var tint=PolishNightmare.FLAG_RED if polish_nightmare else ICE
+	var tint=PolishNightmare.FLAG_RED if polish_nightmare else SeasonalEvents.accent(seasonal_event)
 	if not polish_nightmare:
 		var center=Vector2(854,380)
 		var faint=Color(tint,.15)
@@ -1662,7 +1673,7 @@ func draw_hangar_backdrop():
 	hull(hero,-.39,tint,4.5)
 	if state=="hangar":
 		if polish_nightmare: PolishNightmare.draw_flag(self,Rect2(56,40,48,30))
-		else: draw_line(Vector2(56,66),Vector2(102,66),ICE,3)
+		else: draw_line(Vector2(56,66),Vector2(102,66),SeasonalEvents.accent(seasonal_event),3)
 		draw_line(Vector2(56,239),Vector2(486,239),METER_TRACK)
 		draw_line(Vector2(56,574),Vector2(486,574),METER_TRACK)
 

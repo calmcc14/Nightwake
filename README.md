@@ -124,3 +124,24 @@ cursor mode uses two presses to set a shape's endpoints. Ctrl+Z and Ctrl+Y
 (or Ctrl+Shift+Z) undo and redo. Drawing remains pixel-based with the grid hidden.
 
 In Ship Workshop, the arrows browse unlocked ships for the selected pilot. **Fly this ship** equips the previewed hull for normal local flights without changing weapons or saving cosmetic edits. **Save design** keeps paint, stamps and item mounts separately for each pilot and hull.
+
+
+### Annual holiday editions (Godot)
+The local date sets seasonal visuals: Christmas December 24–26; Halloween
+October 30–31; Easter Friday through Easter Monday (Gregorian computus);
+and Hanukkah from its first evening's civil date through its eighth day's
+civil date (Hebrew calendar). If Christmas and Hanukkah overlap, both
+appear together. April 1 keeps the original Polish Nightmare edition.
+These presentation-only themes do not change ordinary combat, shared flight
+IDs or network rules.
+
+On Easter, the hangar's Easter Egg Hunt opens a local 30-second Flight Trial
+with replenishing eggs: green (one stripe) 10, pink (two stripes) 25,
+and gold (three stripes) 50 points. A total of 24 eggs can be collected,
+with distinct solo and local crew bests. The course never replaces an
+ordinary campaign checkpoint or awards campaign points.
+
+For desktop source testing, append one of these user arguments to Godot:
+`-- --season=christmas`, `-- --season=halloween`, `-- --season=easter`,
+`-- --season=hanukkah`, `-- --season=winter`, or `-- --season=none`.
+Preview does not change the stored date or any settings.

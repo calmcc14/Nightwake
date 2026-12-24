@@ -1,6 +1,6 @@
 extends RefCounted
 ## Local-only flight school. Results are independent of campaign money, XP and records.
-const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom","hunt":"Beacon Hunt","dodge":"Pulse Dodge","relay":"Signal Lock"}
+const COURSES := {"sweep":"Target Sweep","slalom":"Gate Slalom","hunt":"Beacon Hunt","dodge":"Pulse Dodge","relay":"Signal Lock","eggs":"Easter Egg Hunt"}
 const PULSE_PERIOD := 2.5
 const PULSE_COUNT := 12
 const LIMIT := 30.0
@@ -9,6 +9,9 @@ const LOCK_RADIUS := 54.0
 const LOCKS := [Vector2(-155,-110),Vector2(150,-135),Vector2(190,140),Vector2(-170,150),Vector2(0,0)]
 const GATES := [Vector2(108,-28),Vector2(216,-138),Vector2(5,-202),Vector2(-206,-94),Vector2(-112,102),Vector2(110,160),Vector2(224,8),Vector2(51,-116),Vector2(-176,26),Vector2(-22,140)]
 const BEACONS := [Vector2(-290,-155),Vector2(-165,-210),Vector2(10,-252),Vector2(158,-164),Vector2(290,-84),Vector2(234,110),Vector2(108,235),Vector2(-56,175),Vector2(-250,126),Vector2(-317,-12),Vector2(72,33),Vector2(-91,-42)]
+const EGG_SITES := [Vector2(-180,-70),Vector2(130,-130),Vector2(260,100),Vector2(-310,180),Vector2(50,230),Vector2(-105,-220),Vector2(370,-190),Vector2(-410,35),Vector2(410,210),Vector2(160,70),Vector2(-220,-180),Vector2(0,-90),Vector2(-370,-240),Vector2(350,10),Vector2(-80,150),Vector2(220,-240),Vector2(-270,65),Vector2(90,-210),Vector2(295,-80),Vector2(-180,240),Vector2(50,40),Vector2(-430,-130),Vector2(430,20),Vector2(190,220)]
+const EGG_ACTIVE := 6
+var egg_points:=0
 const TARGETS := [Vector2(153,-54),Vector2(48,144),Vector2(-132,-68),Vector2(-20,-154),Vector2(161,61),Vector2(-155,71),Vector2(86,-107),Vector2(-82,128)]
 var g
 var key := ""
@@ -55,7 +58,7 @@ func fresh():
 	clear_pulses()
 	clear_locks()
 	key="";result={};baseline=[]
-	elapsed=0;next_gate=0;hits=0;contacts=0;penalties=0;feedback="";feedback_left=0
+	elapsed=0;next_gate=0;hits=0;contacts=0;penalties=0;feedback="";feedback_left=0;egg_points=0
 
 func remember():
 	baseline=g.pilots.duplicate(true)
@@ -64,6 +67,9 @@ func remember():
 
 func allowed() -> bool:
 	return g.run_mode=="Test Range" and not g.online.running and g.online.mode==g.online.OFFLINE and not baseline.is_empty()
+
+func course_available(mode:String) -> bool:
+	return COURSES.has(mode) and (mode!="eggs" or (not g.polish_nightmare and g.seasonal_event=="easter"))
 
 func center() -> Vector2: return g.ARENA_SIZE*.5
 
@@ -85,7 +91,7 @@ func reset_lab():
 	g.stage_sites=g.StageLayout.layout(g.run_map,g.ARENA_SIZE,1) if key=="" else []
 	g.barrier_age=-1.0;g.barrier_map="";g.barrier_cells.clear()
 	g.rng.seed=591730
-	elapsed=0.0;hits=0;next_gate=0;serial=0;contacts=0;penalties=0.0
+	elapsed=0.0;hits=0;next_gate=0;serial=0;contacts=0;penalties=0.0;egg_points=0
 	result={};feedback="";feedback_left=0.0
 
 func leave(resume_now: bool=true):
@@ -100,7 +106,7 @@ func leave(resume_now: bool=true):
 		g.announce("FREE PRACTICE   /   Pause for Flight Trials")
 
 func request_start(mode:String,return_to:Callable):
-	if not allowed() or not COURSES.has(mode):return
+	if not allowed() or not course_available(mode):return
 	if key.is_empty() or not result.is_empty():
 		start(mode)
 		return
@@ -111,7 +117,7 @@ func request_start(mode:String,return_to:Callable):
 	g.action("%s %s"%[verb,COURSES[mode]],start.bind(mode))
 
 func start(mode: String):
-	if not allowed() or not COURSES.has(mode): return
+	if not allowed() or not course_available(mode): return
 	key=mode;reset_lab()
 	if key=="sweep":
 		for i in 3: target()
@@ -125,6 +131,9 @@ func start(mode: String):
 		for point in BEACONS:
 			objects.append({"objective":"pod","p":center()+point,"r":26.0,"used":false})
 		g.contract={"kind":"trial_hunt","progress":0,"goal":BEACONS.size(),"objects":objects}
+	elif key=="eggs":
+		g.contract={"kind":"trial_eggs","progress":0,"goal":EGG_SITES.size(),"objects":[]}
+		for i in EGG_ACTIVE: spawn_egg()
 	elif key=="relay":
 		for point in LOCKS:
 			lock_charge.append(0.0);lock_done.append(false)
@@ -135,8 +144,15 @@ func start(mode: String):
 		"sweep": g.announce("TARGET SWEEP   /   Break as many targets as you can")
 		"slalom": g.announce("GATE SLALOM   /   Fly through numbered gates in order")
 		"hunt": g.announce("BEACON HUNT   /   Collect every beacon in any order")
+		"eggs": g.announce("EASTER EGG HUNT   /   Green 10, Pink 25, Gold 50 points")
 		"relay": g.announce("SIGNAL LOCK   /   Stay inside each ring to lock its signal")
 		"dodge": g.announce("PULSE DODGE   /   Leave every warning ring before it fires")
+
+func spawn_egg():
+	if serial>=EGG_SITES.size(): return
+	var kind:int=g.SeasonalEvents.egg_kind(serial)
+	g.contract.objects.append({"objective":"egg","p":center()+EGG_SITES[serial],"r":27.0,"used":false,"egg_kind":kind,"points":g.SeasonalEvents.EGG_VALUES[kind]})
+	serial+=1
 
 func target():
 	var t: Dictionary=g.spawn_enemy("training_dummy")
@@ -150,7 +166,7 @@ func before(dt: float):
 	lock_frame=minf(dt,maxf(0,LIMIT-elapsed))
 	elapsed=minf(LIMIT,elapsed+dt)
 	feedback_left=maxf(0,feedback_left-dt)
-	if key in ["slalom","hunt","relay"]:
+	if key in ["slalom","hunt","relay","eggs"]:
 		clear_gate_motion()
 		for i in g.pilots.size():
 			if g.pilots[i].hp>0: gate_starts[i]=g.pilots[i].p
@@ -184,7 +200,7 @@ func resolve():
 
 func fog(pilot: Dictionary):
 	# The reset to the beacon is a teleport, not part of the pilot's flight path.
-	if key in ["slalom","hunt","relay"]:
+	if key in ["slalom","hunt","relay","eggs"]:
 		for i in g.pilots.size():
 			if is_same(g.pilots[i],pilot):
 				gate_reset_endpoints[i]=pilot.p
@@ -237,9 +253,30 @@ func after():
 					g.cue("gem",-17,.85+.04*next_gate)
 					break
 		clear_gate_motion()
+	if key=="eggs": resolve_eggs()
 	if key=="dodge": resolve_pulses()
 	if key=="relay": resolve_locks()
-	if elapsed>=LIMIT-.00001 or (key in ["slalom","hunt","relay"] and next_gate==course_goal()): finish()
+	if elapsed>=LIMIT-.00001 or (key in ["slalom","hunt","relay","eggs"] and next_gate==course_goal()): finish()
+
+func resolve_eggs():
+	# All crews share markers; only one award per egg, including dash crossings.
+	var collected:=0
+	for marker in g.contract.objects:
+		if marker.used: continue
+		for i in g.pilots.size():
+			var pilot:Dictionary=g.pilots[i]
+			if pilot.hp<=0: continue
+			var end:Vector2=gate_reset_endpoints.get(i,pilot.p)
+			var start:Vector2=gate_starts.get(i,end)
+			if start.distance_squared_to(marker.p)<=marker.r*marker.r or end.distance_squared_to(marker.p)<=marker.r*marker.r or (start!=end and Geometry2D.segment_intersects_circle(start,end,marker.p,marker.r)>=0.0):
+				marker.used=true;next_gate+=1;collected+=1;egg_points+=int(marker.points)
+				g.contract.progress=next_gate
+				feedback="%s EGG   +%d"%[g.SeasonalEvents.EGG_NAMES[marker.egg_kind].to_upper(),marker.points];feedback_left=.9
+				g.cue("gem",-17,.92+marker.egg_kind*.1)
+				break
+	g.contract.objects=g.contract.objects.filter(func(marker): return not marker.used)
+	for i in collected: spawn_egg()
+	clear_gate_motion()
 
 func resolve_locks():
 	# A complete tick must remain inside the convex ring. Crossing it at boost
@@ -309,9 +346,11 @@ func draw_pulses(offset: Vector2):
 		g.label_at(p+Vector2(-16,5),"EXIT",14,g.WHITE)
 
 func course_goal() -> int:
+	if key=="eggs": return EGG_SITES.size()
 	return LOCKS.size() if key=="relay" else (BEACONS.size() if key=="hunt" else GATES.size())
 
 func score_value() -> int:
+	if key=="eggs": return egg_points
 	if key in ["sweep","dodge"]: return hits*100
 	return next_gate*100+(maxi(0,int(round((LIMIT-elapsed)*10))) if next_gate==course_goal() else 0)
 
@@ -357,13 +396,17 @@ func menu():
 	if not allowed(): return
 	g.state="trial_menu"
 	g.panel("Flight Trials","30 seconds with your current loadout. Solo and crew records stay separate.")
+	if course_available("eggs"): g.panel_y=257
 	for mode in COURSES:
+		if not course_available(mode): continue
 		var saved:=best(mode)
 		var last:Variant=session_last.get(record_key(mode))
 		var best_label:=str(saved) if saved>0 else "-"
 		var last_label:=str(last) if last!=null else "-"
 		g.action("%s   /   Best: %s   /   Last: %s"%[COURSES[mode],best_label,last_label],request_start.bind(mode,menu))
+		if course_available("eggs"): g.panel_y-=6
 	g.action("Free practice",leave)
+	if course_available("eggs"): g.panel_y-=6
 	g.action("Back to pause",g.show_pause)
 	g.caption("Last = most recent result this session. Best = saved record.",Vector2(250,630),14,g.MUTED)
 	g.cancel_confirmation=g.show_pause
@@ -371,7 +414,8 @@ func menu():
 func show_result():
 	g.state="trial_result"
 	var detail: String
-	if key=="sweep": detail="%d targets cleared   /   %d damaging hits in %.1f s"%[hits,contacts,elapsed]
+	if key=="eggs": detail="%d of %d eggs   /   %.1f s   /   Green 10, Pink 25, Gold 50"%[next_gate,course_goal(),elapsed]
+	elif key=="sweep": detail="%d targets cleared   /   %d damaging hits in %.1f s"%[hits,contacts,elapsed]
 	elif key=="dodge": detail="%d safe / %d caught   /   %d of %d pulses   /   %.1f s"%[hits,contacts,pulse_count,PULSE_COUNT,elapsed]
 	else: detail="%d of %d %s   /   %.1f s including %.0f s in boundary penalties"%[next_gate,course_goal(),"signals" if key=="relay" else ("beacons" if key=="hunt" else "gates"),elapsed,penalties]
 	g.panel(COURSES[key],detail)
@@ -395,12 +439,16 @@ func show_result():
 func draw_hud(view):
 	if key=="" or g.state!="flight" or not result.is_empty(): return
 	var pos:=Vector2(18,86 if g.hud_layout!=2 else 16)
-	var rect:=Rect2(pos,Vector2(278,72 if feedback_left>0 else 54))
+	if key=="eggs": pos=Vector2(158,86 if g.hud_layout!=2 else 16)
+	var rect:=Rect2(pos,Vector2(278,92 if key=="eggs" else (72 if feedback_left>0 else 54)))
 	view.draw_rect(rect,Color(g.HUD_PANEL,.95));view.draw_rect(rect,Color(g.ICE,.7),false)
 	var text:String=("TARGET SWEEP   /   %d targets"%hits) if key=="sweep" else ("GATE SLALOM   /   Gate %d of %d"%[mini(next_gate+1,GATES.size()),GATES.size()])
+	if key=="eggs": text="EGG HUNT   /   %d of %d eggs"%[next_gate,EGG_SITES.size()]
 	if key=="hunt": text="BEACON HUNT   /   %d of %d"%[next_gate,BEACONS.size()]
 	if key=="relay": text="SIGNAL LOCK   /   %d of %d"%[next_gate,LOCKS.size()]
 	if key=="dodge": text="PULSE DODGE   /   %d of %d"%[pulse_count,PULSE_COUNT]
 	view.label_at(pos+Vector2(11,18),text,14,g.WHITE)
 	view.label_at(pos+Vector2(11,38),"%04d pts    /    %.1f s left"%[score_value(),maxf(0,LIMIT-elapsed)],14,g.ICE)
-	if feedback_left>0: view.label_at(pos+Vector2(11,59),feedback,12,g.GOLD)
+	if key=="eggs":
+		view.label_at(pos+Vector2(11,54),"Green 10  /  Pink 25  /  Gold 50",12,g.WHITE)
+	if feedback_left>0: view.label_at(pos+Vector2(11,76 if key=="eggs" else 59),feedback,12,g.GOLD)

@@ -512,6 +512,7 @@ var difficulty_crew = 1
 
 func _ready():
 	if polish_nightmare: get_window().title=PolishNightmare.TITLE
+	elif not seasonal_event.is_empty(): get_window().title=SeasonalEvents.title(seasonal_event)
 	GOODS.merge(Catalog.build())
 	GOODS.merge(Collection.GOODS)
 	icons = Icons.build(GOODS, MODULES, Catalog)
@@ -739,6 +740,8 @@ func hangar():
 	title.add_theme_font_override("font",title_font)
 	var web_build := OS.has_feature("web")
 	caption("Arcade survival for up to four pilots",Vector2(56,179),21,MUTED)
+	if not polish_nightmare and not seasonal_event.is_empty():
+		caption(SeasonalEvents.title(seasonal_event).to_upper(),Vector2(56,209),17,SeasonalEvents.accent(seasonal_event))
 	var y=259
 	var checkpoint=FlightSave.read(settings_path,false)
 	if not checkpoint.is_empty():
@@ -762,6 +765,8 @@ func hangar():
 	hangar_entry("settings","Settings",Vector2(56,y+215),430,options)
 	hangar_entry("ship_cards","Card Collection",Vector2(56,y+258),430,cards_ui.open)
 	if not web_build: button("Quit Game",Vector2(56,602),170,quit_game)
+	if not polish_nightmare and seasonal_event=="easter" and online.mode==online.OFFLINE:
+		button("Easter Egg Hunt",Vector2(775,412),315,launch_egg_hunt)
 	var quick_flight: Button = button("Quick Flight",Vector2(775,458),315,func():
 		selected_mode="Quick Flight"
 		crew_screen(1))
@@ -776,6 +781,12 @@ func hangar():
 		hangar_return_item=""
 	var best_label=caption("PERSONAL BEST",Vector2(254,613),13,MUTED)
 	caption("%07d"%best,Vector2(best_label.position.x+best_label.size.x+20,609) if polish_nightmare else Vector2(386,609),19,ICE)
+
+func launch_egg_hunt():
+	if polish_nightmare or seasonal_event!="easter" or online.mode!=online.OFFLINE: return
+	selected_mode="Test Range"
+	launch(1)
+	trials.start("eggs")
 
 func quit_game():
 	# The hangar has no running flight to checkpoint. Existing saves stay intact.
@@ -3088,7 +3099,7 @@ func draw_contract_objects(offset: Vector2):
 	if run_mode=="Test Range" and trials!=null: trials.draw_pulses(offset)
 
 func draw_contract():
-	if run_mode=="Test Range" and contract.get("kind") in ["trial_slalom","trial_hunt"]: return
+	if run_mode=="Test Range" and contract.get("kind") in ["trial_slalom","trial_hunt","trial_eggs"]: return
 	super.draw_contract()
 
 func draw_flight_hud():
