@@ -1,5 +1,16 @@
 # Nightwake
 
+## What's new in 5.1.0 (current source)
+
+The 5.1.0 source is available on `main`. Published downloads and the hosted browser build remain at their previously released versions until separately rebuilt and published.
+
+- Ship Workshop adds pixel painting, achievement stamps, gear placement, selection tools and shareable designs.
+- Collect seven Ship Cards, equip up to three, exchange complete sets for permanent badges, earn daily mission credits and trade cards with friends.
+- More Challenge Cards, Flight Trials, shop gear, companions, contracts and improvements to co-op, flight controls and replay tools.
+- Browser-to-native cross-play and card trading are supported through compatible WebSocket connections; physical console and mobile cross-play have not been verified.
+- Annual Christmas, Halloween, Easter and Hanukkah themes, including falling snow, seasonal decorations and a scored 30-second Easter Egg Hunt. April Fools' Polish Nightmare remains available on its usual date.
+- Separate Game Boy-family source improvements include new trials, persistent ship cards and read-only linked card comparisons; no 5.1.0 ROM release is implied.
+
 ## What's new in 5.0.0
 
 - Loadout Locker remembers each local pilot's ordinary outfit and provides three named favorites per seat, with previews and overwrite confirmation.
